@@ -36,6 +36,8 @@ Screenshot templates are matched with the original template and threshold first.
 
 ## Download and get started
 
+> **Installing this fork (ok-spa-global)?** Follow the step-by-step guide in [README.md](README.md#download-and-get-started) instead: install the official ok-spa, then copy this repository over its code folder.
+
 1. Download the latest Windows installer or full archive from [Releases](https://github.com/yiboTvT/ok-spa/releases/latest).
 2. Run the installer, or extract the full archive completely to a writable folder before launching. Release packages include the required Python runtime and dependencies.
 3. Launch and log in to the game, then open ok-spa. Opening the app neither starts the game nor takes over the foreground.
