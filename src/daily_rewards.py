@@ -26,6 +26,7 @@ from src.action_gateway import ActionDenied, ActionGateway
 from src.daily_rewards_reader import (HEIGHT, PASS, WIDTH, RewardsReader,
                                       gray, normalize_frame)
 from src.estate import HOME
+from src import gauntlet
 
 DEFAULT_DAILY_GUARD_PATH = Path("configs/daily-guard.json")
 
@@ -67,6 +68,17 @@ class TaskRewardsSession:
 
     def press(self, key):
         self.task.send_key(key, after_sleep=0.35)
+
+    def step_forward(self):
+        self.task.send_key("w", down_time=.22, after_sleep=.3)
+
+    def combat_tasks(self):
+        names = ("AutoResolveTask", "AutoDodgeTask", "AutoBattleTask")
+        enabled = {type(t).__name__: t for t in self.task.executor.trigger_tasks
+                   if type(t).__name__ in names and t.enabled}
+        if "AutoBattleTask" not in enabled:
+            raise RewardsError("Enable Auto Battle before starting a gauntlet.")
+        return [enabled[name] for name in names if name in enabled]
 
     def sleep(self, seconds):
         self.task.sleep(seconds)
@@ -125,6 +137,12 @@ class DailyRewardsRunner:
             chosen = tuple(name for name in self.SECTIONS if name in requested)
         #: Sections this runner is allowed to open, in canonical execution order.
         self.enabled_sections = chosen
+        self.vitality_target = "Off"
+        self.vitality_mode = "Preview"
+        self.vitality_goal = 150
+        self.loading_timeout = 180
+        self.battle_timeout = 300
+        self.minimum_wait = 0
         self.report = RewardsReport()
         #: Optional ActionGateway; when present every claim is armed before its
         #: click and only a proven receipt opens the gate again.
@@ -208,7 +226,7 @@ class DailyRewardsRunner:
 
     def _stable(self, read, reason, timeout=None):
         """Return the first non-None reading that two consecutive fresh frames agree on."""
-        deadline = time.monotonic() + (self.timeout if timeout is None else timeout)
+        deadline = time.monotonic() + max(self.minimum_wait, self.timeout if timeout is None else timeout)
         previous = None
         while time.monotonic() < deadline:
             if self.session.stopped():
@@ -275,7 +293,8 @@ class DailyRewardsRunner:
 
     def _menu(self, key):
         """Open Esc menu if needed and click the confirmed 侦探行令 / 阶段计划 entry."""
-        for _ in range(5):
+        requested = False
+        for _ in range(10):
             image = self._capture()
             g = gray(image)
             point = self.reader.menu_point(g, key)
@@ -283,22 +302,30 @@ class DailyRewardsRunner:
                 self._click(*point)
                 self._wait(.45)
                 return
-            if self.reader.is_menu(g):
-                raise RewardsError("The game menu is open but the target entry was not found.",
-                                   code="menu")
+            # A second Esc during the opening animation closes the menu.
+            if requested or self.reader.is_menu(g):
+                self._wait(.25)
+                continue
             if self._is_world(image):
                 self._press("esc")
+                requested = True
                 self._wait(.6)
+                if self.minimum_wait:
+                    point = self._stable(lambda frame: self.reader.menu_point(gray(frame), key),
+                                         f"Menu entry {key} not confirmed.")
+                    self._click(*point)
+                    self._wait(.45)
+                    return
                 continue
             if self.reader.scene(image) == "got":
                 self._dismiss_got()
                 continue
-            self._press("esc")
-            self._wait(.55)
+            self._wait(.25)
         raise RewardsError("The game menu did not show the target entry.", code="menu")
 
     # ---- 城中漫游 ---------------------------------------------------
     def _open_roam(self):
+        requested = False
         for _ in range(6):
             image = self._capture()
             state = self.reader.scene(image)
@@ -307,6 +334,9 @@ class DailyRewardsRunner:
             if state == "todo":
                 self._click(244, 160)
                 self._wait(.45)
+                if self.minimum_wait:
+                    self._page("roam")
+                    return
                 continue
             if state == "got":
                 self._dismiss_got()
@@ -315,8 +345,14 @@ class DailyRewardsRunner:
                 self._press("esc")
                 self._wait(.55)
                 continue
+            if requested:
+                self._wait(.4)
+                continue
             self._press("f2")
+            requested = True
             self._wait(.6)
+            if self.minimum_wait:
+                self._page("todo", "roam", "got")
         raise RewardsError("Could not open 城中漫游 in the 待办事项 panel; stopped without claiming.",
                            code="roam_page")
 
@@ -377,6 +413,127 @@ class DailyRewardsRunner:
                 return True, claimed
         return False, claimed
 
+    def _open_vitality_map(self):
+        target = self.vitality_target
+        auto = self.vitality_mode in ("Auto", "x1")
+        read = (lambda img: self.reader.vitality_row(img, include_progress=True)) if auto else self.reader.vitality_row
+        point = self._stable(read, "Could not verify the Vitality row.")
+        if not point:
+            return
+        if auto:
+            x, y, progress = point
+            self.remaining = gauntlet.budget(progress, self.vitality_goal, None)
+            self._note(f"Vitality progress {progress}/150. Remaining budget: {self.remaining}.")
+            if not self.remaining:
+                return
+            point = (x, y)
+        self._click(*point)
+        card = self._stable(lambda img: self.reader.vitality_card(img, target),
+                            f"Could not verify {target} Go.", timeout=12)
+        self._leave_map_open = True
+        self._click(*card)
+        travel = self._stable(lambda img: self.reader.fast_travel_point(img, target),
+                              f"Could not confirm Fast Travel for {target}.", timeout=12)
+        self._click(*travel)
+        self._approach_gauntlet(target)
+        if auto:
+            self._train(target)
+
+    def _fight(self, tasks):
+        battle = tasks[-1]
+        deadline = time.monotonic() + self.loading_timeout
+        started = False
+        prompt_seen = False
+        next_scan = 0
+        try:
+            while time.monotonic() < deadline:
+                if self.session.stopped() or not self.session.foreground() or not battle.enabled:
+                    raise RewardsError("Gauntlet interrupted. Check the game.", code="stopped")
+                frame = self._capture()
+                now = time.monotonic()
+                if now >= next_scan:
+                    next_scan = now + .55
+                    if gauntlet.reward_prompt(self.reader, frame):
+                        battle._release_inputs("gauntlet_reward")
+                        if prompt_seen:
+                            return
+                        prompt_seen = True
+                    else:
+                        prompt_seen = False
+                if not prompt_seen:
+                    if not started and battle._detect_combat_hud(frame) is not None:
+                        started = True
+                        deadline = now + self.battle_timeout
+                    if started:
+                        for task in tasks:
+                            if task.enabled and task.run():
+                                break
+                self._wait(.10)
+        finally:
+            battle._release_inputs("gauntlet_end")
+        raise RewardsError("Timed out waiting for combat or F Claim Rewards.")
+
+    def _train(self, target):
+        tasks = self.session.combat_tasks()
+        balance = self._stable(lambda img: gauntlet.entry(self.reader, img, target),
+                               "Could not verify the activity cost or Vitality.")
+        left = gauntlet.budget(0, self.remaining, balance)
+        if left < 30:
+            raise RewardsError("Not enough Vitality. No refill attempted.")
+        self._click(1114, 660)
+        while left >= 30:
+            self._fight(tasks)
+            self._press("f")
+            read = lambda img: gauntlet.dialog(self.reader, img)
+            current, selected = self._stable(read, "Reward options not confirmed.")
+            if current < balance or current < 30:
+                raise RewardsError("Unexpected Vitality change. No claim sent.")
+            mult = 2 if self.vitality_mode == "Auto" and left >= 60 else 1
+            if selected != mult:
+                self._click(875, 408 if mult == 2 else 318)
+            def confirmed(img):
+                result = read(img)
+                if result and result[1] == mult and result[0] >= 30 * mult:
+                    return result[0]
+            current = self._stable(confirmed, "Selected multiplier not confirmed.")
+            cost = 30 * mult
+            self._claim("vitality", f"{target} x{mult} ({cost} Vitality)", 754, 509)
+            result = self._stable(lambda img: gauntlet.receipt(self.reader, img),
+                                  "Gauntlet receipt not confirmed.", timeout=self.loading_timeout)
+            self._verified("gauntlet_complete", f"Obtained after x{mult} claim")
+            left -= cost
+            balance = current - cost
+            self._note(f"{target} x{mult} completed. Remaining budget: {left}.")
+            if left and result == "repeat":
+                self._click(809, 662)
+                continue
+            self._click(472, 659)
+            break
+        self._stable(lambda img: True if self._is_world(img) else None,
+                     "World not confirmed after Exit Gauntlet.", timeout=self.loading_timeout)
+        self._leave_map_open = False
+        self._open_roam()
+        self._collect_roam_rows()
+        self._collect_tiers()
+        self.report.sections["roam"] = "training_complete" if not left else "training_incomplete"
+
+    def _approach_gauntlet(self, target):
+        for step in range(7):
+            state = self._stable(lambda img: self.reader.gauntlet_state(img, target),
+                                 f"Waiting for {target} or Start Gauntlet timed out.",
+                                 timeout=self.loading_timeout if step == 0 else 8)
+            if state == "interact":
+                self._press("f")
+                self._stable(lambda img: self.reader.gauntlet_menu(img, target),
+                             "F sent once. Could not confirm Enter Gauntlet.", timeout=12)
+                self.report.sections["roam"] = "gauntlet_menu"
+                self._note(f"{target} opened.")
+                return
+            if state != "approach" or step == 6:
+                raise RewardsError("Start Gauntlet not confirmed. Stopped moving.")
+            self._check()
+            self.session.step_forward()
+
     def _roam(self):
         self._note("Daily rewards · 城中漫游 (roam activity)")
         self._open_roam()
@@ -391,6 +548,10 @@ class DailyRewardsRunner:
         else:
             outcome = "nothing_ready"
         self.report.sections["roam"] = outcome
+        if self.vitality_target != "Off" and (not full or self.vitality_mode != "Preview"):
+            self._open_vitality_map()
+            if self._leave_map_open:
+                return
         self._note(f"城中漫游 · task rows clicked: {rows}; activity tiers confirmed: {tiers}"
                    + ("; 100-point tier already claimed" if full else ""))
         self._ensure_home()
@@ -467,6 +628,7 @@ class DailyRewardsRunner:
 
     # ---- entry point ------------------------------------------------
     def run(self):
+        self._leave_map_open = False
         self.report = RewardsReport()
         error = None
         if self.gateway is not None and self.gateway.pending():
@@ -484,13 +646,15 @@ class DailyRewardsRunner:
                 if name not in self.enabled_sections:
                     continue
                 getattr(self, f"_{name}")()
+                if self._leave_map_open:
+                    break
         except RewardsError as exc:
             error = exc
         except Exception as exc:  # unexpected -> fail closed, never retry
             error = RewardsError(f"Unexpected {type(exc).__name__}: {exc}", code="error")
         finally:
             try:
-                self.report.returned_home = bool(self._home())
+                self.report.returned_home = not self._leave_map_open and bool(self._home())
             except Exception:
                 self.report.returned_home = False
             if error is not None and self._active_claim is not None:
@@ -501,7 +665,10 @@ class DailyRewardsRunner:
             if self.gateway is not None and self.gateway.pending():
                 self.report.guard_pending = True
         if error is None:
-            if self.report.returned_home:
+            if self._leave_map_open:
+                self.report.outcome = "partial"
+                self.report.reason = f"{self.vitality_target} ready. Continue manually at Enter Gauntlet."
+            elif self.report.returned_home:
                 self.report.outcome = "completed"
             else:
                 self.report.outcome = "partial"

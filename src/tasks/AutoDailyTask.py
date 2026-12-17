@@ -23,6 +23,7 @@ from src.daily_rewards import (DEFAULT_DAILY_GUARD_PATH, DailyRewardsRunner,
 from src.diagnostic_log import record_diagnostic
 from src.event_log import record_event
 from src.tasks.AutoEstateTask import AutoEstateTask
+from src.daily_rewards_reader import VITALITY_TARGETS
 
 logger = Logger.get_logger(__name__)
 
@@ -59,6 +60,13 @@ class AutoDailyTask(AutoEstateTask):
             "Foreground, Simplified Chinese UI and 16:9 only."
         )
         self.default_config.update({
+            "Vitality Destination": "Off",
+            "Vitality Mode": "Preview",
+            "Vitality Goal": 150,
+            "Loading Timeout (s)": 180,
+            "Battle Timeout (s)": 300,
+            "Navigation Timeout (s)": 90.0,
+            "Step Timeout (s)": 30.0,
             "Claim Daily Rewards": True,
             "Claim Roam Rewards": True,
             "Claim Pass Rewards": True,
@@ -67,6 +75,11 @@ class AutoDailyTask(AutoEstateTask):
             "Claim Mail Rewards": False,
         })
         self.config_description.update({
+            "Vitality Destination": "Choose a Daily Routine activity. Requires Claim Roam Rewards. Off skips training.",
+            "Vitality Mode": "Preview stops before entry. Auto spends 60 or 30 per claim. x1 spends 30. Requires Auto Battle. Never refills.",
+            "Vitality Goal": "Daily total including progress already shown in City Roaming. Stops short if less than 30 remains.",
+            "Loading Timeout (s)": "Wait for travel, combat loading or return to the world.",
+            "Battle Timeout (s)": "Maximum fight duration after combat is detected.",
             "Claim Daily Rewards": "Master switch for the free daily rewards on 城中漫游, "
                                    "侦探行令 and 阶段计划. Also requires Read Only (No Claim) "
                                    "to be off. Each page can be turned off separately below.",
@@ -91,9 +104,19 @@ class AutoDailyTask(AutoEstateTask):
                                   "mail content. Requires Read Only (No Claim) and Claim Daily "
                                   "Rewards to be on.",
         })
+        self.config_type["Vitality Destination"] = {"options": ["Off", *VITALITY_TARGETS]}
+        self.config_type["Vitality Mode"] = {"options": ["Preview", "Auto", "x1"]}
         self._last_estate_run = None
 
     def validate_config(self, key, value):
+        if key == "Vitality Mode":
+            return None if value in ("Preview", "Auto", "x1") else "Unknown Vitality mode."
+        if key == "Vitality Goal":
+            return None if value in (30, 60, 90, 120, 150) else "Choose 30, 60, 90, 120 or 150."
+        if key in ("Loading Timeout (s)", "Battle Timeout (s)"):
+            return None if isinstance(value, (int, float)) and 30 <= value <= 900 else "Choose 30 to 900 seconds."
+        if key == "Vitality Destination":
+            return None if value in ("Off", *VITALITY_TARGETS) else "Unknown Vitality destination."
         if key == "Claim Daily Rewards" or key in {
                 name for _, name in (*REWARD_SECTIONS, *EXTRA_SECTIONS)}:
             if not isinstance(value, bool):
@@ -194,6 +217,12 @@ class AutoDailyTask(AutoEstateTask):
         runner = DailyRewardsRunner(TaskRewardsSession(self),
                                     sections=self._reward_sections(),
                                     gateway=gateway)
+        runner.vitality_target = self.config.get("Vitality Destination", "Off")
+        runner.vitality_mode = self.config.get("Vitality Mode", "Preview")
+        runner.vitality_goal = int(self.config.get("Vitality Goal", 150))
+        runner.minimum_wait = float(self.config.get("Step Timeout (s)", 30))
+        runner.loading_timeout = float(self.config.get("Loading Timeout (s)", 180))
+        runner.battle_timeout = float(self.config.get("Battle Timeout (s)", 300))
         report = runner.run()
         guard_pending = bool(getattr(report, "guard_pending", False))
         if guard_pending:

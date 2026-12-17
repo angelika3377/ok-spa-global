@@ -255,6 +255,60 @@ class TestBattleVision(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertIsNone(find_combat_hud(_read(name)))
 
+    @staticmethod
+    def _without_text(frame, boxes):
+        """Blur relative boxes, imitating a client whose UI text differs."""
+        out = frame.copy()
+        height, width = out.shape[:2]
+        for left, top, right, bottom in boxes:
+            x0, y0 = int(left * width), int(top * height)
+            x1, y1 = int(right * width), int(bottom * height)
+            out[y0:y1, x0:x1] = cv2.blur(out[y0:y1, x0:x1], (41, 41))
+        return out
+
+    def test_combat_hud_works_without_the_chinese_legend(self):
+        # English clients draw a different (two-row) legend at the right edge.
+        legend = (0.89, 0.43, 0.99, 0.62)
+        for name in ("combat_16x9_locked_a.png", "combat_16x9_dodge_a.png",
+                     "combat_16x9_resolve_a.png"):
+            with self.subTest(name=name):
+                frame = self._without_text(_read(name), (legend,))
+                hud = find_combat_hud(frame)
+                self.assertIsNotNone(hud)
+                self.assertTrue(hud.preprocess.endswith("_only"))
+                self.assertGreater(hud.confidence, 0.85)
+                small = cv2.resize(frame, (1280, 720), interpolation=cv2.INTER_AREA)
+                self.assertIsNotNone(find_combat_hud(small))
+        for name in ("exploration_hud_16x9.png", "skip_story_screen_16x9.png",
+                     "skip_story_confirm_screen_16x9.png", "main.png",
+                     "combat_16x9_walk_false_positive_a.jpg",
+                     "combat_16x9_walk_false_positive_b.jpg",
+                     "combat_16x9_walk_false_positive_c.jpg"):
+            with self.subTest(name=name):
+                self.assertIsNone(find_combat_hud(_read(name)))
+
+    @unittest.skipUnless((FIXTURES / "local" / "english_combat_dodge_1920x1080.png").exists(),
+                         "local-only third-party capture (not committed)")
+    def test_combat_hud_on_english_client_capture(self):
+        # English client ("Casual Mode / Lock-On / Parry / Dodge"); foggy,
+        # re-compressed web capture with the bottom HUD blurred out.
+        frame = _read_fixture("local/english_combat_dodge_1920x1080.png")
+        hud = find_combat_hud(frame)
+        self.assertIsNotNone(hud)
+        self.assertGreater(hud.confidence, 0.55)
+        self.assertIsNotNone(find_dodge_prompt(frame))
+        self.assertIsNone(find_resolve_prompt(frame))
+
+    def test_prompts_match_by_icon_when_the_label_text_differs(self):
+        # Blur the lower half of the prompt band, where the 化解/闪避 label is.
+        label_band = (0.42, 0.665, 0.58, 0.72)
+        resolve = self._without_text(_read("combat_16x9_resolve_a.png"), (label_band,))
+        dodge = self._without_text(_read("combat_16x9_dodge_a.png"), (label_band,))
+        self.assertIsNotNone(find_resolve_prompt(resolve))
+        self.assertIsNone(find_dodge_prompt(resolve))
+        self.assertIsNotNone(find_dodge_prompt(dodge))
+        self.assertIsNone(find_resolve_prompt(dodge))
+
     def test_combat_hud_survives_720p_downscale_and_legacy_16x10(self):
         for name in (
             "combat_16x9_locked_a.png",

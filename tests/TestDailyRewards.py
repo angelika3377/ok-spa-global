@@ -190,6 +190,71 @@ class FakeSession:
 
 
 class TestRewardsReader(unittest.TestCase):
+    def test_phase_plan_ignores_go_and_requires_claim_dot(self):
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        frame[35:48, 80:130] = 220
+        reader = RewardsReader(Mock())
+        reader.tpl = Mock()
+        reader.tpl.visible.return_value = False
+        for label, dot, expected in (("Go", True, ()), ("Claim", False, ()),
+                                     ("Claim", True, (157, 562))):
+            reader.tpl.red.return_value = dot
+            reader.words = Mock(side_effect=[[("PhasePlan", 106, 45)],
+                [("CompletedEvents", 482, 109), ("4/7", 575, 113)], [(label, 157, 562)]])
+            self.assertEqual(reader.stage_reward(frame), expected)
+
+    def test_warrant_tabs_and_free_claim_only(self):
+        reader = RewardsReader(Mock())
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        active = "track_tab"
+        reader.tpl = Mock()
+        reader.tpl.visible.side_effect = lambda g, key, *args: key == active
+        reader.tpl.locate.return_value = None
+        reader.tpl.red.return_value = True
+        header = [("Truthfinder'sWarrant", 126, 34)]
+        reader.words = Mock(return_value=header + [("Journal", 96, 54)])
+        self.assertEqual(reader.scene(frame), "pass_track")
+        active = "task_tab"
+        for label, expected in [("UnlockVisionofTruth", None), ("PurchaseLevels", None),
+                                ("ClaimAll", (937, 660)), ("CollectAll", (937, 660))]:
+            reader.words.side_effect = [header, [(label, 937, 660), ("UnlockVisionofTruth", 1150, 660)]]
+            self.assertEqual(reader.pass_reward(frame, "pass_tasks"), expected)
+        reader.words.side_effect = [header, [("CollectAll", 1150, 660)]]
+        self.assertIsNone(reader.pass_reward(frame, "pass_tasks"))
+
+    def test_english_menu_split_pass_label_and_phase_plan(self):
+        reader = RewardsReader(Mock())
+        g = np.zeros((720, 1280), dtype=np.uint8)
+        left = [("Agenda", 372, 321), ("Inventory", 371, 400), ("PhasePlan", 519, 400)]
+        right = [("Warrant", 966, 327), ("Truthfinder's", 976, 314), ("Map", 1051, 321)]
+        with patch.object(reader, "words", side_effect=[left, right, left, right, left, right[:1], []]):
+            self.assertEqual(reader.menu_point(g, "pass"), (977, 322))
+            self.assertEqual(reader.menu_point(g, "plan"), (519, 399))
+            self.assertIsNone(reader.menu_point(g, "pass"))
+            self.assertFalse(reader.is_menu(g))
+
+    def test_english_receipt_needs_heading_and_close_prompt(self):
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        frame[150:160, 600:680] = 200
+        reader = RewardsReader(Mock())
+        heading = [("Obtained", 640, 156)]
+        prompt = [("Pressanywheretoclose", 640, 662)]
+        with patch.object(reader, "words", side_effect=[heading, prompt, heading, [], []]):
+            self.assertEqual(reader.scene(frame), "got")
+            self.assertNotEqual(reader.scene(frame), "got")
+            self.assertNotEqual(reader.scene(frame), "got")
+
+    def test_english_roam_in_progress_is_not_a_claim(self):
+        reader = RewardsReader()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        rows = [("Go", 1029, 245), ("InProgress", 1029, 358), ("Go", 1029, 469)]
+        with patch.object(reader, "words", return_value=rows):
+            self.assertEqual(reader._english_claim_y(frame), ())
+            frame[235:255, 1004:1052] = 255
+            self.assertIsNone(reader._english_claim_y(frame))
+            rows[0] = ("Claim", 1029, 245)
+            self.assertEqual(reader._english_claim_y(frame), 245)
+
     def setUp(self):
         self.reader = RewardsReader()
 
@@ -301,6 +366,56 @@ class TestRewardsReader(unittest.TestCase):
 
 
 class TestRewardsRunner(unittest.TestCase):
+    def test_fast_travel_requires_matching_map_and_unique_button(self):
+        reader = RewardsReader(Mock())
+        reader.words = Mock(return_value=[("FastTravel", 1084, 660)])
+        self.assertIsNone(reader.fast_travel_point(None, "Combat Training"))
+        reader.vitality_map = Mock(return_value=True)
+        for words in ([], [("Confirm", 1084, 660)], [("FastTravel", 900, 660)],
+                      [("FastTravel", 1084, 660)] * 2):
+            reader.words.return_value = words
+            self.assertIsNone(reader.fast_travel_point(None, "Combat Training"))
+
+    def test_vitality_stops_before_enter_gauntlet_without_home_or_pass(self):
+        for target in ("Combat Training", "Motive Analysis", "Funds Gathering"):
+            session = Mock()
+            session.stopped.return_value = False
+            session.input_ready.return_value = (True, "", "")
+            session.capture.return_value = np.zeros((720, 1280, 3), dtype=np.uint8)
+            reader = Mock()
+            reader.vitality_row.return_value = (1029, 245)
+            reader.vitality_card.return_value = (840, 308)
+            reader.fast_travel_point.return_value = (1084, 660)
+            reader.gauntlet_state.side_effect = [None, "approach", "approach", "interact", "interact"]
+            reader.gauntlet_menu.return_value = True
+            runner = DailyRewardsRunner(session, reader=reader)
+            runner.vitality_target = target
+            runner._open_roam = Mock()
+            runner._collect_roam_rows = Mock(return_value=0)
+            runner._collect_tiers = Mock(return_value=(False, 0))
+            runner._pass = Mock()
+            runner._home = Mock()
+            report = runner.run()
+            self.assertEqual(report.sections["roam"], "gauntlet_menu")
+            session.step_forward.assert_called_once()
+            session.press.assert_called_once_with("f")
+            self.assertEqual([c.args for c in session.click.call_args_list], [(1029, 245), (840, 308), (1084, 660)])
+            self.assertEqual(reader.vitality_card.call_args.args[1], target)
+            runner._pass.assert_not_called()
+            runner._home.assert_not_called()
+
+    def test_slow_menu_animation_does_not_toggle_esc(self):
+        reader = Mock()
+        reader.menu_point.side_effect = [None] * 5 + [(977, 322)]
+        reader.is_menu.return_value = False
+        runner = DailyRewardsRunner(Mock(), reader=reader)
+        runner._capture = Mock(return_value=np.zeros((720, 1280, 3), dtype=np.uint8))
+        runner._is_world = Mock(return_value=True)
+        runner._press, runner._wait, runner._click = Mock(), Mock(), Mock()
+        runner._menu("pass")
+        runner._press.assert_called_once_with("esc")
+        runner._click.assert_called_once_with(977, 322)
+
     def runner(self, session, reader=None):
         return DailyRewardsRunner(session, reader=reader, stability_timeout=0.05, poll=0.001)
 
