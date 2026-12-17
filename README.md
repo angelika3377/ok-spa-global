@@ -41,32 +41,39 @@ Screenshot templates are matched with the original template and threshold first.
 
 ## Download and get started
 
-1. Download the latest Windows installer or full archive from [Releases](https://github.com/yiboTvT/ok-spa/releases/latest).
-2. Run the installer, or extract the full archive completely to a writable folder before launching. Release packages include the required Python runtime and dependencies.
-3. Launch and log in to the game, then open ok-spa. Opening the app neither starts the game nor takes over the foreground.
-4. Follow [Quick Start](https://yibotvt.github.io/ok-spa/en/getting-started/) to check your settings and run your first task.
+This fork has no installer of its own. You install the official ok-spa, then replace its code with the code from this repository. The official package keeps providing Python and all dependencies.
 
-Take a few minutes to read [Tasks at a Glance](https://yibotvt.github.io/ok-spa/en/tasks/) to learn where each task starts, what it does, and which features claim rewards or spend resources.
+**Step 1 – install the official ok-spa**
 
-## Using this fork's code with the official installer
+1. Download the latest Windows installer (`.exe`) from [upstream Releases](https://github.com/yiboTvT/ok-spa/releases/latest) and run it. Choose an install folder you can find again, for example `E:\ok-spa`.
+2. Start ok-spa once so it finishes setting up, then close it completely, including the tray icon.
 
-This fork has no installer of its own. You install the official ok-spa release, then replace its code with the code from this repository. The official package keeps providing the bundled Python runtime and dependencies.
+**Step 2 – download this fork**
 
-1. **Install the official release** from [upstream Releases](https://github.com/yiboTvT/ok-spa/releases/latest), as described above, and start it once so it finishes setting up. Then close ok-spa completely, including the tray icon.
-2. **Find the app code folder.** It is inside the install folder: `<install folder>\data\apps\ok-spa\working` (for example `E:\ok-spa\data\apps\ok-spa\working`). It contains `main.py`, `src\`, `assets\`, and `i18n\`.
-3. **Get this fork's code**: on this repository's GitHub page choose **Code → Download ZIP** and extract it, or `git clone` the repository to any folder outside the install folder.
-4. **Copy the fork over the app code**, keeping your own settings, logs and reports. In PowerShell, with your own paths:
+3. At the top of this repository's GitHub page, click the green **Code** button → **Download ZIP**.
+4. Extract the ZIP to a folder **outside** the install folder, for example `E:\ok-spa-global-main`.
+
+**Step 3 – copy the fork over the installed code**
+
+5. The installed app code is in `<install folder>\data\apps\ok-spa\working` (for example `E:\ok-spa\data\apps\ok-spa\working`). It contains `main.py`, `src\`, `assets\`, and `i18n\`.
+6. Open PowerShell and run this command, with your own two paths:
 
    ```powershell
-   robocopy "<fork folder>" "<install folder>\data\apps\ok-spa\working" /E /XD .git .github configs logs cache screenshots reports site /XF config.py
+   robocopy "E:\ok-spa-global-main" "E:\ok-spa\data\apps\ok-spa\working" /E /XD .git .github configs logs cache screenshots reports site /XF config.py
    ```
 
-   `configs\` holds your task settings and claim guards, so it is never overwritten. `src\config.py` is excluded because it carries the installed version number used by the updater. If a release ever adds new task registrations to it, copy that file too.
-5. **Start ok-spa** from its normal shortcut, so it runs as your user. Screen capture and input do not work from a low-privilege shell. The new code is loaded at startup.
+   It copies the fork's files and keeps your settings (`configs\`), logs, and reports. `config.py` is skipped because it holds the installed version number used by the updater. Robocopy reports exit codes 0–7 as success.
 
-To update later, download the fork again and repeat step 4. **Do not use the in-app updater** while you run this fork's code: an official update replaces the `working` folder with upstream code, and you have to repeat step 4 afterwards. If the fork's `requirements.txt` ever needs packages the installed release does not have, install the matching official release first.
+**Step 4 – run**
 
-Personal data stays on your PC. Screenshots used for local calibration belong in `tests/fixtures/local/`, which git ignores. Blur your UID before sharing any screenshot.
+7. Log in to the game, then start ok-spa from its normal shortcut (not from an administrator or sandboxed shell, which cannot capture the screen or send input).
+8. Follow [Quick Start](https://yibotvt.github.io/ok-spa/en/getting-started/) to check your settings and run your first task.
+
+**Updating:** download the ZIP again and repeat steps 3–6. **Do not use the in-app updater**: it replaces the `working` folder with official code, and you then have to repeat step 6.
+
+**Privacy:** your settings and screenshots stay on your PC. Put screenshots for local calibration in `tests/fixtures/local/`, which git ignores, and blur your UID before sharing any screenshot.
+
+Take a few minutes to read [Tasks at a Glance](https://yibotvt.github.io/ok-spa/en/tasks/) to learn where each task starts, what it does, and which features claim rewards or spend resources.
 
 ## Documentation
 
