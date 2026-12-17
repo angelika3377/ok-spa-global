@@ -1,55 +1,60 @@
-<img src="icons/icon.png" width="148" alt="ok-spa 图标">
+<img src="icons/icon.png" width="148" alt="ok-spa icon">
 
-# ok-spa
+# ok-spa-global
 
-**《白银之城》Windows 桌面自动化助手**
+**English Translation for Global use**
 
-[中文文档](https://yibotvt.github.io/ok-spa/) · [English](README_en.md) · [下载最新版本](https://github.com/yiboTvT/ok-spa/releases/latest)
+This fork of [yiboTvT/ok-spa](https://github.com/yiboTvT/ok-spa) focuses on English localization for global users. Localization is a work in progress. English application text does not yet imply compatibility with the English in-game interface. Existing OCR rules and automation behavior are preserved.
 
-ok-spa 将游戏中的重复操作整理成可以随时暂停和停止的任务。应用在本机运行，通过识别屏幕画面，用鼠标和键盘完成操作。
 
-> **使用前请留意：** 自动化工具可能违反游戏用户协议并导致账号处罚。部分任务会领取奖励或消耗游戏内资源，请先检查任务设置。项目仍在持续开发，尚未完成所有任务的完整真机长期测试，建议从只读预览或默认关闭的功能开始。
+**A Windows desktop automation assistant for *Silver Palace***
 
-## 功能概览
+[English documentation](https://yibotvt.github.io/ok-spa/en/) · [简体中文](README_zh.md) · [Upstream release](https://github.com/yiboTvT/ok-spa/releases/latest)
 
-**日常与资源**
+ok-spa turns repetitive in-game actions into tasks you can pause and stop at any time. It runs locally, recognizes what is on the screen, and operates the game with mouse and keyboard input.
 
-- **一键日常**：从游戏主界面运行已经接入的日常模块，目前只包含城市地产普通收益。默认只读预览，每次运行保存报告。
-- **城市地产收益**：读取普通收益的预告、余额和冷却。默认只查看、不领取，确认读数后可自行开启领取。
-- **咖啡工坊**：进入营业界面后启动，支持日常、速刷、峰值模式，自动制作饮品、处理小游戏、结算并领取奖励。不会购买或补充体力。
-- **红藤卡牌**：进入玩法界面后启动，自动识别手牌并出牌、弃牌、处理局内商店交易和结算。默认跳过奖励，不消耗 5 行程，也不会选择「红藤尽头」。
+> **Before you start:** Automation tools may violate the game's terms of service and lead to account penalties. Some tasks claim rewards or spend in-game resources, so review their settings first. The project is still in active development and has not been tested over long live sessions for every feature. Start with a read-only preview or a feature that is off by default.
 
-**常驻辅助**
+## Features
 
-- **辅助战斗**：包括自动战斗、自动化解和自动闪避。需要先在游戏内开启简化战斗和进攻辅助；不会移动角色、寻路、选择目标或释放主动技能。
-- **自动登录**：在登录标题界面点击 `CLICK TO START`。
-- **自动跳过剧情**：识别跳过按钮并确认，开启后会跳过遇到的剧情内容。
-- **自动收集线索**：在线索收集界面逐个点击当前可见的线索图标。同一类线索可能有多种外观，每次可能出现 1～5 个或更多，任务会按画面实际数量处理。
+**Daily activities and resources**
 
-所有任务面向简体中文游戏界面和前台 16:9 画面。常驻触发任务默认开启，不需要的功能可以在任务页分别关闭。
+- **Daily Automation**: runs the integrated daily modules from the game's main screen; currently only ordinary City Estate income. It previews without claiming by default and saves a report for each run.
+- **City Estate Income**: reads the forecast, balance, and cooldown of ordinary income. It only previews by default; after checking the readings, you can enable claiming.
+- **Coffee Workshop**: start it inside the service screen. Daily, Fast, and Peak modes automatically prepare drinks, handle minigames, settle, and claim rewards. It never buys or refills stamina.
+- **Redvine Card Game**: start it inside the activity screen. It reads your hand and handles plays, discards, in-game shop trades, and settlement. Rewards are skipped by default, so no 5 travel passes are spent, and it never selects "Redvine's End".
 
-## 下载与开始
+**Background assistance**
 
-1. 从 [Releases](https://github.com/yiboTvT/ok-spa/releases/latest) 下载最新版 Windows 安装程序或全量压缩包。
-2. 安装程序按向导完成安装；压缩包请完整解压到有写入权限的目录后再启动。发布包已包含运行所需的 Python 和依赖。
-3. 启动游戏并登录，再打开 ok-spa。应用不会自动启动游戏，也不会主动抢占前台。
-4. 按照[快速开始](https://yibotvt.github.io/ok-spa/getting-started/)检查设置并运行第一个任务。
+- **Combat Assistance**: Auto Battle, Auto Resolve, and Auto Dodge. Enable Simplified Combat and Offensive Assist in the game first. ok-spa does not move your character, find paths, select targets, or cast active skills.
+- **Auto Login**: clicks `CLICK TO START` on the login title screen.
+- **Auto Skip Story**: recognizes and confirms the skip prompt. When enabled, it skips story scenes it encounters.
+- **Auto Collect Clues**: clicks each currently visible clue icon on the collection screen. The same clue may have several appearances, and there may be 1–5 or more in a scene. The task handles as many as are visible.
 
-建议先花几分钟阅读[任务一览](https://yibotvt.github.io/ok-spa/tasks/)，了解每个任务从哪里启动、会做什么，以及哪些功能会领取奖励或消耗资源。
+All tasks target Simplified Chinese game UI and a visible 16:9 game window in the foreground. Background trigger tasks are enabled by default; turn off any you do not need on the Tasks page.
 
-## 文档
+## Download and get started
 
-- [快速开始](https://yibotvt.github.io/ok-spa/getting-started/)：安装、首次运行、暂停与停止
-- [设置与配置](https://yibotvt.github.io/ok-spa/configuration/)：游戏路径、画面与输入、模板分组、版本更新
-- [任务一览](https://yibotvt.github.io/ok-spa/tasks/)：全部任务及默认行为
-- 任务详解：[一键日常](https://yibotvt.github.io/ok-spa/daily/) · [城市地产收益](https://yibotvt.github.io/ok-spa/estate/) · [咖啡工坊](https://yibotvt.github.io/ok-spa/coffee/) · [红藤卡牌](https://yibotvt.github.io/ok-spa/cardgame/)
-- [开发与发布](https://yibotvt.github.io/ok-spa/development/)：源码运行、测试、模板适配、MCP 调试和发布流程
+1. Download the latest Windows installer or full archive from [Releases](https://github.com/yiboTvT/ok-spa/releases/latest).
+2. Run the installer, or extract the full archive completely to a writable folder before launching. Release packages include the required Python runtime and dependencies.
+3. Launch and log in to the game, then open ok-spa. Opening the app neither starts the game nor takes over the foreground.
+4. Follow [Quick Start](https://yibotvt.github.io/ok-spa/en/getting-started/) to check your settings and run your first task.
 
-英文文档位于 [English](https://yibotvt.github.io/ok-spa/en/)，文档源文件在 [`docs/`](docs/)。
+Take a few minutes to read [Tasks at a Glance](https://yibotvt.github.io/ok-spa/en/tasks/) to learn where each task starts, what it does, and which features claim rewards or spend resources.
 
-## 从源码运行
+## Documentation
 
-需要 Python 3.12。
+- [Quick Start](https://yibotvt.github.io/ok-spa/en/getting-started/): installation, first run, pausing, and stopping
+- [Settings and Configuration](https://yibotvt.github.io/ok-spa/en/configuration/): game path, display and input, template groups, and updates
+- [Tasks at a Glance](https://yibotvt.github.io/ok-spa/en/tasks/): every task and its default behavior
+- Task guides: [Daily Automation](https://yibotvt.github.io/ok-spa/en/daily/) · [City Estate Income](https://yibotvt.github.io/ok-spa/en/estate/) · [Coffee Workshop](https://yibotvt.github.io/ok-spa/en/coffee/) · [Redvine Card Game](https://yibotvt.github.io/ok-spa/en/cardgame/)
+- [Development and Release](https://yibotvt.github.io/ok-spa/en/development/): running from source, testing, template adaptation, MCP debugging, and releases
+
+Chinese documentation is available at [简体中文](https://yibotvt.github.io/ok-spa/). Sources live under [`docs/`](docs/).
+
+## Run from source
+
+Python 3.12 is required.
 
 ```powershell
 py -3.12 -m venv .venv
@@ -58,7 +63,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe main_debug.py
 ```
 
-运行测试、检查文案和严格构建文档：
+Run tests, check localization files, and build the documentation strictly:
 
 ```powershell
 .\.venv\Scripts\python.exe run_tests.py
@@ -66,19 +71,19 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m mkdocs build --strict
 ```
 
-`tools/check.py` 会一起执行上述检查。更多说明见[开发与发布](docs/development.md)和 [`AGENTS.md`](AGENTS.md)。
+`tools/check.py` runs these checks together. See [Development and Release](docs/development.md) and [`AGENTS.md`](AGENTS.md) for details.
 
-## 许可证与致谢
+## License and credits
 
-本项目以 **GNU Affero General Public License v3.0 或更高版本** 开源，详见 [`LICENSE`](LICENSE)。
+ok-spa is licensed under the **GNU Affero General Public License v3.0 or later**. See [`LICENSE`](LICENSE).
 
-感谢以下项目与贡献者：
+Thanks to the projects and contributors that made this possible:
 
-- [ok-script](https://github.com/ok-oldking/ok-script)：自动化框架与任务运行时。
-- [ok-script-app](https://github.com/ok-oldking/ok-script-app)：项目模板与桌面应用基础。
-- [OnnxOCR](https://github.com/ok-oldking/OnnxOCR)：文字识别支持。
-- [PyQt-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets)：界面控件与主题。
-- [silverpalace-auto](https://github.com/Gloaming02/silverpalace-auto)：咖啡工坊与红藤卡牌的逻辑、策略及素材参考，MIT 许可。
-- [SilverPalaceQuickLaunch](https://github.com/WGecy/SilverPalaceQuickLaunch)：快速启动握手方案参考，MIT 许可。
+- [ok-script](https://github.com/ok-oldking/ok-script): automation framework and task runtime.
+- [ok-script-app](https://github.com/ok-oldking/ok-script-app): project template and desktop app foundation.
+- [OnnxOCR](https://github.com/ok-oldking/OnnxOCR): text recognition support.
+- [PyQt-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets): interface controls and themes.
+- [silverpalace-auto](https://github.com/Gloaming02/silverpalace-auto): reference logic, strategies, and assets for Coffee Workshop and Redvine Card Game, MIT licensed.
+- [SilverPalaceQuickLaunch](https://github.com/WGecy/SilverPalaceQuickLaunch): reference implementation for the quick-launch handshake, MIT licensed.
 
-第三方来源、原始许可和游戏美术素材的权利说明见 [`third_party/`](third_party/) 与 [`icons/README.md`](icons/README.md)。应用图标与游戏素材不适用本项目的 AGPL 许可。
+Third-party sources, original licenses, and rights information for game artwork are under [`third_party/`](third_party/) and [`icons/README.md`](icons/README.md). App icons and game artwork are not covered by this project's AGPL license.
