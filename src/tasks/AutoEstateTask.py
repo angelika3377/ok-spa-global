@@ -117,6 +117,9 @@ class AutoEstateTask(ForegroundGuard, MyBaseTask):
                 return False
             if action.target == INCOME:
                 if run.before is None or fresh.view != run.before or not fresh.view.ready:
+                    if (not fresh.view.conflict and not self._guard.pending()
+                            and run.resample_before_click(self._now())):
+                        return True
                     run.abort("confirmation_failed", "The income state changed before the claim "
                               "click could be confirmed; nothing was submitted.")
                     return False
@@ -185,6 +188,8 @@ class AutoEstateTask(ForegroundGuard, MyBaseTask):
                     run.abort("stopped", "The task was stopped before an action could be confirmed.")
                     break
                 reading = self._observe()
+                if reading.reason:
+                    record_diagnostic(self, "estate_read", reason=reading.reason)
                 if reading.reason in FATAL_READER_REASONS or reading.reason.startswith("reader_error"):
                     message = ("The captured client area is not 16:9; this calibrated estate reader "
                                "stopped without input." if reading.reason == "aspect" else
@@ -199,6 +204,9 @@ class AutoEstateTask(ForegroundGuard, MyBaseTask):
                 if action is not None:
                     if not self._execute(action, run):
                         break
+                    if action.kind == "click" and action.target != INCOME:
+                        # Foreground waits and OCR rechecks precede the actual click.
+                        run.deadline = self._now() + run.step_timeout
                 else:
                     self.sleep(0.15)
         except Exception as error:

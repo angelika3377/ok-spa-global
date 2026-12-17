@@ -133,10 +133,24 @@ class EstateRun:
         self.confirmed = False
         self.outcome = None
         self.notes = []
+        self.menu_retry = None
+        self.income_rechecks = 0
 
     def _send(self, action):
         self.session.reset()
         return action
+
+    def resample_before_click(self, now):
+        """Discard an unsent proposal and require a new stable pair of frames."""
+        if (self.expected != ESTATE or self.pending != INCOME or self.before is None
+                or self.income_rechecks >= 2 or self.returning or self.finished):
+            return False
+        self.income_rechecks += 1
+        self.pending = self.before = None
+        self.session.reset()
+        self.deadline = now + self.step_timeout
+        self.notes.append("Income reading changed before input. Checking again without clicking.")
+        return True
 
     def _leave(self, now):
         self.returning = True
@@ -168,6 +182,8 @@ class EstateRun:
             return self._finish("no_button", f"'{label}' was not a unique target on the "
                                  f"{reading.view.page} page; no click was sent.")
         self.expected = expected
+        if reading.view.page == MENU and expected == CITY:
+            self.menu_retry = (label, point)
         self.deadline = float(now) + self.step_timeout
         return self._send(EstateAction("click", label, point, reading.view.page))
 
@@ -219,6 +235,15 @@ class EstateRun:
         # A run may start while the main menu is already open.
         if self.expected == HOME and not self.returning and view.page == MENU:
             self.expected = MENU
+        if (self.menu_retry and self.expected == CITY and view.page == MENU
+                and not self.returning and not self.pending
+                and now >= self.deadline - self.step_timeout * 0.6):
+            label, point = self.menu_retry
+            if reading.buttons.get(label) == point:
+                self.menu_retry = None
+                self.deadline = now + self.step_timeout
+                self.notes.append("Menu still visible. Retrying City Affairs once.")
+                return self._send(EstateAction("click", label, point, MENU))
         if view.page != self.expected:
             return None
 
@@ -250,6 +275,10 @@ class EstateRun:
 
         if self.pending == INCOME:
             return self._verify(reading, prev, now)
+
+        if reading.reason == "claim_labels_unreadable":
+            return self._finish_leave("skipped", "City Property confirmed, but the income label "
+                                      "was unreadable. Skipped without claiming.", now)
 
         failure = self._failure_view(view, now)
         if failure is not None:

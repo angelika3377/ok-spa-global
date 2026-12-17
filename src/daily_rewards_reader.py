@@ -19,6 +19,7 @@ import numpy as np
 WIDTH = 1280
 HEIGHT = 720
 PASS = ("pass_tasks", "pass_track")
+VITALITY_TARGETS = ("Combat Training", "Motive Analysis", "Funds Gathering")
 TEMPLATES_PATH = Path(__file__).resolve().parent.parent / "assets" / "daily" / "ui.npz"
 
 # The world HUD keycaps stay opaque on both light and dark scenery; the cropped
@@ -154,29 +155,86 @@ class RewardsReader:
         # got + dismiss pair.  Both are receipts and use the same dismissal.
         if has(g, "got_large", .74) or (has(g, "got") and has(g, "dismiss", .68)):
             return "got"
+        if self.task is not None and g[185:320].mean() < 65 and g[141:172, 560:720].std() > 10:
+            title = self.words(img, 560, 141, 720, 172, .8, 3)
+            if any(s.casefold() == "obtained" and abs(x - 640) <= 20 for s, x, _ in title):
+                prompt = self.words(img, 530, 641, 750, 681, .75, 3)
+                if any(s.casefold() == "pressanywheretoclose" and abs(x - 640) <= 25
+                       for s, x, _ in prompt):
+                    return "got"
         if has(g, "pass_tasks") and has(g, "task_tab", .70):
             return "pass_tasks"
         if has(g, "pass_track") and has(g, "track_tab", .70):
             return "pass_track"
+        if self.task is not None:
+            track = has(g, "track_tab", .70)
+            tasks = has(g, "task_tab", .70)
+            if track != tasks:
+                header = self.words(img, 62, 15, 295, 75, .78, 3)
+                title = "".join(s for s, x, y in sorted(header, key=lambda row: row[1])
+                                if 22 <= y <= 43)
+                if re.sub("[^a-z]", "", title.casefold()) == "truthfinderswarrant":
+                    if track and any(s.casefold() == "journal" and y > 43 for s, x, y in header):
+                        return "pass_track"
+                    if tasks and not any(s.casefold() == "journal" for s, _, _ in header):
+                        return "pass_tasks"
         if has(g, "pass_up", .79):
             return "pass_up"
-        if has(g, "todo", .70):
-            if has(g, "roam") and has(g, "levels", .68):
+        todo = has(g, "todo", .70)
+        if has(g, "levels", .68):
+            if todo and has(g, "roam"):
                 return "roam"
+            if self._english_roam(img):
+                return "roam"
+        if todo:
             return "todo"
         if has(g, "plan") and has(g, "plan_bar"):
             return "plan"
+        if self.task is not None and g[32:57, 65:157].std() > 8:
+            title = self.words(img, 55, 17, 210, 74, .75, 2.5)
+            if any(s.casefold() == "phaseplan" for s, _, _ in title):
+                bar = self.words(img, 385, 87, 610, 127, .75, 2.5)
+                if any(s.casefold() == "completedevents" for s, _, _ in bar):
+                    return "plan"
         return ""
 
     def world(self, g):
         return all(self.tpl.world_key(g, key) for key in _KEYCAPS)
 
     def is_menu(self, g):
-        return self.tpl.visible(g, "menu_pass") or self.tpl.visible(g, "menu_plan")
+        return (self.tpl.visible(g, "menu_pass") or self.tpl.visible(g, "menu_plan")
+                or bool(self._english_menu(g)))
+
+    def _english_menu(self, g):
+        if self.task is None:
+            return {}
+        left = self.words(g, 188, 302, 590, 422, .78, 3)
+
+        def tile(words, x, y):
+            parts = [(cy, cx, text) for text, cx, cy in words
+                     if abs(cx - x) < 35 and abs(cy - y) < 18]
+            return re.sub("[^a-z]", "", "".join(t for _, _, t in sorted(parts)).casefold())
+
+        if tile(left, 372, 321) != "agenda" or tile(left, 371, 400) != "inventory":
+            return {}
+        points = {}
+        if tile(left, 519, 400) == "phaseplan":
+            points["plan"] = (519, 399)
+        right = self.words(g, 705, 307, 1100, 425, .78, 3)
+        if (tile(right, 977, 321) == "truthfinderswarrant"
+                and tile(right, 1051, 321) == "map"):
+            points["pass"] = (977, 322)
+        return points
 
     def menu_point(self, g, key):
-        if key not in ("pass", "plan") or not self.is_menu(g):
+        if key not in ("pass", "plan"):
             return None
+        if not self.tpl.visible(g, "menu_" + key):
+            english = self._english_menu(g)
+            if english:
+                return english.get(key)
+            if not (self.tpl.visible(g, "menu_pass") or self.tpl.visible(g, "menu_plan")):
+                return None
         template = self.tpl.bank["menu_" + key]
         x, y = (int(v) for v in self.tpl.bank["xy_menu_" + key])
         h, w = template.shape
@@ -190,6 +248,29 @@ class RewardsReader:
         return None
 
     # ---- 城中漫游 ---------------------------------------------------
+    def _english_roam(self, img):
+        if self.task is None:
+            return False
+        for rect in ((80, 12, 271, 84), (180, 138, 369, 180)):
+            words = self.words(img, *rect, .78, 2.5)
+            if not any(s.casefold() == "cityroaming" for s, _, _ in words):
+                return False
+        return True
+
+    def _english_claim_y(self, img):
+        buttons = self.words(img, 970, 193, 1110, 574, .78, 2.5)
+        rows = [(s.casefold(), y) for s, x, y in buttons if abs(x - 1028) <= 23]
+        claims = [y for s, y in rows if s == "claim"]
+        if not claims:
+            if not rows or any(s not in ("go", "inprogress", "claimed", "completed") for s, _ in rows):
+                return None
+            # A bright unreadable control must not count as a vanished claim.
+            if any(gray(img)[y-10:y+10, 1004:1052].mean() >= 140 for y in (245, 357, 469)):
+                return None
+            return ()
+        y = min(claims)
+        return y if sum(abs(v - y) < 30 for _, v in rows) == 1 else None
+
     def finished_task(self, img):
         """Return (name, x, y) for the first ready row, () if none, None if unsure."""
         if self.scene(img) != "roam":
@@ -198,9 +279,16 @@ class RewardsReader:
         claim = self.tpl.bank["roam_claim"]
         scores = cv2.matchTemplate(g[193:575, 990:1066], claim, cv2.TM_CCOEFF_NORMED)
         hits = np.where(scores.max(axis=1) >= .83)[0]
-        if not len(hits):
+        # scene() already confirmed both English labels if the Chinese tab was absent.
+        english = not (self.tpl.visible(g, "todo", .70) and self.tpl.visible(g, "roam"))
+        if english:
+            y = self._english_claim_y(img)
+            if not y:
+                return y
+        elif len(hits):
+            y = int(hits[0]) + 193 + claim.shape[0] // 2
+        else:
             return ()
-        y = int(hits[0]) + 193 + claim.shape[0] // 2
         # A 前往 button occupies the same slot before completion; require the
         # bright 领取 button and its own points badge before trusting OCR.
         if not 231 <= y <= 532 or g[y - 13:y + 14, 1004:1052].mean() < 140:
@@ -216,9 +304,90 @@ class RewardsReader:
         progress = [number(s) for s, x, v in rows if 17 <= v - y <= 38 and 365 <= x < 530]
         if len(names) != 1 or len(progress) != 1:
             return None
-        if not re.fullmatch(r"进度([1-9]\d{0,2})/\1", progress[0]):
+        prefix = "Progress" if english else "进度"
+        if not re.fullmatch(prefix + r"([1-9]\d{0,2})/\1", progress[0], re.I):
             return None
         return names[0], 1028, round(y / 4) * 4
+
+    def vitality_row(self, img, include_progress=False):
+        if self.scene(img) != "roam":
+            return None
+        rows = self.words(img, 347, 191, 745, 575, .75, 2.5)
+        titles = [y for s, _, y in rows if s.casefold().rstrip(".") == "spendatotalof150vitality"]
+        if not titles:
+            return () if any(s.startswith("Progress") for s, _, _ in rows) else None
+        if len(titles) != 1:
+            return None
+        y = titles[0]
+        progress = [int(m[1]) for s, _, v in rows if 34 <= v-y <= 58
+                    and (m := re.fullmatch(r"Progress(\d{1,3})/150", s, re.I))]
+        if len(progress) != 1 or progress[0] > 150:
+            return None
+        if progress[0] == 150:
+            return ()
+        buttons = self.words(img, 970, 193, 1110, 574, .78, 2.5)
+        go = [(x, v) for s, x, v in buttons if s.casefold() == "go"
+              and abs(x-1028) < 23 and 10 <= v-y <= 32]
+        if include_progress and len(go) == 1:
+            return (*go[0], progress[0])
+        return go[0] if len(go) == 1 else None
+
+    def vitality_card(self, img, target):
+        heading = self.words(img, 55, 15, 330, 76, .75, 2.5)
+        if not any(re.sub("[^a-z]", "", s.casefold()) == "detectivesgauntlets"
+                   for s, _, _ in heading):
+            return None
+        left = (361, 614, 867)[VITALITY_TARGETS.index(target)]
+        card = self.words(img, left, 190, left+265, 332, .72, 2)
+        if not any(s == target.replace(" ", "") and y < 230 for s, _, y in card):
+            return None
+        if not any(s == "30" and 130 < x-left < 180 and y > 290 for s, x, y in card):
+            return None
+        go = [(x, y) for s, x, y in card if s == "Go" and 205 < x-left < 242 and 290 < y < 325]
+        return go[0] if len(go) == 1 else None
+
+    def vitality_map(self, img, target):
+        header = self.words(img, 905, 12, 1170, 69, .75, 2.5)
+        return True if any(s == target.replace(" ", "") for s, _, _ in header) else None
+
+    def fast_travel_point(self, img, target):
+        if target not in VITALITY_TARGETS or not self.vitality_map(img, target):
+            return None
+        words = self.words(img, 920, 630, 1240, 689, .83, 3)
+        if len(words) != 1:
+            return None
+        label, x, y = words[0]
+        if label.casefold() == "fasttravel" and abs(x - 1084) <= 25 and abs(y - 660) <= 12:
+            return (1084, 660)
+        return None
+
+    def gauntlet_state(self, img, target):
+        if target not in VITALITY_TARGETS:
+            return None
+        name = target.replace(" ", "").casefold()
+        marker = self.words(img, 345, 105, 735, 298, .75, 3)
+        centers = [(x, y) for s, x, y in marker if s.casefold() == name]
+        if len(centers) != 1:
+            return None
+        x, y = centers[0]
+        if not any(s.casefold() == "dailyroutine" and abs(x-u) < 35 and 10 < v-y < 45
+                   for s, u, v in marker):
+            return None
+        prompt = self.words(img, 604, 345, 850, 405, .75, 3)
+        if (any(s.casefold() == "f" and abs(u-630) < 15 for s, u, v in prompt)
+                and any(s.casefold() == "startgauntlet" and abs(u-744) < 35
+                        for s, u, v in prompt)):
+            return "interact"
+        if not prompt and 440 <= x <= 730 and y >= 135:
+            return "approach"
+        return None
+
+    def gauntlet_menu(self, img, target):
+        title = self.words(img, 55, 17, 300, 70, .75, 2)
+        if not any(s.casefold() == target.replace(" ", "").casefold() for s, _, _ in title):
+            return None
+        buttons = self.words(img, 950, 630, 1260, 690, .75, 2)
+        return True if any(s.casefold() == "entergauntlet" for s, _, _ in buttons) else None
 
     def milestone(self, img):
         if self.scene(img) != "roam":
@@ -251,12 +420,28 @@ class RewardsReader:
         dot = self.tpl.red(img, 615 if tab == "pass_tasks" else 555, 18, 9)
         if not dot:
             return ()
-        return self.tpl.locate(gray(img), "pass_all", (814, 630, 1266, 688), .84)
+        region = (814, 630, 1266, 688)
+        point = self.tpl.locate(gray(img), "pass_all", region, .84)
+        if point or self.task is None:
+            return point
+        words = self.words(img, *region, .85, 3)
+        # The adjacent right-hand button unlocks the premium track.
+        targets = [(x, y) for s, x, y in words if s.casefold() in {"claimall", "collectall"}
+                   and 840 < x < 1035 and 640 < y < 680]
+        return targets[0] if len(targets) == 1 else None
 
     def stage_reward(self, img):
         if self.scene(img) != "plan":
             return None
-        point = self.tpl.locate(gray(img), "plan_claim", (22, 510, 1245, 615), .82)
+        g = gray(img)
+        if self.task is not None and not (self.tpl.visible(g, "plan") and self.tpl.visible(g, "plan_bar")):
+            buttons = self.words(img, 25, 524, 1240, 594, .83, 2.5)
+            for label, x, y in sorted(buttons, key=lambda row: row[1]):
+                if (label.casefold() == "claim" and 110 <= x <= 1160 and 545 <= y <= 580
+                        and self.tpl.red(img, x + 101, y - 269, 12)):
+                    return x, y
+            return ()
+        point = self.tpl.locate(g, "plan_claim", (22, 510, 1245, 615), .82)
         return point if point and self.tpl.red(img, point[0] + 101, point[1] - 269, 12) else ()
 
     # ---- OCR --------------------------------------------------------

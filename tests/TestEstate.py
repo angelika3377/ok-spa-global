@@ -53,6 +53,34 @@ class Driver:
 
 
 class TestEstateRun(unittest.TestCase):
+    def test_unreadable_income_leaves_without_click_and_returns_home(self):
+        driver = Driver(self)
+        unknown = EstateReading(EstateView(ESTATE), reason="claim_labels_unreadable")
+        action = driver.go_to_estate(unknown)
+        self.assertEqual((action.kind, action.target), ("key", ESC))
+        driver.return_main()
+        self.assertEqual(driver.run.outcome, "skipped")
+        self.assertFalse(any(a.target == INCOME for a in driver.actions))
+
+    def test_unreadable_income_cannot_clear_a_pending_claim(self):
+        driver = Driver(self)
+        driver.go_to_estate()
+        unknown = EstateReading(EstateView(ESTATE), reason="claim_labels_unreadable")
+        self.assertIsNone(driver.stable(unknown))
+        self.assertEqual(driver.run.pending, INCOME)
+        self.assertFalse(driver.run.confirmed)
+    def test_stalled_menu_retries_once_only_on_same_target(self):
+        driver = Driver(self)
+        menu = read(MENU, {"城中动向": (448, 596)})
+        first = driver.stable(menu)
+        self.assertEqual(first.kind, "click")
+        self.assertIsNone(driver.stable(menu))
+        self.assertIsNone(driver.tick(read(MENU), step=4.5))
+        self.assertEqual(driver.tick(menu), first)
+        self.assertIsNone(driver.tick(menu, step=5))
+        self.assertIsNone(driver.tick(menu, step=1))
+        self.assertEqual(len(driver.actions), 2)
+
     def test_delta_never_guesses_missing_values(self):
         old = EstateView(ESTATE, balance=(90, None))
         new = EstateView(ESTATE, balance=(123, 42))

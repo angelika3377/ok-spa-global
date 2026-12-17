@@ -17,6 +17,27 @@ READY = EstateView(ESTATE, amount=(33, 0), rate=(1, 0), balance=(90, 40), availa
 
 
 class TestAutoEstateTask(unittest.TestCase):
+    def test_income_change_restarts_stability_before_any_click(self):
+        task = self.make_task()
+        task._guard = EstateGuard(self.temp_guard())
+        task._now = lambda: 1
+        run = EstateRun(0)
+        run.expected = ESTATE
+        buttons = {INCOME: (370, 116)}
+        initial = reading(READY, buttons)
+        changed = reading(EstateView(ESTATE, amount=(34, 0), rate=(1, 0),
+                                     balance=(90, 40), available=True), buttons)
+        task._observe = lambda: changed
+        self.assertIsNone(run.tick(initial, .1))
+        self.assertTrue(task._execute(run.tick(initial, .2), run))
+        task.click_relative.assert_not_called()
+        self.assertIsNone(task._guard.pending())
+        self.assertIsNone(run.pending)
+        self.assertIsNone(run.tick(changed, 1.1))
+        self.assertTrue(task._execute(run.tick(changed, 1.2), run))
+        task.click_relative.assert_called_once()
+        self.assertEqual(task._guard.pending()["before"]["amount"], [34, 0])
+
     def make_task(self):
         task = AutoEstateTask(Mock(), None)
         task.config = dict(task.default_config)

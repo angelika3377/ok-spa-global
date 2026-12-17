@@ -62,12 +62,33 @@ _VISION_TEMPLATE_PATHS = {
 _COMBAT_HUD_ANCHORS = {
     _PROFILE_16X9: (
         ("legend", _BATTLE_ASSETS / "hud_16x9_legend_2304x1296.png", 2088, 581),
-        ("status", _BATTLE_ASSETS / "hud_16x9_status_2304x1296.png", 948, 1164),
+        # Left end cap of the player HP bar: no text and no energy pips (their
+        # count and fill change), so it looks the same in every client language.
+        ("status", _BATTLE_ASSETS / "hud_16x9_hpbar_2304x1296.png", 920, 1186),
     ),
     _PROFILE_16X10: (
         ("legend", _BATTLE_ASSETS / "hud_16x10_legend_2304x1440.png", 2090, 775),
     ),
 }
+# The legend anchor contains UI text (Simplified Chinese 简化模式/锁定/化解/闪避).
+# Other client languages draw a different legend (English shows only
+# "Parry" and "Dodge Shift"), so it can never match there.  The bottom player
+# status strip (HP bar and energy pips) has no text and is identical in every
+# language; on its own it must clear this stricter score.  Measured: 0.94-0.99
+# in real combat, at most 0.15 on exploration, story, menu and login frames.
+# The icon column of the legend (mode ring, mouse icons, Shift keycap) sits at
+# the same place in every language (checked on an English "Casual Mode /
+# Lock-On / Parry / Dodge" frame), so the legend anchor also scores just that
+# column: (x offset, width) inside the legend template.  Unrelated frames
+# score at most 0.09 on it.
+_HUD_LEGEND_ICON_COLUMN = (104, 38)
+# When one anchor is hidden (combat effects, a blurred or foggy strip), the
+# other may still prove combat on its own if it clears this stricter score.
+# Both anchors score at most 0.22 outside combat; real combat is 0.93-1.00
+# natively and 0.75 after a 720p downscale.  The legend moves when it has
+# fewer rows (English clients may show only "Casual Mode / Parry"), so the
+# HP-bar anchor alone is the usual proof there.
+_HUD_SINGLE_ANCHOR_THRESHOLD = 0.50
 _HUD_CONTRAST_SIGMA = 2.0
 _HUD_SEARCH_MARGIN = 12
 # Two independent anchors must both match.  Keeping the threshold well above
@@ -371,6 +392,32 @@ def find_locked_marker(frame, threshold=_DEFAULT_LOCK_THRESHOLD):
     return _locate_locked_marker(normalized_canvas, original_size, profile, threshold)
 
 
+@lru_cache(maxsize=None)
+def _legend_icon_template(path):
+    """High-pass template of only the language-independent legend icons."""
+    patch = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+    if patch is None:
+        raise FileNotFoundError(f"combat HUD anchor template is missing: {path}")
+    offset, width = _HUD_LEGEND_ICON_COLUMN
+    gray = patch[:, offset:offset + width].astype(np.float32)
+    return gray - cv2.GaussianBlur(gray, (0, 0), _HUD_CONTRAST_SIGMA)
+
+
+def _legend_icon_score(high_pass, path, expected_x, expected_y):
+    template = _legend_icon_template(path)
+    template_height, template_width = template.shape[:2]
+    canvas_height, canvas_width = high_pass.shape[:2]
+    left = expected_x + _HUD_LEGEND_ICON_COLUMN[0]
+    x0 = max(0, left - _HUD_SEARCH_MARGIN)
+    y0 = max(0, expected_y - _HUD_SEARCH_MARGIN)
+    x1 = min(canvas_width, left + template_width + _HUD_SEARCH_MARGIN)
+    y1 = min(canvas_height, expected_y + template_height + _HUD_SEARCH_MARGIN)
+    if x1 - x0 < template_width or y1 - y0 < template_height:
+        return 0.0
+    response = cv2.matchTemplate(high_pass[y0:y1, x0:x1], template, cv2.TM_CCOEFF_NORMED)
+    return float(cv2.minMaxLoc(response)[1])
+
+
 def _combat_hud_anchor_scores(high_pass, anchors):
     """Score every fixed HUD anchor at its calibrated position."""
     canvas_height, canvas_width = high_pass.shape[:2]
@@ -390,6 +437,8 @@ def _combat_hud_anchor_scores(high_pass, anchors):
         )
         _, score, _, _ = cv2.minMaxLoc(response)
         score = float(score)
+        if name == "legend":
+            score = max(score, _legend_icon_score(high_pass, path, expected_x, expected_y))
         scores.append((name, score))
         weakest = min(weakest, score)
     return tuple(scores), weakest
@@ -426,28 +475,48 @@ def find_combat_hud(frame, threshold=_DEFAULT_HUD_THRESHOLD):
     gray = cv2.cvtColor(canvas, cv2.COLOR_BGR2GRAY)
     threshold = float(threshold)
 
-    def match_gray(grayscale, preprocess):
+    def score_gray(grayscale):
         gray_float = grayscale.astype(np.float32)
         high_pass = gray_float - cv2.GaussianBlur(
             gray_float, (0, 0), _HUD_CONTRAST_SIGMA
         )
         scored = _combat_hud_anchor_scores(high_pass, anchors)
-        if scored is None:
-            return None, 0.0
-        scores, weakest = scored
-        if weakest < threshold:
-            return None, weakest
+        return scored[0] if scored is not None else None
+
+    def build(scores, confidence, preprocess):
         return CombatHudMatch(
-            confidence=weakest,
+            confidence=confidence,
             scores=scores,
             frame_width=original_size[0],
             frame_height=original_size[1],
             preprocess=preprocess,
-        ), weakest
+        )
 
-    matched, raw_confidence = match_gray(gray, "normal")
-    if matched is not None:
-        return matched
+    passes = []
+    normal = score_gray(gray)
+    if normal is None:
+        return None
+    passes.append((normal, "normal"))
+    weakest = min(score for _, score in normal)
+    if weakest >= threshold:
+        return build(normal, weakest, "normal")
+    # Do not pay for a second pass when even the best unmodified anchor is
+    # almost zero; that is unrelated UI/scenery, not a dim combat HUD.
+    if max(score for _, score in normal) >= _HUD_NIGHT_RETRY_FLOOR:
+        lifted = score_gray(cv2.LUT(gray, _night_lift_lut()))
+        if lifted is not None:
+            passes.append((lifted, "night_gamma_lift"))
+            weakest = min(score for _, score in lifted)
+            if weakest >= threshold:
+                return build(lifted, weakest, "night_gamma_lift")
+    # Last resort: one clearly matched anchor on its own (the other may be
+    # hidden by effects, or drawn differently in another client language).
+    single = max(threshold, _HUD_SINGLE_ANCHOR_THRESHOLD)
+    for scores, preprocess in passes:
+        name, best = max(scores, key=lambda item: item[1])
+        if best >= single:
+            return build(scores, best, f"{preprocess}+{name}_only")
+    return None
     # Do not pay for a second pass when even the unmodified correlation is
     # almost zero; that is unrelated UI/scenery, not a dim combat HUD.
     if raw_confidence < _HUD_NIGHT_RETRY_FLOOR:
@@ -602,6 +671,24 @@ def find_pending_marker(frame, threshold=_DEFAULT_PENDING_THRESHOLD):
     return marker
 
 
+# Prompt templates show the key icon above a Simplified Chinese label
+# (化解 / 闪避).  Other client languages print a different label ("Parry",
+# "Dodge"), so every template is also tried as an icon-only crop: its top
+# part, above the text.  Measured on 16:9 captures: 1.00 on real prompts,
+# at most 0.34 on unrelated frames (threshold 0.60).
+_PROMPT_ICON_FRACTION = 0.5
+
+
+@lru_cache(maxsize=None)
+def _prompt_template_variants(path):
+    """Return (full, icon-only) high-pass templates for one prompt path."""
+    full = _prompt_template(path)
+    icon_height = max(8, int(round(full.shape[0] * _PROMPT_ICON_FRACTION)))
+    icon = np.ascontiguousarray(full[:icon_height])
+    icon = icon - float(icon.mean())
+    return full, icon
+
+
 @lru_cache(maxsize=None)
 def _prompt_template(path):
     patch = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
@@ -648,6 +735,30 @@ def prompt_region_from_config(config):
     return region
 
 
+def _best_prompt_match(search, templates, threshold):
+    """Return (score, location, width, height) of the best valid match."""
+    best = None
+    for template in templates:
+        template_height, template_width = template.shape[:2]
+        if search.shape[0] < template_height or search.shape[1] < template_width:
+            continue
+        response = cv2.matchTemplate(search, template, cv2.TM_CCOEFF_NORMED)
+        _, score, _, location = cv2.minMaxLoc(response)
+        score = float(score)
+        if score < float(threshold):
+            continue
+        # Break the brightness/contrast invariance of TM_CCOEFF_NORMED: compare
+        # the local high-pass energy of the matched patch with the template's.
+        patch = search[location[1]:location[1] + template_height,
+                       location[0]:location[0] + template_width]
+        template_contrast = float(template.std())
+        if template_contrast > 0 and float(patch.std()) < template_contrast * _PROMPT_MIN_CONTRAST_RATIO:
+            continue
+        if best is None or score > best[0]:
+            best = (score, location, template_width, template_height)
+    return best
+
+
 def find_prompt(frame, kind, threshold=_DEFAULT_PROMPT_THRESHOLD, region=_DEFAULT_PROMPT_REGION):
     """Return a prompt icon match, ignoring the permanently visible HUD legend.
 
@@ -676,26 +787,11 @@ def find_prompt(frame, kind, threshold=_DEFAULT_PROMPT_THRESHOLD, region=_DEFAUL
     gray = cv2.GaussianBlur(gray, (0, 0), _PROMPT_PREBLUR_SIGMA)
     high_pass = gray - cv2.GaussianBlur(gray, (0, 0), _PROMPT_CONTRAST_SIGMA)
     search = high_pass[y0:y1, x0:x1]
-    best = None
-    for path in template_paths:
-        template = _prompt_template(path)
-        template_height, template_width = template.shape[:2]
-        if search.shape[0] < template_height or search.shape[1] < template_width:
-            continue
-        response = cv2.matchTemplate(search, template, cv2.TM_CCOEFF_NORMED)
-        _, score, _, location = cv2.minMaxLoc(response)
-        score = float(score)
-        if score < float(threshold):
-            continue
-        # Break the brightness/contrast invariance of TM_CCOEFF_NORMED: compare
-        # the local high-pass energy of the matched patch with the template's.
-        patch = search[location[1]:location[1] + template_height,
-                       location[0]:location[0] + template_width]
-        template_contrast = float(template.std())
-        if template_contrast > 0 and float(patch.std()) < template_contrast * _PROMPT_MIN_CONTRAST_RATIO:
-            continue
-        if best is None or score > best[0]:
-            best = (score, location, template_width, template_height)
+    variants = [_prompt_template_variants(path) for path in template_paths]
+    best = _best_prompt_match(search, [full for full, _ in variants], threshold)
+    if best is None:
+        # The label under the icon differs outside the Chinese client.
+        best = _best_prompt_match(search, [icon for _, icon in variants], threshold)
     if best is None:
         return None
     score, location, template_width, template_height = best

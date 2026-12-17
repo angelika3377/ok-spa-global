@@ -64,6 +64,39 @@ def button_point(words, label, target):
     return _unique(points)
 
 
+def english_city_point(words):
+    """Confirm adjacent menu tiles before targeting City Affairs."""
+    def label(x, y):
+        text = "".join(b.name.casefold() for b in sorted(words, key=lambda b: b.x)
+                       if abs(_center(b)[0] - x) < 54 and abs(_center(b)[1] - y) < 26)
+        return re.sub("[^a-z]", "", text)
+
+    target = label(448, 599)
+    anchors = ((448, 482, "cityevents"), (559, 482, "agenda"),
+               (670, 482, "characters"), (559, 599, "inventory"),
+               (670, 599, "commissions"))
+    hits = sum(label(x, y) == name for x, y, name in anchors)
+    if target == "cityaffairs" and hits >= 2:
+        return (448, 596)
+    if target in {"cityaffalrs", "cityafairs", "affairs"} and hits >= 3:
+        return (448, 596)
+    return None
+
+
+def english_tile(words, rect):
+    left, top, right, bottom = rect
+    parts = [b for b in words if left < _center(b)[0] < right
+             and top < _center(b)[1] < bottom]
+    return "".join(b.name.casefold() for b in sorted(parts, key=lambda b: b.x))
+
+
+def english_income_point(panel):
+    candidates = [b for b in panel if b.name.casefold() == "available"]
+    if len(candidates) != 1:
+        return None
+    return button_point(candidates, candidates[0].name, INCOME_BUTTON)
+
+
 def milestone_layout_unknown(words):
     """The milestone panel is mid-rearrange: neither its claim label nor its lower rows exist."""
     return not any(box.name == "可获得奖励" for box in words) and not any(box.y > 286 for box in words)
@@ -113,7 +146,8 @@ class EstateReader:
     def _read_client(self, image):
         panel = self._scan(image, 16, 32, 490, 251)
         title = self._names(box for box in panel if box.y < 86)
-        if "城市地产" not in title:
+        english = english_tile(panel, (90, 42, 275, 91)) == "cityproperty"
+        if "城市地产" not in title and not english:
             buttons = self._scan(image, 238, 385, 811, 660, 1.4)
             button_names = self._names(buttons)
             if "城中动向" in title:
@@ -125,10 +159,41 @@ class EstateReader:
                 return EstateReading(
                     EstateView(MENU),
                     {"城中动向": button_point(buttons, "城中动向", CITY_BUTTON)})
+            heading = (95, 42, 252, 92)
+            tile = (444, 571, 591, 608)
+            city = english_tile(panel, heading) == "cityaffairs"
+            estate = english_tile(buttons, tile) == "property"
+            if city or estate or len(buttons) < 3:
+                if not city:
+                    city = english_tile(self._scan(image, 98, 40, 260, 96, 3, pad=True),
+                                        heading) == "cityaffairs"
+                if city:
+                    if not estate:
+                        estate = english_tile(self._scan(image, 409, 568, 625, 611, 4, pad=True),
+                                              tile) == "property"
+                    if estate:
+                        return EstateReading(EstateView(CITY), {"地产": (518, 590)})
+                    return EstateReading(EstateView(), reason="city_button")
+            point = english_city_point(buttons)
+            if not point and len(buttons) >= 3:
+                # Retry just the two label rows at a higher scale, excluding icons.
+                rows = self._scan(image, 383, 457, 734, 504, 3, pad=True)
+                rows += self._scan(image, 383, 572, 734, 625, 3, pad=True)
+                point = english_city_point(rows)
+            if point:
+                return EstateReading(EstateView(MENU), {"城中动向": point})
             hud = self._scan(image, 20, 10, 380, 230)
             corner = self._scan(image, 1700, 0, 1915, 150)
             if "H" in self._names(hud) and self._names(corner) & {"Esc", "Alt"}:
                 return EstateReading(EstateView(HOME))
+            # Expanded shortcut bar moves Alt away from the top-right corner.
+            small = cv2.resize(image, (1280, 720), interpolation=cv2.INTER_AREA)
+            mini = self._scan(small, 0, 0, 320, 170)
+            if english_tile(mini, (205, 18, 240, 52)) == "h":
+                bar = self._scan(small, 685, 0, 1260, 93)
+                keys = ((722, "alt"), (889, "f1"), (946, "f2"), (1002, "f3"), (1226, "esc"))
+                if all(english_tile(bar, (x-20, 54, x+20, 86)) == key for x, key in keys):
+                    return EstateReading(EstateView(HOME))
             return EstateReading(EstateView(), reason="page_unrecognized")
 
         if "城中动向" in title:
@@ -141,27 +206,52 @@ class EstateReader:
         # covers the normally dark progress bars.
         if bright(107, 42, 227, 88) < 60 or bright(145, 139, 221, 167) < 20:
             return EstateReading(EstateView(), reason="panel_loading")
-        if bright(267, 165, 424, 190) > 210 or bright(48, 165, 210, 187) > 340:
-            return EstateReading(EstateView(), reason="panel_animating")
+        bright_bars = bright(267, 165, 424, 190) > 210 or bright(48, 165, 210, 187) > 340
 
         labels = [box.name for box in panel if 94 < _center(box)[1] < 131]
         timers = [match.groups() for text in labels
                   if (match := re.fullmatch(r"(\d{1,2}):([0-5]\d)后可领取收益", text))]
         ready = "当前可领取" in labels
+        if english:
+            ready = english_tile(panel, (302, 94, 440, 131)) == "available"
+            countdown = english_tile(panel, (180, 94, 440, 131))
+            pattern = r"(?:claimrevenuein|availablein|nextin|claimin)?(\d{1,2}):([0-5]\d)"
+            timer = re.fullmatch(pattern, countdown)
+            if not ready and not timer:
+                # Retry only the countdown strip. Never infer a claim from this crop.
+                strip = self._scan(image, 214, 93, 442, 133, 4, pad=True)
+                timer = re.fullmatch(pattern, english_tile(strip, (214, 94, 440, 131)))
+                if not timer:
+                    digits = self._scan(image, 361, 96, 431, 128, 5, pad=True)
+                    timer = re.fullmatch(r"(\d{1,2}):([0-5]\d)",
+                                         english_tile(digits, (361, 96, 431, 128)))
+            timers = [timer.groups()] if timer else []
+        # A nearly full bar can be bright even on a stable cooldown screen.
+        if bright_bars and not (english and timers and not ready):
+            return EstateReading(EstateView(), reason="panel_animating")
         conflict = len(timers) > 1 or (ready and any("后可" in text or ":" in text for text in labels))
-        if not ready and not timers and not conflict:
+        unreadable = not ready and not timers and not conflict
+        if unreadable and not english:
             return EstateReading(EstateView(), reason="claim_labels")
         cooldown = (int(timers[0][0]) * 60 + int(timers[0][1])
                     if len(timers) == 1 else None)
 
         side = self._scan(image, 22, 246, 482, 512, 1.65)
         plan = self._scan(image, 810, 10, 1120, 215)
-        if "里程碑" not in self._names(side) or "计划阶段" not in self._names(plan):
+        if english:
+            if (english_tile(side, (60, 248, 239, 293)) != "milestone" or
+                    english_tile(plan, (841, 125, 1080, 180)) != "planningstage"):
+                return EstateReading(EstateView(), reason="panel_titles")
+        elif "里程碑" not in self._names(side) or "计划阶段" not in self._names(plan):
             return EstateReading(EstateView(), reason="panel_titles")
         if milestone_layout_unknown(side):
             # A frame taken while the milestone panel is rearranging can show
             # the unchanged labels but not their real layout; never claim from it.
             return EstateReading(EstateView(), reason="milestone_layout")
+
+        if unreadable:
+            # Confirm navigation only. No button or values that could verify a receipt.
+            return EstateReading(EstateView(ESTATE), reason="claim_labels_unreadable")
 
         wallet = self._scan(image, 1420, 25, 1740, 110, 2.5)
         balance = tuple(numbers(wallet, x, 39, right, 82)
@@ -179,14 +269,17 @@ class EstateReader:
             amounts.append(value)
             rates.append(_unique([
                 int(match[1]) for box in panel
-                if x < _center(box)[0] < right and box.y > 171
-                and (match := re.fullmatch(r"\+?(\d{1,6})/分钟", box.name))
+                if (35 if english and x == 78 else x) < _center(box)[0] < right and box.y > 171
+                and (match := re.fullmatch(r"\+?(\d{1,6})/m" if english else r"\+?(\d{1,6})/分钟", box.name))
             ]))
 
-        if cooldown is not None and None in rates:
+        if cooldown is not None and None in rates and not english:
             return EstateReading(EstateView(), reason="rate_obscured")
 
-        income_point = button_point(panel, INCOME, INCOME_BUTTON) if ready else None
+        income_point = None
+        if ready and not conflict:
+            income_point = (english_income_point(panel) if english else
+                            button_point(panel, INCOME, INCOME_BUTTON))
         view = EstateView(ESTATE, tuple(amounts), tuple(rates), balance,
                           ready, cooldown, conflict)
         return EstateReading(view, {INCOME: income_point})
