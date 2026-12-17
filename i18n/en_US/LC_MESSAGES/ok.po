@@ -284,12 +284,8 @@ msgstr "Bottom"
 msgid "Auto Resolve"
 msgstr "Auto Resolve"
 
-msgid ""
-"Right-click automatically when the '化解' prompt appears during an enemy "
-"attack."
-msgstr ""
-"Right-click automatically when the '化解' prompt appears during an enemy "
-"attack."
+msgid "Right-click automatically when the '化解' prompt appears during an enemy attack."
+msgstr "Right-click automatically when the 'Resolve' prompt appears during an enemy attack."
 
 msgid "Prompt Text"
 msgstr "Prompt Text"
@@ -317,12 +313,8 @@ msgstr "Last Prompt"
 msgid "Auto Dodge"
 msgstr "Auto Dodge"
 
-msgid ""
-"Press Shift automatically when the '闪避' dodge prompt appears during an enemy"
-" attack."
-msgstr ""
-"Press Shift automatically when the '闪避' dodge prompt appears during an enemy"
-" attack."
+msgid "Press Shift automatically when the '闪避' dodge prompt appears during an enemy attack."
+msgstr "Press Shift automatically when the Dodge prompt appears during an enemy attack."
 
 msgid "Combat Assist"
 msgstr "Combat Assist"
@@ -373,12 +365,8 @@ msgstr "Accept One Extra Column"
 msgid "Navigation Timeout (s)"
 msgstr "Navigation Timeout (s)"
 
-msgid ""
-"Preview the estate income without clicking '当前可领取'. Keep this on until the "
-"reader has been checked on the live game."
-msgstr ""
-"Preview the estate income without clicking '当前可领取'. Keep this on until the "
-"reader has been checked on the live game."
+msgid "Preview the estate income without clicking '当前可领取'. Keep this on until the reader has been checked on the live game."
+msgstr "Preview the estate income without clicking 'Claim Now'. Keep this on until the reader has been checked on the live game."
 
 msgid ""
 "Accept a receipt where one balance column increases by one more than its "
@@ -590,16 +578,10 @@ msgid "failed to release attack button"
 msgstr "failed to release attack button"
 
 msgid "Trigger task: right-click when the central 化解/prompt icon is visible."
-msgstr "Trigger task: right-click when the central 化解/prompt icon is visible."
+msgstr "Trigger task: right-click when the central Resolve icon is visible."
 
-msgid ""
-"Right-click automatically when the right-button + '化解' icon prompt appears. "
-"The prompt is recognised by its icon inside the central region, not by OCR, "
-"and the held light attack is chained back after the right-click."
-msgstr ""
-"Right-click automatically when the right-button + '化解' icon prompt appears. "
-"The prompt is recognised by its icon inside the central region, not by OCR, "
-"and the held light attack is chained back after the right-click."
+msgid "Right-click automatically when the right-button + '化解' icon prompt appears. The prompt is recognised by its icon inside the central region, not by OCR, and the held light attack is chained back after the right-click."
+msgstr "Right-click automatically when the right-button + 'Resolve' icon prompt appears. The prompt is recognised by its icon inside the central region, not by OCR, and the held light attack is chained back after the right-click."
 
 msgid "Relative X (0-1) of the prompt search region's top-left corner."
 msgstr "Relative X (0-1) of the prompt search region's top-left corner."
@@ -653,17 +635,10 @@ msgid "Top must be smaller than Bottom."
 msgstr "Top must be smaller than Bottom."
 
 msgid "Trigger task: press Shift when the central Shift + 闪避 icon is visible."
-msgstr ""
-"Trigger task: press Shift when the central Shift + 闪避 icon is visible."
+msgstr "Trigger task: press Shift when the central Shift + Dodge icon is visible."
 
-msgid ""
-"Press Shift automatically when the Shift keycap + '闪避' icon prompt appears. "
-"The prompt is recognised by its icon inside the central region, not by OCR, "
-"and the held light attack is chained back after the dodge key press."
-msgstr ""
-"Press Shift automatically when the Shift keycap + '闪避' icon prompt appears. "
-"The prompt is recognised by its icon inside the central region, not by OCR, "
-"and the held light attack is chained back after the dodge key press."
+msgid "Press Shift automatically when the Shift keycap + '闪避' icon prompt appears. The prompt is recognised by its icon inside the central region, not by OCR, and the held light attack is chained back after the dodge key press."
+msgstr "Press Shift automatically when the Shift keycap + 'Dodge' icon prompt appears. The prompt is recognised by its icon inside the central region, not by OCR, and the held light attack is chained back after the dodge key press."
 
 msgid "Press Cooldown must be a number between 0 and 10 seconds."
 msgstr "Press Cooldown must be a number between 0 and 10 seconds."
@@ -750,14 +725,8 @@ msgstr ""
 msgid "Claim Rewards"
 msgstr "Claim Rewards"
 
-msgid ""
-"After a win, click 结算 → 继续 → 领取奖励 instead of 跳过. Each claim spends 5 stamina"
-" (行程); disabled by default, so rewards are skipped and no stamina is spent. "
-"Any refill, supplement or purchase prompt is always cancelled."
-msgstr ""
-"After a win, click 结算 → 继续 → 领取奖励 instead of 跳过. Each claim spends 5 stamina"
-" (行程); disabled by default, so rewards are skipped and no stamina is spent. "
-"Any refill, supplement or purchase prompt is always cancelled."
+msgid "After a win, click 结算 → 继续 → 领取奖励 instead of 跳过. Each claim spends 5 stamina (行程); disabled by default, so rewards are skipped and no stamina is spent. Any refill, supplement or purchase prompt is always cancelled."
+msgstr "After a win, click Results → Continue → Claim Rewards instead of Skip. Each claim spends 5 stamina; disabled by default, so rewards are skipped and no stamina is spent. Any refill, supplement or purchase prompt is always cancelled."
 
 msgid "Mode must be Daily, Fast, or Peak."
 msgstr "Mode must be Daily, Fast, or Peak."
@@ -840,3 +809,111 @@ msgstr ""
 "ordinary-income module, shares its fail-closed claim guard, and succeeds "
 "only after returning to the main screen with no unresolved claim. "
 "Foreground, Simplified Chinese UI and 16:9 only."
+
+msgid "For in-game simplified combat with offensive assistance enabled: when the combat HUD appears, press the middle mouse button once to lock a target, then hold the left button for combos. An already locked target is left alone. Keep the hold through brief HUD gaps in combat effects, and release it when combat cannot be confirmed. Keep Auto Resolve and Auto Dodge enabled for prompt responses."
+msgstr "For in-game simplified combat with offensive assistance enabled: when the combat HUD appears, press the middle mouse button once to lock a target, then hold the left button for combos. An already locked target is left alone. Keep the hold through brief HUD gaps in combat effects, and release it when combat cannot be confirmed. Keep Auto Resolve and Auto Dodge enabled for prompt responses."
+
+msgid "Auto Advance Story"
+msgstr "Auto Advance Story"
+
+msgid "Automatically advances story dialogue by clicking the advance prompt or sending Space. Turn on 'Skip Story' to use story Skip buttons and confirmations instead. Only acts while the game window is foreground."
+msgstr "Automatically advances story dialogue by clicking the advance prompt or sending Space. Turn on 'Skip Story' to use story Skip buttons and confirmations instead. Only acts while the game window is foreground."
+
+msgid "Minimum seconds between two automatic story actions."
+msgstr "Minimum seconds between two automatic story actions."
+
+msgid "When enabled, click story Skip controls and confirmation buttons instead of only advancing dialogue. When disabled, only dialogue advancement is performed."
+msgstr "When enabled, click story Skip controls and confirmation buttons instead of only advancing dialogue. When disabled, only dialogue advancement is performed."
+
+msgid "Combat HUD Threshold"
+msgstr "Combat HUD Threshold"
+
+msgid "Combat HUD match score required to start or keep attacking (0.30-0.99; default 0.55)."
+msgstr "Combat HUD match score required to start or keep attacking (0.30-0.99; default 0.55)."
+
+msgid "HUD Loss Grace (s)"
+msgstr "HUD Loss Grace (s)"
+
+msgid "Seconds an existing attack hold survives a missing combat HUD (0-10; default 0.35)."
+msgstr "Seconds an existing attack hold survives a missing combat HUD (0-10; default 0.35)."
+
+msgid "HUD Loss Grace must be between 0 and 10 seconds."
+msgstr "HUD Loss Grace must be between 0 and 10 seconds."
+
+msgid "Lock Session Gap (s)"
+msgstr "Lock Session Gap (s)"
+
+msgid "Seconds without the HUD before a new fight gets another automatic lock click (0-60; default 5.0)."
+msgstr "Seconds without the HUD before a new fight gets another automatic lock click (0-60; default 5.0)."
+
+msgid "Lock Session Gap must be between 0 and 60 seconds."
+msgstr "Lock Session Gap must be between 0 and 60 seconds."
+
+msgid "left"
+msgstr "left"
+
+msgid "middle"
+msgstr "middle"
+
+msgid "right"
+msgstr "right"
+
+msgid "Automatically click Lock Button when combat starts. Off: hold left only after you lock a target manually."
+msgstr "Automatically click Lock Button when combat starts. Off: hold left only after you lock a target manually."
+
+msgid "Mouse button used once to try to lock a target at the start of a fight."
+msgstr "Mouse button used once to try to lock a target at the start of a fight."
+
+msgid "Reticle match score needed to skip the automatic lock click (0.30-0.99; default 0.72)."
+msgstr "Reticle match score needed to skip the automatic lock click (0.30-0.99; default 0.72)."
+
+msgid "For in-game simplified combat with offensive assistance enabled: when the combat HUD appears, press the configured lock button once (middle by default), then hold the left button for combos. Turn Auto Lock off to lock targets manually. An already locked target is left alone. Keep the hold through brief HUD gaps in combat effects, and release it when combat cannot be confirmed. Keep Auto Resolve and Auto Dodge enabled for prompt responses."
+msgstr "For in-game simplified combat with offensive assistance enabled: when the combat HUD appears, press the configured lock button once (middle by default), then hold the left button for combos. Turn Auto Lock off to lock targets manually. An already locked target is left alone. Keep the hold through brief HUD gaps in combat effects, and release it when combat cannot be confirmed. Keep Auto Resolve and Auto Dodge enabled for prompt responses."
+
+msgid "Task Result"
+msgstr "Task Result"
+
+msgid "Warning"
+msgstr "Warning"
+
+msgid "Error"
+msgstr "Error"
+
+msgid "Log"
+msgstr "Log"
+
+msgid "Waiting for Combat HUD"
+msgstr "Waiting for Combat HUD"
+
+msgid "Click Cooldown"
+msgstr "Click Cooldown"
+
+msgid "Skip Story"
+msgstr "Skip Story"
+
+msgid "Claim Daily Rewards"
+msgstr "Claim Daily Rewards"
+
+msgid "Claim Roam Rewards"
+msgstr "Claim Roam Rewards"
+
+msgid "Claim Pass Rewards"
+msgstr "Claim Pass Rewards"
+
+msgid "Claim Stage Plan Rewards"
+msgstr "Claim Stage Plan Rewards"
+
+msgid "One-click daily routine. Currently runs the fully navigable City Estate ordinary-income module, then, when Claim Daily Rewards is on, claims the free rewards on the reward pages you enable (城中漫游, 侦探行令 and 阶段计划 each have their own switch); shares the fail-closed claim guard and succeeds only after returning to the main screen with no unresolved claim. Rewards are only clicked when the page state is confirmed twice; it never buys levels, unlocks passes or confirms purchase dialogs. Foreground, Simplified Chinese UI and 16:9 only."
+msgstr "One-click daily routine. Currently runs the fully navigable City Estate ordinary-income module, then, when Claim Daily Rewards is on, claims the free rewards on the reward pages you enable (City Roam, Detective Pass and Stage Plan each have their own switch); shares the fail-closed claim guard and succeeds only after returning to the main screen with no unresolved claim. Rewards are only clicked when the page state is confirmed twice; it never buys levels, unlocks passes or confirms purchase dialogs. Foreground, Simplified Chinese UI and 16:9 only."
+
+msgid "Master switch for the free daily rewards on 城中漫游, 侦探行令 and 阶段计划. Also requires Read Only (No Claim) to be off. Each page can be turned off separately below."
+msgstr "Master switch for the free daily rewards on City Roam, Detective Pass and Stage Plan. Also requires Read Only (No Claim) to be off. Each page can be turned off separately below."
+
+msgid "After City Estate, claim the free 城中漫游 rewards: finished task rows and red-dotted 20–100 activity tiers. Also requires Read Only (No Claim) and Claim Daily Rewards to be on."
+msgstr "After City Estate, claim the free City Roam rewards: finished task rows and red-dotted 20–100 activity tiers. Also requires Read Only (No Claim) to be off and Claim Daily Rewards to be on."
+
+msgid "After City Estate, claim the 侦探行令 纪事 / 行录 rewards only while their red dot is shown. Also requires Read Only (No Claim) and Claim Daily Rewards to be on. Never buys levels or unlocks passes."
+msgstr "After City Estate, claim the Detective Pass Chronicles / Records rewards only while their red dot is shown. Also requires Read Only (No Claim) to be off and Claim Daily Rewards to be on. Never buys levels or unlocks passes."
+
+msgid "After City Estate, claim the red-dotted 阶段计划 stage rewards. Also requires Read Only (No Claim) and Claim Daily Rewards to be on."
+msgstr "After City Estate, claim the red-dotted Stage Plan stage rewards. Also requires Read Only (No Claim) to be off and Claim Daily Rewards to be on."

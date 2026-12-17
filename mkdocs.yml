@@ -1,6 +1,6 @@
 site_name: ok-spa
 site_url: https://yibotvt.github.io/ok-spa/
-site_description: 基于 ok-script 的《白银之城》桌面自动化助手（开发中）
+site_description: Silver Palace desktop automation for Windows using ok-script (in development)
 repo_url: https://github.com/yiboTvT/ok-spa
 repo_name: yiboTvT/ok-spa
 
@@ -10,7 +10,7 @@ use_directory_urls: true
 
 theme:
   name: readthedocs
-  locale: zh_CN
+  locale: en
 
 plugins:
   - search
@@ -32,16 +32,6 @@ validation:
     unrecognized_links: warn
 
 nav:
-  - 中文:
-      - 首页: index.md
-      - 快速开始: getting-started.md
-      - 设置与配置: configuration.md
-      - 任务一览: tasks.md
-      - 一键日常: daily.md
-      - 城市地产收益: estate.md
-      - 咖啡工坊: coffee.md
-      - 红藤卡牌: cardgame.md
-      - 开发与发布: development.md
   - English:
       - Home: en/index.md
       - Quick Start: en/getting-started.md
@@ -52,3 +42,14 @@ nav:
       - Coffee Workshop: en/coffee.md
       - Redvine Card Game: en/cardgame.md
       - Development and Release: en/development.md
+
+  - 中文:
+      - 首页: index.md
+      - 快速开始: getting-started.md
+      - 设置与配置: configuration.md
+      - 任务一览: tasks.md
+      - 一键日常: daily.md
+      - 城市地产收益: estate.md
+      - 咖啡工坊: coffee.md
+      - 红藤卡牌: cardgame.md
+      - 开发与发布: development.md
