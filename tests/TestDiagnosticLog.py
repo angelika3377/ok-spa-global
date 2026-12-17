@@ -289,6 +289,7 @@ class TestTaskDecisionDiagnostics(unittest.TestCase):
                 diagnostic_log.reset_throttle_state()
                 task = AutoSkipStoryTask(Mock(), None)
                 task.config = dict(task.default_config)
+                task.config["Skip Story"] = True
                 task._is_foreground = lambda: True
                 task.click_box = Mock()
                 task.info_set = Mock()
@@ -304,7 +305,7 @@ class TestTaskDecisionDiagnostics(unittest.TestCase):
                 entries = read_entries(path)
                 reasons = [entry.get("reason") for entry in entries if entry["event"] == "poll"]
                 events = [entry["event"] for entry in entries]
-                self.assertIn("no_match", reasons)
+                self.assertIn("no_frame", reasons)
                 self.assertIn("cooldown", reasons)
                 self.assertIn("match", events)
                 self.assertIn("skip_clicked", events)

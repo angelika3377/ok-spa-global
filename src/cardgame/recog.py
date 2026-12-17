@@ -141,10 +141,45 @@ def templates():
     return out
 
 
+_RANK_RETRY_BELOW = 0.68
+_RANK_SCALES = (0.95, 1.0, 1.05)
+
+
+def _rank_dog(gray):
+    """Local structural signal for a dim glyph (kept import-free for hygiene)."""
+    base = cv2.GaussianBlur(gray.astype(np.float32), (0, 0), 1.0)
+    return base - cv2.GaussianBlur(base, (0, 0), 4.0)
+
+
+def _rank_robust_score(g, dog_g, template):
+    """Raw correlation constrained by the same glyph's edge response."""
+    best = -1.0
+    for scale in _RANK_SCALES:
+        if scale == 1.0:
+            raw_t = template
+        else:
+            raw_t = cv2.resize(template, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        if raw_t.shape[0] > g.shape[0] or raw_t.shape[1] > g.shape[1]:
+            continue
+        raw = cv2.matchTemplate(g, raw_t, cv2.TM_CCOEFF_NORMED)
+        dog_t = _rank_dog(raw_t)
+        dog = cv2.matchTemplate(dog_g, dog_t, cv2.TM_CCOEFF_NORMED)
+        if raw.shape != dog.shape:
+            continue
+        combined = np.minimum(np.nan_to_num(raw, nan=0.0), np.nan_to_num(dog, nan=-1.0, neginf=-1.0))
+        best = max(best, float(combined.max()))
+    return max(0.0, best)
+
+
 def rank(gl, tpls):
     """Return ``(rank, confidence)``.  Confidence is lifted to 0.85 when the winner is clearly ahead."""
     g = cv2.copyMakeBorder(gl, 4, 4, 4, 4, cv2.BORDER_CONSTANT)
     sc = {r: max(float(cv2.matchTemplate(g, t, cv2.TM_CCOEFF_NORMED).max()) for t in lst) for r, lst in tpls.items()}
+    if sc and max(sc.values()) < _RANK_RETRY_BELOW:
+        # Ordinary matching handles normal frames; dim or slightly rescaled
+        # glyphs retry with a grayscale high-pass constraint at nearby scales.
+        dog_g = _rank_dog(g)
+        sc = {r: max(_rank_robust_score(g, dog_g, t) for t in lst) for r, lst in tpls.items()}
     if not sc:
         return "?", 0.0
     top = sorted(sc.items(), key=lambda kv: -kv[1])

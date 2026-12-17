@@ -8,10 +8,42 @@ press and hold left again immediately after the response.
 
 from contextlib import contextmanager
 from threading import RLock
+import time
 
 from ok import Logger
 
 logger = Logger.get_logger(__name__)
+
+
+def send_lock_click(button="middle", hold_seconds=0.045):
+    """Send the configured target-lock click through the desktop input backend.
+
+    The lock action is deliberately independent of ok-script's selectable
+    foreground backend: PyDirect only exposes left/right buttons and maps a
+    middle-button request to right.  Pynput sends the real mouse button event
+    needed by simplified combat.
+    """
+    from pynput.mouse import Button, Controller
+
+    name = str(button).strip().lower()
+    if name not in ("left", "middle", "right"):
+        raise ValueError(f"unsupported lock button: {button!r}")
+    mouse_button = getattr(Button, name)
+    mouse = Controller()
+    pressed = False
+    try:
+        mouse.press(mouse_button)
+        pressed = True
+        # The game needs a held key, not an instantaneous synthetic pulse.
+        time.sleep(float(hold_seconds))
+    finally:
+        if pressed:
+            mouse.release(mouse_button)
+
+
+def send_middle_click(hold_seconds=0.045):
+    """Backward-compatible helper for the default middle-button lock."""
+    send_lock_click("middle", hold_seconds=hold_seconds)
 
 
 class CombatInputCoordinator:
@@ -35,6 +67,12 @@ class CombatInputCoordinator:
     def is_prompt_response_active(self):
         with self._lock:
             return self._response_depth > 0
+
+    @contextmanager
+    def guard(self):
+        """Serialize an auto-battle input decision with prompt responses."""
+        with self._lock:
+            yield
 
     @contextmanager
     def prompt_response(self):

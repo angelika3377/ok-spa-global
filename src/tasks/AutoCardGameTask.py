@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from ok import Logger
 
+from src.activity_nav import NavigationError, ensure_ready
 from src.cardgame.adapter import CardSession
 from src.cardgame.runner import CardGameExit, CardGameRunner
 from src.diagnostic_log import record_diagnostic
@@ -46,7 +47,16 @@ class AutoCardGameTask(ForegroundGuard, MyBaseTask):
         rewards = bool(self.config.get("Claim Rewards", False))
         session = CardSession(self)
         try:
+            ensure_ready("vine", session)
             status = CardGameRunner(session, rewards=rewards, mode="campaign").run()
+        except NavigationError as exc:
+            message = str(exc)
+            self.info_set("Task Result", message)
+            self.log_warning(message, notify=True)
+            record_diagnostic(
+                self, "task_outcome", outcome="navigation_failed", result=False, error=message,
+            )
+            return False
         except CardGameExit as exc:
             message = str(exc)
             self.info_set("Task Result", message)

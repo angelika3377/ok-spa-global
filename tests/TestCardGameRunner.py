@@ -676,7 +676,8 @@ class PilotInvariantTests(RunnerTestBase):
         with mock.patch.object(r, "_hand", side_effect=fake_hand), \
              mock.patch.object(r, "_num", side_effect=[100, 500]), \
              mock.patch.object(r, "_read_num", side_effect=[500, 100]), \
-             mock.patch.object(runner.strategy, "plan", return_value=("play", [1], best)):
+             mock.patch.object(r, "_money", return_value=10), \
+             mock.patch.object(runner.planner, "choose", return_value=("play", [1], best)):
             with self.assertRaisesRegex(CardGameExit, "手牌变化"):
                 r._pilot_hand([], {"round": "1/5"})
         self.assertEqual(self.s.clicks, [])
@@ -712,6 +713,7 @@ class PilotInvariantTests(RunnerTestBase):
         shop_page["on_click"] = click_transition(after_buy, expected=(857.0, 476.0))
         self.s.set_page(shop_page)
         r = self.new_runner(mode="pilot", pilot_idle_timeout=5.0)
+        r.st["played"] = {"同族": 2}
         row = (8, "同心拉格", 857, 476, None)
         with mock.patch.object(runner.market, "offers", return_value=[row]), \
              mock.patch.object(r, "_money", side_effect=[100, 93]), \
@@ -737,6 +739,7 @@ class PilotInvariantTests(RunnerTestBase):
         ])
         self.s.set_page(shop_page)
         r = self.new_runner(mode="pilot", pilot_idle_timeout=5.0)
+        r.st["played"] = {"同族": 2}
         row = (8, "同心拉格", 857, 476, None)
         with mock.patch.object(runner.market, "offers", return_value=[row]), \
              mock.patch.object(r, "_money", side_effect=[100] + [None] * 6), \
@@ -874,9 +877,9 @@ class HandAndActionGuardTests(RunnerTestBase):
         r = self._runner()
         cards = hand_cards(5)
         with mock.patch.object(r, "_hand", return_value=(self.s.frame, cards)), \
-             mock.patch.object(runner.strategy, "plan") as plan:
+             mock.patch.object(runner.planner, "choose") as choose:
             r._pilot_hand([L("6/12", 965, 1005)], {"round": "1/5"})
-        plan.assert_not_called()
+        choose.assert_not_called()
         self.assertEqual(r.st["unsure"], 1)
         self.assertEqual(self.s.sleeps, [0.8])
         self.assertEqual(self.s.clicks, [])
@@ -889,7 +892,8 @@ class HandAndActionGuardTests(RunnerTestBase):
              mock.patch.object(r, "_select") as select, \
              mock.patch.object(r, "_num", side_effect=[100, 500]), \
              mock.patch.object(r, "_read_num", side_effect=[499, 500, 499, 500, 100]) as reread, \
-             mock.patch.object(runner.strategy, "plan", return_value=("play", [1], best)):
+             mock.patch.object(r, "_money", return_value=10), \
+             mock.patch.object(runner.planner, "choose", return_value=("play", [1], best)):
             r._pilot_hand([], {"round": "1/5"})
         self.assertEqual(
             reread.call_args_list,
@@ -909,7 +913,8 @@ class HandAndActionGuardTests(RunnerTestBase):
              mock.patch.object(r, "_select") as select, \
              mock.patch.object(r, "_num", side_effect=[100, 500]), \
              mock.patch.object(r, "_read_num", side_effect=[500, 100]), \
-             mock.patch.object(runner.strategy, "plan", return_value=("discard", [1, 1], best)):
+             mock.patch.object(r, "_money", return_value=10), \
+             mock.patch.object(runner.planner, "choose", return_value=("discard", [1, 1], best)):
             with self.assertRaisesRegex(CardGameExit, "选牌指令异常，未点击"):
                 r._pilot_hand([], {"round": "1/5"})
         select.assert_not_called()
@@ -930,7 +935,8 @@ class HandAndActionGuardTests(RunnerTestBase):
              mock.patch.object(r, "_select") as select, \
              mock.patch.object(r, "_num", side_effect=[100, 500]), \
              mock.patch.object(r, "_read_num", side_effect=[500, 100]), \
-             mock.patch.object(runner.strategy, "plan", return_value=("play", [1], best)):
+             mock.patch.object(r, "_money", return_value=10), \
+             mock.patch.object(runner.planner, "choose", return_value=("play", [1], best)):
             with self.assertRaisesRegex(CardGameExit, "手牌变化"):
                 r._pilot_hand([], {"round": "1/5"})
         select.assert_not_called()
@@ -952,6 +958,7 @@ class ShopVerificationTests(RunnerTestBase):
         shop["on_click"] = click_transition(page([L("新的回合", 900, 300)]), expected=(857.0, 476.0))
         self.s.set_page(shop)
         r = self.new_runner(mode="pilot", pilot_idle_timeout=5.0)
+        r.st["played"] = {"同族": 2}
         with mock.patch.object(runner.market, "offers", return_value=[self.ROW]), \
              mock.patch.object(r, "_money", side_effect=[100, 93]), \
              mock.patch.object(r, "_price", return_value=99):
@@ -965,6 +972,7 @@ class ShopVerificationTests(RunnerTestBase):
         shop = self._shop_page(L("7", 835, 476))
         self.s.set_page(shop)
         r = self.new_runner(mode="pilot", pilot_idle_timeout=5.0)
+        r.st["played"] = {"同族": 2}
         with mock.patch.object(runner.market, "offers", return_value=[self.ROW]), \
              mock.patch.object(r, "_money", return_value=100), \
              mock.patch.object(r, "_price", return_value=8), \
@@ -980,6 +988,7 @@ class ShopVerificationTests(RunnerTestBase):
         shop = self._shop_page(L("7", 835, 476))
         confirmation = self._shop_page(L("12", 835, 476))
         r = self.new_runner(mode="pilot", pilot_idle_timeout=5.0)
+        r.st["played"] = {"同族": 2}
         with mock.patch.object(r, "_look", side_effect=[shop["lines"], confirmation["lines"]]), \
              mock.patch.object(runner.market, "offers", return_value=[self.ROW]), \
              mock.patch.object(r, "_money", return_value=100), \

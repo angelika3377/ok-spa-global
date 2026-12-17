@@ -1,0 +1,135 @@
+import importlib
+import threading
+import unittest
+from unittest.mock import Mock, patch
+
+from ok.task.exceptions import ExecutorBusyException
+
+from src.mcp_task_guard import install_mcp_task_guard
+
+
+class TestMcpTaskGuard(unittest.TestCase):
+    def setUp(self):
+        self.executor_module = importlib.import_module("ok.task.TaskExecutor")
+        self.TaskExecutor = self.executor_module.TaskExecutor
+        self.original = self.TaskExecutor.acquire_exclusive
+        self.communicate = Mock()
+        self.communicate_patcher = patch.object(
+            self.executor_module, "communicate", self.communicate
+        )
+        self.communicate_patcher.start()
+
+    def tearDown(self):
+        self.TaskExecutor.acquire_exclusive = self.original
+        self.communicate_patcher.stop()
+
+    def make_executor(self, tasks=()):
+        executor = self.TaskExecutor.__new__(self.TaskExecutor)
+        executor.lock = threading.Lock()
+        executor._exclusive_owner = None
+        executor._job_queue = []
+        executor.current_job = None
+        executor.onetime_tasks = list(tasks)
+        executor._wake_executor = Mock()
+        return executor
+
+    def test_rejects_mcp_before_stopping_a_queued_one_time_task(self):
+        task = Mock(enabled=True, running=False)
+        executor = self.make_executor([task])
+        queued = Mock(owner="mcp:earlier")
+        queued.future = Mock()
+        executor._job_queue = [queued]
+        install_mcp_task_guard()
+
+        with self.assertRaises(ExecutorBusyException) as raised:
+            executor.acquire_exclusive("mcp:run-1")
+
+        self.assertEqual(raised.exception.owner, "an active one-time task; wait for it to finish")
+        self.assertIsNone(executor._exclusive_owner)
+        self.assertEqual(executor._job_queue, [queued])
+        task.disable.assert_not_called()
+        queued.future.cancel.assert_not_called()
+        executor._wake_executor.assert_not_called()
+        self.communicate.executor_exclusive.emit.assert_not_called()
+
+    def test_running_task_also_blocks_even_if_its_enabled_flag_is_clear(self):
+        for enabled, running in ((False, True), (True, True)):
+            with self.subTest(enabled=enabled, running=running):
+                task = Mock(enabled=enabled, running=running)
+                executor = self.make_executor([task])
+                install_mcp_task_guard()
+                with self.assertRaises(ExecutorBusyException):
+                    executor.acquire_exclusive("mcp:run-1")
+                self.assertIsNone(executor._exclusive_owner)
+                task.disable.assert_not_called()
+
+    def test_idle_executor_keeps_normal_mcp_acquisition_and_cleanup(self):
+        idle = Mock(enabled=False, running=False)
+        executor = self.make_executor([idle])
+        owned = Mock(owner="mcp:run-1")
+        owned.future = Mock()
+        stale = Mock(owner="other")
+        stale.future = Mock()
+        executor._job_queue = [stale, owned]
+        current = Mock(owner="other")
+        current._cancel_requested = Mock()
+        executor.current_job = current
+        install_mcp_task_guard()
+
+        self.assertTrue(executor.acquire_exclusive("mcp:run-1"))
+
+        self.assertEqual(executor._exclusive_owner, "mcp:run-1")
+        self.assertEqual(executor._job_queue, [owned])
+        stale.future.cancel.assert_called_once_with()
+        owned.future.cancel.assert_not_called()
+        current._cancel_requested.set.assert_called_once_with()
+        executor._wake_executor.assert_called_once_with()
+        self.communicate.executor_exclusive.emit.assert_called_once_with("mcp:run-1")
+        idle.disable.assert_not_called()
+
+    def test_same_owner_is_idempotent_even_if_a_task_is_waiting(self):
+        task = Mock(enabled=True, running=False)
+        executor = self.make_executor([task])
+        executor._exclusive_owner = "mcp:run-1"
+        install_mcp_task_guard()
+
+        self.assertFalse(executor.acquire_exclusive("mcp:run-1"))
+
+        self.assertEqual(executor._exclusive_owner, "mcp:run-1")
+        task.disable.assert_not_called()
+        executor._wake_executor.assert_not_called()
+
+    def test_other_exclusive_owner_still_reports_framework_busy_error(self):
+        executor = self.make_executor()
+        executor._exclusive_owner = "manual"
+        install_mcp_task_guard()
+
+        with self.assertRaises(ExecutorBusyException) as raised:
+            executor.acquire_exclusive("mcp:run-1")
+
+        self.assertEqual(raised.exception.owner, "manual")
+        self.assertEqual(executor._exclusive_owner, "manual")
+
+    def test_non_mcp_owner_stays_with_the_framework_implementation(self):
+        calls = []
+
+        def delegate(executor, owner):
+            calls.append((executor, owner))
+            return "framework-result"
+
+        self.TaskExecutor.acquire_exclusive = delegate
+        install_mcp_task_guard()
+        executor = self.make_executor()
+
+        self.assertEqual(executor.acquire_exclusive("ui"), "framework-result")
+        self.assertEqual(calls, [(executor, "ui")])
+
+    def test_installation_is_idempotent(self):
+        install_mcp_task_guard()
+        first = self.TaskExecutor.acquire_exclusive
+        install_mcp_task_guard()
+        self.assertIs(self.TaskExecutor.acquire_exclusive, first)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2,20 +2,27 @@
 
 Redvine Card Game recognizes the cards in your hand and the current board, then chooses plays, discards, and in-game shop trades. It also handles settlement and character changes.
 
-Enter the Redvine Card Game play screen manually before starting the task. It does not unlock the activity, find the entrance, or buy extra attempts for you.
+Start the task from the open world or main menu and it navigates to the Redvine Card Game entrance; if you are already on the play screen, it starts directly and resumes existing match progress. It does not unlock the activity or buy extra attempts for you.
 
 ## Before starting
 
 - The game uses Simplified Chinese UI, a resolution of at least 1280×720, and a 16:9 picture in the foreground.
-- You have finished the tutorial and are on the Redvine Card Game hand screen, with cards, target score, shop, and reward buttons displaying normally.
+- You have finished the tutorial; you can start from the open world or main menu, or already be on the Redvine Card Game hand screen with cards, target score, shop, and reward buttons displaying normally.
 - Do not use the mouse or keyboard while the task runs, and do not run another one-time task at the same time.
 - Check the reward setting: `Claim Rewards` is off by default. A run then skips rewards and **does not spend 5 travel passes**. Only when you turn it on does each reward claim cost 5 travel passes.
 
+## Automatic navigation
+
+- When started in the open world, the task opens the main menu, City Trends, and the activity hub as confirmed by the screen, selects Redvine Card Game, fast-travels, and walks up to the entrance. It presses `F` to enter only after the interaction prompt is confirmed.
+- If the task starts on the Redvine Card Game screen, it begins directly without sending navigation input or clearing existing progress; the existing `state.json` and `character.json` resume logic takes over.
+- Every click or key press checks that the current page and next step match a known transition. Navigation stops and reports the reason if the page is unrecognized, the interaction prompt does not appear, templates are incomplete, the step or time limit is reached, or the activity screen still cannot be confirmed after arrival. It does not click blindly.
+- Navigation never buys extra attempts and does not change the `Claim Rewards` setting.
+
 ## What it handles automatically
 
-- **Plays and discards:** reads the rank, suit, and count of your cards, then chooses a legal play or discard based on the current position. If a key reading is uncertain, it stops rather than guessing.
+- **Plays and discards:** reads the rank, suit, and count of your cards, then chooses a legal play or discard based on the current position. The strategy uses enhanced scoring and multi-step simulation synced with upstream v1.0.14: it samples unknown future draws and compares candidate routes in paired trials, preferring to save plays or grow "双射之冠" / "饱和集" when simulated win rates are close. With two plays left and no discard needed, it looks for a combination that reaches the target within those two plays instead of only maximizing the first play. If a key reading is uncertain, it stops rather than guessing.
 - **Rounds and retries:** checks the target score, settlement state, and character progress after a play. It retries a lost round up to the configured limit and switches characters or difficulty as progress advances.
-- **In-game shop:** trades for or refreshes cards using resources earned in the game, checking prices against resource changes. It never tops up paid currency or buys stamina.
+- **In-game shop:** trades for or refreshes cards using resources earned in the game, checking prices against resource changes. When upgrading a "拉格" (lager), it prioritizes the two hand types you have played most recently; when there is not enough history, it defaults to "成对" and "双发". It never tops up paid currency or buys stamina.
 - **Avoids special choices:** it never selects "Redvine's End". If it encounters an option it cannot continue safely, a lack of resources, or a refill prompt, it cancels and stops.
 
 The task interacts with the game only through normal foreground mouse and keyboard input. It does not read or modify game memory or account data.
@@ -43,7 +50,7 @@ Diagnostic screenshots may be saved in `screenshots/` and can contain in-game ni
 
 ## Pausing and restarting {#pausing-and-restarting}
 
-Progress is saved under `configs/cardgame/`, including the current match in `state.json` and character and difficulty progress in `character.json`. You can normally pause and resume, and the app continues from these files after a restart.
+Progress is saved under `configs/cardgame/`, including the current match in `state.json` and character and difficulty progress in `character.json`. You can normally pause and resume, and the app continues from these files after a restart. When started from the open world or main menu, automatic navigation only reaches the activity entrance; if the Redvine Card Game screen is already open on arrival, navigation leaves the match untouched and the progress files continue to drive the resume.
 
 To start completely over:
 
@@ -56,5 +63,5 @@ Do not delete only one of the two files, or match state and character progress m
 ## Usage notes
 
 - Rewards are skipped and travel passes are preserved by default. Whether to claim is your choice.
-- Automatic play chooses actions from the visible cards and a strategy score. It does not guarantee a win in every round or completion of every character.
+- Automatic play chooses actions from the visible cards and a strategy score. Multi-step simulation relies only on visible information and sampled unknown draws, so it does not guarantee a win in every round or completion of every character.
 - Game updates may require adapting card recognition, UI handling, or strategy. If the task stops, review where it stopped, along with any screenshot and log, before retrying.

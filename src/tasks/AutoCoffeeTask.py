@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from ok import Logger
 
+from src.activity_nav import NavigationError, ensure_ready
 from src.coffee.adapter import CoffeeSession
 from src.coffee.engine import CoffeeEngine, CoffeeExit
 from src.diagnostic_log import record_diagnostic
@@ -54,7 +55,16 @@ class AutoCoffeeTask(ForegroundGuard, MyBaseTask):
             return False
         session = CoffeeSession(self)
         try:
+            ensure_ready("coffee", session)
             CoffeeEngine(session).run(mode)
+        except NavigationError as exc:
+            message = str(exc)
+            self.info_set("Task Result", message)
+            self.log_warning(message, notify=True)
+            record_diagnostic(
+                self, "task_outcome", outcome="navigation_failed", result=False, error=message,
+            )
+            return False
         except CoffeeExit as exc:
             message = str(exc)
             self.info_set("Task Result", message)

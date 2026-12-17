@@ -77,6 +77,7 @@ config = {
     'links': {
         'default': {
             'github': 'https://github.com/yiboTvT/ok-spa',
+            'qq_group': 'https://qm.qq.com/q/MJX2YzO9uS',
             'share': 'Download from https://github.com/yiboTvT/ok-spa',
             'faq': 'https://github.com/yiboTvT/ok-spa#readme',
         }

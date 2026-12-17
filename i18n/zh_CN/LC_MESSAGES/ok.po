@@ -404,7 +404,7 @@ msgid "Last Match"
 msgstr "最近匹配"
 
 msgid "Step Timeout (s)"
-msgstr "每次翻页、返回或领取回执的时限。"
+msgstr "每步超时（秒）"
 
 msgid "Auto Battle"
 msgstr "自动战斗"
@@ -511,12 +511,14 @@ msgid "Locking Target"
 msgstr "锁定目标"
 
 msgid ""
-"For in-game simplified combat: hold the left mouse button after a target is "
-"locked. With Auto Lock off, lock a target manually; with it on, press the "
-"lock button when a lockable target is detected, then attack once the lock is"
-" confirmed. Keep Auto Resolve and Auto Dodge enabled for prompt responses."
+"For in-game simplified combat with offensive assistance enabled: when the "
+"combat HUD appears, press the middle mouse button once to lock a target, "
+"then hold the left button for combos. An already locked target is left "
+"alone. Keep the hold through brief HUD gaps in combat effects, and release "
+"it when combat cannot be confirmed. Keep Auto Resolve and Auto Dodge enabled"
+" for prompt responses."
 msgstr ""
-"配合游戏内简化战斗：锁定目标后长按鼠标左键。关闭自动锁定时请手动锁定目标；开启后识别到可锁定目标会按锁定键，确认锁定后再自动攻击。保持自动化解与自动闪避开启以处理按键提示。"
+"配合游戏内简化战斗并开启进攻辅助：识别到战斗界面后，按一次鼠标中键锁定目标，再按住鼠标左键完成连击。已经锁定的目标不会重复按键。战斗特效导致界面短暂消失时保持按住，无法确认战斗状态时松开。保持自动化解与自动闪避开启，以处理战斗中的按键提示。"
 
 msgid "Called by the coordinator right before a dodge / resolve action."
 msgstr "由协调器在闪避／化解动作前调用。"
@@ -531,7 +533,7 @@ msgid "Auto Lock must be true or false."
 msgstr "自动锁定必须是 true 或 false。"
 
 msgid "Lock Button must be left, middle or right."
-msgstr "锁定按键必须是 left、middle 或 right。"
+msgstr "锁定按键必须是鼠标左键、中键或右键。"
 
 msgid ", "
 msgstr "，"
@@ -606,10 +608,10 @@ msgid " must be between 0 and 1."
 msgstr " 必须在 0 到 1 之间。"
 
 msgid "Left must be smaller than Right."
-msgstr "Left 必须小于 Right。"
+msgstr "左边界必须小于右边界。"
 
 msgid "Top must be smaller than Bottom."
-msgstr "Top 必须小于 Bottom。"
+msgstr "上边界必须小于下边界。"
 
 msgid "Trigger task: press Shift when the central Shift + 闪避 icon is visible."
 msgstr "触发任务：中央区域出现 Shift 键帽＋「闪避」图标时自动按下 Shift。"
@@ -706,7 +708,7 @@ msgstr ""
 "行程（体力）；默认关闭，因此默认跳过奖励且不消耗行程。遇到任何补充体力、行程或购买提示时始终取消并停止任务。"
 
 msgid "Mode must be Daily, Fast, or Peak."
-msgstr "模式必须是 Daily、Fast 或 Peak。"
+msgstr "模式必须是日常、速刷或峰值。"
 
 msgid "Claim Rewards must be true or false."
 msgstr "领取奖励必须是 true 或 false。"
@@ -731,46 +733,219 @@ msgstr "长按左键期间，锁定准星在连招或提示动作动画中短暂
 msgid "Lock Loss Grace must be between 0 and 10 seconds."
 msgstr "失锁保持宽限必须在 0 到 10 秒之间。"
 
-msgid "Auto Skip Story"
-msgstr "自动跳过剧情"
+msgid "Auto Advance Story"
+msgstr "自动推进剧情"
 
 msgid ""
-"Automatically click the story Skip button when its icon is detected. Only "
-"clicks while the game window is foreground."
-msgstr "识别到剧情跳过按钮时自动点击，仅在游戏窗口处于前台时生效。"
+"Automatically advances story dialogue by clicking the advance prompt or "
+"sending Space. Turn on 'Skip Story' to use story Skip buttons and "
+"confirmations instead. Only acts while the game window is foreground."
+msgstr "自动点击推进剧情提示或发送空格键推进对话。开启“跳过剧情”后改为识别并点击跳过按钮及确认按钮。仅在游戏窗口处于前台时生效。"
 
 msgid ""
 "Minimum template-matching confidence (0-1) required to accept the story Skip"
 " button."
 msgstr "判定为剧情跳过按钮所需的最低模板匹配置信度（0-1）。"
 
-msgid "Minimum seconds between two automatic story Skip clicks."
-msgstr "两次自动跳过点击之间的最小间隔（秒）。"
+msgid "Minimum seconds between two automatic story actions."
+msgstr "两次自动剧情操作之间的最小间隔（秒）。"
+
+msgid ""
+"When enabled, click story Skip controls and confirmation buttons instead of "
+"only advancing dialogue. When disabled, only dialogue advancement is "
+"performed."
+msgstr "开启后改为点击剧情跳过按钮及确认按钮，而不是只推进对话；关闭时仅推进对话。"
 
 msgid "Auto Collect Clues"
 msgstr "自动收集线索"
 
 msgid ""
 "Automatically click visible clue markers only while the clue-collection "
-"screen is detected and the game window is foreground."
-msgstr "识别到线索收集界面时自动点击画面中的线索，仅在游戏窗口处于前台时生效。"
+"screen is detected and the game window is foreground, then click End "
+"Observation once no clues remain."
+msgstr ""
+"识别到线索收集界面时自动点击画面中的线索，线索全部消失后点击结束观察，"
+"仅在游戏窗口处于前台时生效。"
 
 msgid ""
 "Minimum template-matching confidence (0-1) required to accept the clue-"
-"collection screen and clue markers."
-msgstr "判定为线索收集界面和线索标记所需的最低模板匹配置信度（0-1）。"
+"collection screen and clue markers or the End Observation button."
+msgstr "判定为线索收集界面、线索标记或结束观察按钮所需的最低模板匹配置信度（0-1）。"
 
-msgid "Minimum seconds between two automatic clue clicks."
-msgstr "两次自动点击线索之间的最小间隔（秒）。"
+msgid "Minimum seconds between two automatic clue or End Observation clicks."
+msgstr "两次自动点击线索或结束观察之间的最小间隔（秒）。"
 
 msgid "Daily Automation"
 msgstr "一键日常"
 
+msgid "Combat HUD Threshold"
+msgstr "战斗界面阈值"
+
+msgid ""
+"Combat HUD match score required to start or keep attacking (0.30-0.99; "
+"default 0.55)."
+msgstr "识别到简化战斗界面并开始或保持攻击所需的匹配分数（0.30-0.99，默认 0.55）。"
+
+msgid "HUD Loss Grace (s)"
+msgstr "战斗界面丢失宽限（秒）"
+
+msgid ""
+"Seconds an existing attack hold survives a missing combat HUD (0-10; default"
+" 0.35)."
+msgstr "简化战斗界面短暂消失时，已有左键长按继续保留的秒数（0-10，默认 0.35）。"
+
+msgid "HUD Loss Grace must be between 0 and 10 seconds."
+msgstr "战斗界面丢失宽限必须在 0 到 10 秒之间。"
+
+msgid "Lock Session Gap (s)"
+msgstr "锁定会话间隔（秒）"
+
+msgid ""
+"Seconds without the HUD before a new fight gets another automatic lock click"
+" (0-60; default 5.0)."
+msgstr "战斗界面消失后，超过多少秒再进入战斗时会重新自动锁定（0-60，默认 5.0）。"
+
+msgid "Lock Session Gap must be between 0 and 60 seconds."
+msgstr "锁定会话间隔必须在 0 到 60 秒之间。"
+
+msgid "left"
+msgstr "左键"
+
+msgid "middle"
+msgstr "中键"
+
+msgid "right"
+msgstr "右键"
+
+msgid ""
+"Automatically click Lock Button when combat starts. Off: hold left only "
+"after you lock a target manually."
+msgstr "进入战斗时自动按一次锁定键。关闭后，仅在手动锁定目标后长按左键攻击。"
+
+msgid ""
+"Mouse button used once to try to lock a target at the start of a fight."
+msgstr "每场战斗开始时尝试锁定目标所用的鼠标按键。"
+
+msgid ""
+"Reticle match score needed to skip the automatic lock click (0.30-0.99; "
+"default 0.72)."
+msgstr "用于判断目标已锁定、从而跳过自动锁定点击的准星匹配分数（0.30-0.99，默认 0.72）。"
+
+msgid ""
+"For in-game simplified combat with offensive assistance enabled: when the "
+"combat HUD appears, press the configured lock button once (middle by "
+"default), then hold the left button for combos. Turn Auto Lock off to lock "
+"targets manually. An already locked target is left alone. Keep the hold "
+"through brief HUD gaps in combat effects, and release it when combat cannot "
+"be confirmed. Keep Auto Resolve and Auto Dodge enabled for prompt responses."
+msgstr ""
+"配合游戏内简化战斗并开启进攻辅助：识别到战斗界面后，按一次配置的锁定键（默认中键）锁定目标，再按住鼠标左键完成连击。关闭「自动锁定」后可手动锁定目标。已经锁定的目标不会重复按键。战斗特效导致界面短暂消失时保持按住，无法确认战斗状态时松开。保持自动化解与自动闪避开启，以处理战斗中的按键提示。"
+
+msgid "Task Result"
+msgstr "任务结果"
+
+msgid "Warning"
+msgstr "警告"
+
+msgid "Error"
+msgstr "错误"
+
+msgid "Log"
+msgstr "日志"
+
+msgid "Waiting for Combat HUD"
+msgstr "等待战斗界面"
+
+msgid "Click Cooldown"
+msgstr "点击冷却"
+
+msgid "Skip Story"
+msgstr "跳过剧情"
+
+msgid "Claim Daily Rewards"
+msgstr "领取日常奖励"
+
 msgid ""
 "One-click daily routine. Currently runs the fully navigable City Estate "
-"ordinary-income module, shares its fail-closed claim guard, and succeeds "
-"only after returning to the main screen with no unresolved claim. "
-"Foreground, Simplified Chinese UI and 16:9 only."
+"ordinary-income module, then, when Claim Daily Rewards is on, claims the "
+"free rewards on the reward pages you enable (城中漫游, 侦探行令 and 阶段计划 each have "
+"their own switch). Optional OCR-based sign-in and mailbox claim-all modules "
+"can be enabled separately; they are off by default pending live calibration. "
+"All claim actions share the fail-closed guard and succeed only after returning "
+"to the main screen with no unresolved claim. "
+"Rewards are only clicked when the page state is confirmed twice; it never buys levels, "
+"unlocks passes or confirms purchase dialogs. Foreground, Simplified Chinese "
+"UI and 16:9 only."
 msgstr ""
-"一键执行日常流程。目前运行可完整自动导航的城市地产普通收益模块，共用其失败即锁定的领取守卫，并且只有返回主界面且没有未确认领取时才视为成功。仅支持前台、简体中文界面与"
-" 16:9。"
+"一键执行日常流程。目前会运行可完整自动导航的城市地产普通收益模块；开启「领取日常奖励」后，再领取你启用的奖励页面上的免费奖励（「城中漫游」「侦探行令」「阶段计划」各自有独立开关）。还可单独开启可选的 OCR 开幕签到与邮件一键领取模块；它们默认关闭，待真实界面校准。所有领取动作沿用失败即锁定的领取守卫，只有在返回主界面且没有未确认领取时才视为成功。只有连续两帧确认页面状态后才会点击奖励，绝不会购买等级、解锁通行证或确认购买弹窗。仅支持前台、简体中文界面与 16:9。"
+
+msgid ""
+"Master switch for the free daily rewards on 城中漫游, 侦探行令 and 阶段计划. Also "
+"requires Read Only (No Claim) to be off. Each page can be turned off "
+"separately below."
+msgstr "「城中漫游」「侦探行令」「阶段计划」免费日常奖励的总开关。还需关闭「只读预览（不领取）」。下面可以为每个页面单独关闭。"
+
+msgid "Claim Roam Rewards"
+msgstr "领取城中漫游奖励"
+
+msgid ""
+"After City Estate, claim the free 城中漫游 rewards: finished task rows and red-"
+"dotted 20–100 activity tiers. Also requires Read Only (No Claim) and Claim "
+"Daily Rewards to be on."
+msgstr ""
+"城市地产完成后，领取「城中漫游」的免费奖励：已完成任务的奖励行，以及带红点的 20–100 "
+"活跃度档位礼包。还需关闭「只读预览（不领取）」并开启「领取日常奖励」。"
+
+msgid "Claim Pass Rewards"
+msgstr "领取侦探行令奖励"
+
+msgid ""
+"After City Estate, claim the 侦探行令 纪事 / 行录 rewards only while their red dot "
+"is shown. Also requires Read Only (No Claim) and Claim Daily Rewards to be "
+"on. Never buys levels or unlocks passes."
+msgstr ""
+"城市地产完成后，仅当「侦探行令」的「纪事」或「行录」显示红点时，才一键领取对应奖励。还需关闭「只读预览（不领取）」并开启「领取日常奖励」。不会购买等级或解锁通行证。"
+
+msgid "Claim Stage Plan Rewards"
+msgstr "领取阶段计划奖励"
+
+msgid ""
+"After City Estate, claim the red-dotted 阶段计划 stage rewards. Also requires "
+"Read Only (No Claim) and Claim Daily Rewards to be on."
+msgstr "城市地产完成后，领取「阶段计划」中带红点的阶段奖励。还需关闭「只读预览（不领取）」并开启「领取日常奖励」。"
+
+msgid "Claim Sign-in Rewards"
+msgstr "领取开幕签到奖励"
+
+msgid ""
+"Opt-in OCR module: after the template reward pages, open the events hub and "
+"claim 开幕签到 only when exactly one 待领取 card and its 领取 button are "
+"confirmed twice. Unknown layouts stop without input. Requires Read Only (No "
+"Claim) and Claim Daily Rewards to be on."
+msgstr ""
+"可选的 OCR 模块：在模板奖励页面完成后，打开活动页，仅在连续两帧确认为单个待领取卡片且其领取按钮位于同一列时，领取开幕签到奖励。未知布局会停止且不输入。还需关闭「只读预览（不领取）」并开启「领取日常奖励」。"
+
+msgid "Claim Mail Rewards"
+msgstr "领取邮件奖励"
+
+msgid ""
+"Opt-in OCR module: after the template reward pages, claim via the single "
+"visible 领取全部 / 一键领取 button. Single attachments are left alone; never "
+"selects, deletes, or reads mail content. Requires Read Only (No Claim) and "
+"Claim Daily Rewards to be on."
+msgstr ""
+"可选的 OCR 模块：在模板奖励页面完成后，仅在连续两帧看到单一明确的领取全部/一键领取按钮时领取邮件；不会处理单封附件，不会选择、删除或读取邮件内容。还需关闭「只读预览（不领取）」并开启「领取日常奖励」。"
+
+msgid "Clue Click Interval (s)"
+msgstr "线索点击间隔（秒）"
+
+msgid ""
+"Minimum seconds after one automatic clue click before clicking another clue. "
+"Does not delay the End Observation click, which only uses Click Cooldown."
+msgstr "点击一个线索后，至少等待多久才点击下一个线索（秒）。该间隔不作用于结束观察，结束观察只受点击冷却限制。"
+
+msgid "Clue Click Interval must be a number between 0 and 60 seconds."
+msgstr "线索点击间隔必须是 0 到 60 秒之间的数字。"
+
+msgid "Clue Click Interval must be between 0 and 60 seconds."
+msgstr "线索点击间隔必须在 0 到 60 秒之间。"

@@ -125,6 +125,11 @@ class AutoEstateTask(ForegroundGuard, MyBaseTask):
         if not self._wait_foreground(run.step_timeout):
             run.abort("not_foreground", "The game window was not in the foreground; no input was sent.")
             return False
+        decision = self._input_guard_check()
+        if not decision.ok:
+            code = {"stopped": "stopped", "not_foreground": "not_foreground"}.get(decision.code, "input_guard")
+            run.abort(code, decision.detail)
+            return False
         if action.kind == "click" and action.target == INCOME:
             try:
                 self._guard.arm(run.before)

@@ -81,6 +81,18 @@ class CardSession:
         self._ensure_running()
         time.sleep(max(0.0, float(delay)))
 
+    def key_down(self, name):
+        self._ensure_running()
+        self.task.send_key_down(name)
+
+    def key_up(self, name):
+        self.task.send_key_up(name)
+
+    def press(self, name):
+        self._ensure_running()
+        self.task.send_key(name, down_time=0.05, after_sleep=0.08)
+        self._ensure_running()
+
     def ocr(self, frame):
         """Return the reference look() line shape for ``frame`` (BGR ndarray)."""
         self._ensure_running()

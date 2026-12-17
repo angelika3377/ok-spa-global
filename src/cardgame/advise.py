@@ -64,6 +64,8 @@ suit_bonus = {'金月之冠': 'M', '霜雪之冠': 'S', '血蔷之冠': 'R', '�
 
 
 def evaluate(cards, st, joy=(), discards=4):
+    # 强化评估（离线模拟 / 多步搜索）时启用模拟器校准过的卡牌与取整规则。
+    offline = st.get("enhanced") or st.get("offline_eval", False)
     ks = [k['id'] for k in st['knowers']]
     if 'alliance' in ks:  # 同盟: 月牙=蔷薇, 雪花=羽毛 for suit checks
         name = classify([c[0] + {'R': 'M', 'F': 'S'}.get(c[1], c[1]) for c in cards])
@@ -123,12 +125,18 @@ def evaluate(cards, st, joy=(), discards=4):
             red += 8
         if n == '双射之冠' and pair:
             red += 8
-        if n == '孪生之冠' and pair:
+        # 同盟同族也可能含对子，孪生之冠只加一次。强化模式下也奖励
+        # 带杂牌的近成同族，使模拟器愿意保留同花听牌。
+        if n == '孪生之冠' and (pair or (offline and flush and len(cnt) < len(used))):
             blue += 50
         if n == '默契之冠' and name in ('双发', '三二互证'):
             blue += 60
         if n == '二进之冠' and len(used) == 2:
             red += 15
+        if offline and n == '同乐之冠' and flush:
+            red += 10
+        if offline and n == '镜中之冠' and name in ('双发', '三二互证'):
+            red += 10
         if n == '血亲之冠' and flush:
             blue += 60
         if n == '亲与爱' and flush:
@@ -151,7 +159,8 @@ def evaluate(cards, st, joy=(), discards=4):
         red += k.get('red', 0)
         red *= k.get('mult', 1)
         red *= k.get('joy', 1)
-    return dict(牌型=name, 计分牌=used, 传闻=blue, 可信度=round(red, 2), 分数=round(blue * red))
+    score = int(blue * red) if offline else round(blue * red)
+    return dict(牌型=name, 计分牌=used, 传闻=blue, 可信度=round(red, 2), 分数=score)
 
 
 def solve(hand, st=None, joy=(), discards=4):

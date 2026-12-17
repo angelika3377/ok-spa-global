@@ -13,6 +13,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from src.template_vision import best_template_match
+
 __all__ = [
     "UI",
     "UI_PATH",
@@ -36,13 +38,24 @@ with np.load(UI_PATH, allow_pickle=False) as _data:
 
 cv2.setNumThreads(2)
 
+# Keep the original score while the template is already a confident match.
+# Lower scores may be a bright/dim or slightly different-sized rendering of
+# the same UI, so only those pay for the robust fallback.
+_ROBUST_RETRY_BELOW = 0.9
+
 
 def match(a, k):
     """Return the best normalized correlation for template ``k`` near its home."""
     x, y = UI[k + "xy"]
     t = UI[k]
     H, W = t.shape[:2]
-    return cv2.matchTemplate(a[y - 5 : y + H + 5, x - 10 : x + W + 10], t, 5).max()
+    roi = a[y - 5 : y + H + 5, x - 10 : x + W + 10]
+    raw = cv2.matchTemplate(roi, t, 5)
+    raw_score = float(raw.max())
+    if raw_score >= _ROBUST_RETRY_BELOW:
+        return raw_score
+    match_result = best_template_match(roi, t, threshold=_ROBUST_RETRY_BELOW)
+    return raw_score if match_result is None else max(raw_score, match_result.score)
 
 
 def levels(a):
@@ -126,9 +139,15 @@ def locate_mark(a):
     Returns ``(value, (x, y))`` where ``y`` is relative to the ROI and the
     screen-space goal row is ``289 + y``.
     """
-    r = cv2.matchTemplate(a[275:805, 1320:1460], UI["mark"], 5)
+    roi = a[275:805, 1320:1460]
+    r = cv2.matchTemplate(roi, UI["mark"], 5)
     _, val, _, loc = cv2.minMaxLoc(r)
-    return val, loc
+    if float(val) >= _ROBUST_RETRY_BELOW:
+        return val, loc
+    result = best_template_match(roi, UI["mark"], threshold=_ROBUST_RETRY_BELOW)
+    if result is None or result.mode == "raw":
+        return val, loc
+    return result.score, (result.x, result.y)
 
 
 def locate_arrow(a):
@@ -136,9 +155,15 @@ def locate_arrow(a):
 
     Returns ``(value, (x, y))`` where the screen-space arrow row is ``266 + y``.
     """
-    m = cv2.matchTemplate(a[240:830, 1205:1270], UI["arrow"], 5)
+    roi = a[240:830, 1205:1270]
+    m = cv2.matchTemplate(roi, UI["arrow"], 5)
     _, val, _, loc = cv2.minMaxLoc(m)
-    return val, loc
+    if float(val) >= _ROBUST_RETRY_BELOW:
+        return val, loc
+    result = best_template_match(roi, UI["arrow"], threshold=_ROBUST_RETRY_BELOW)
+    if result is None or result.mode == "raw":
+        return val, loc
+    return result.score, (result.x, result.y)
 
 
 def save(a, name="state"):

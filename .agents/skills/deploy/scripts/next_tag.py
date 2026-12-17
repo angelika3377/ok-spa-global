@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Calculate the next stable, beta, or alpha version tag."""
+"""Calculate the next stable or appended-beta release tag.
+
+Stable tags are ``vMAJOR.MINOR`` or ``vMAJOR.MINOR.PATCH``.  Test builds keep
+the latest stable version number and append ``betaN``: after ``v0.15`` they
+are ``v0.15beta1``, ``v0.15beta2`` and so on.  Legacy tags such as
+``v0.1.4-beta.1`` are ignored; their base version was never released.
+"""
 
 from __future__ import annotations
 
@@ -7,11 +13,11 @@ import argparse
 import re
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
-STABLE_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
-PRERELEASE_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)-(alpha|beta)\.(\d+)$")
+STABLE_RE = re.compile(r"^v(\d+)\.(\d+)(?:\.(\d+))?$")
+BETA_RE = re.compile(r"^v(\d+)\.(\d+)(?:\.(\d+))?beta([1-9]\d*)$")
 
 
 @dataclass(frozen=True, order=True)
@@ -19,16 +25,23 @@ class Version:
     major: int
     minor: int
     patch: int
+    # 2 for vMAJOR.MINOR, 3 for vMAJOR.MINOR.PATCH.  Not part of ordering.
+    components: int = field(default=3, compare=False)
 
-    def next_patch(self) -> "Version":
-        return Version(self.major, self.minor, self.patch + 1)
+    def next(self) -> "Version":
+        """Increment the last component that this tag format uses."""
+        if self.components == 2:
+            return Version(self.major, self.minor + 1, 0, 2)
+        return Version(self.major, self.minor, self.patch + 1, 3)
 
     def tag(self) -> str:
+        if self.components == 2:
+            return f"v{self.major}.{self.minor}"
         return f"v{self.major}.{self.minor}.{self.patch}"
 
 
-@dataclass(frozen=True, order=True)
-class Prerelease:
+@dataclass(frozen=True)
+class Beta:
     version: Version
     number: int
 
@@ -56,45 +69,47 @@ def remote_tags(remote: str) -> list[str]:
     ]
 
 
-def parse_tags(tags: list[str]) -> tuple[list[Version], dict[str, list[Prerelease]]]:
+def _version(major: str, minor: str, patch: str | None) -> Version:
+    if patch is None:
+        return Version(int(major), int(minor), 0, 2)
+    return Version(int(major), int(minor), int(patch), 3)
+
+
+def parse_tags(tags: list[str]) -> tuple[list[Version], list[Beta]]:
     stable: list[Version] = []
-    prereleases: dict[str, list[Prerelease]] = {"alpha": [], "beta": []}
-    for tag in tags:
-        if match := STABLE_RE.fullmatch(tag.strip()):
-            stable.append(Version(*(int(value) for value in match.groups())))
+    betas: list[Beta] = []
+    for raw in tags:
+        tag = raw.strip()
+        if match := STABLE_RE.fullmatch(tag):
+            stable.append(_version(*match.groups()))
             continue
-        if match := PRERELEASE_RE.fullmatch(tag.strip()):
-            major, minor, patch, channel, number = match.groups()
-            prereleases[channel].append(
-                Prerelease(Version(int(major), int(minor), int(patch)), int(number))
-            )
-    return stable, prereleases
+        if match := BETA_RE.fullmatch(tag):
+            major, minor, patch, number = match.groups()
+            betas.append(Beta(_version(major, minor, patch), int(number)))
+    return stable, betas
 
 
 def next_tag(channel: str, tags: list[str]) -> str:
-    stable, prereleases = parse_tags(tags)
+    stable, betas = parse_tags(tags)
     if not stable:
-        raise ValueError("Cannot calculate a version tag without an existing stable vMAJOR.MINOR.PATCH tag.")
+        raise ValueError(
+            "Cannot calculate a version tag without an existing stable "
+            "vMAJOR.MINOR or vMAJOR.MINOR.PATCH tag."
+        )
 
     latest_stable = max(stable)
     if channel == "release":
-        return latest_stable.next_patch().tag()
-
-    channel_tags = prereleases[channel]
-    if channel_tags:
-        latest_prerelease = max(channel_tags)
-        if latest_prerelease.version > latest_stable:
-            return (
-                f"{latest_prerelease.version.tag()}-{channel}."
-                f"{latest_prerelease.number + 1}"
-            )
-
-    return f"{latest_stable.next_patch().tag()}-{channel}.1"
+        return latest_stable.next().tag()
+    if channel == "beta":
+        same_base = [beta.number for beta in betas if beta.version == latest_stable]
+        number = max(same_base) + 1 if same_base else 1
+        return f"{latest_stable.tag()}beta{number}"
+    raise ValueError(f"Unsupported channel: {channel}")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("channel", choices=("release", "beta", "alpha"))
+    parser.add_argument("channel", choices=("release", "beta"))
     parser.add_argument(
         "--tag",
         action="append",

@@ -3,12 +3,10 @@
 The old red-blob detector fired on decorative red pixels in the HUD.  The real
 lock indicator is a small bright-white reticle, so the primary signal here is a
 bright-pixel shape match against a reticle cropped from a real 2304x1440 frame.
-A second detector looks for the small neutral circular dot shown on a target
-before the lock key is pressed.  It combines a high-pass shape match with
-brightness, colour-neutrality and compact-roundness checks so that bright UI
-icons and scenery highlights do not look like lockable enemies.  Only the
-locked reticle permits walking and holding the attack; the dot only says that
-trying the lock key is useful.
+The pending-dot detector remains available for offline analysis; Auto Battle
+gates its hold on the fixed simplified-combat HUD and locks once per session.
+The HUD and existing-lock checks have brightness-independent fallbacks so dark
+scenes do not stop the task or cause it to toggle an existing lock off.
 """
 
 from dataclasses import dataclass
@@ -72,7 +70,18 @@ _COMBAT_HUD_ANCHORS = {
 }
 _HUD_CONTRAST_SIGMA = 2.0
 _HUD_SEARCH_MARGIN = 12
-_DEFAULT_HUD_THRESHOLD = 0.65
+# Two independent anchors must both match.  Keeping the threshold well above
+# the scores of unrelated screens lets a faded (rather than absent) combat HUD
+# remain usable during dark scenes and combat effects.
+_DEFAULT_HUD_THRESHOLD = 0.55
+# Very dark scenes often contain a gamma-compressed copy of the HUD: shapes are
+# still there, but their bright-to-dark detail is concentrated in a few low
+# pixel values.  Lift those values before retrying, rather than lowering the
+# threshold until unrelated bright UI can pass.  A correlation peak is
+# normalised for contrast, so this is especially useful for gamma-darkened
+# capture pipelines and tone-mapped games.
+_HUD_NIGHT_GAMMA = 0.55
+_HUD_NIGHT_RETRY_FLOOR = 0.20
 _LOCK_SHAPE_SIGMA = 2.0
 _LOCK_SHAPE_MARGIN = 8
 _LOCK_SHAPE_THRESHOLD = 0.60
@@ -117,6 +126,13 @@ _PROMPT_REGION_KEYS = ("Left", "Top", "Right", "Bottom")
 # normalised score below the default threshold on real recordings.
 _PROMPT_CONTRAST_SIGMA = 1.5
 _PROMPT_PREBLUR_SIGMA = 0.5
+# TM_CCOEFF_NORMED is scale-invariant: a prompt icon that is only a faint ghost
+# (a few percent opacity during a black fade transition) still scores ~1.0
+# against the template.  Real prompts keep most of the template's local
+# contrast (measured 0.65-1.15 on captures, downscale and compressed video),
+# while the fade ghost measured ~0.04.  Require a minimum contrast ratio so a
+# near-black transition frame cannot trigger a click.
+_PROMPT_MIN_CONTRAST_RATIO = 0.35
 
 
 def _vision_profile(array):
@@ -193,6 +209,7 @@ class CombatHudMatch:
     scores: tuple
     frame_width: int
     frame_height: int
+    preprocess: str = "normal"
 
 
 def _prepare_frame(frame):
@@ -259,23 +276,8 @@ def _to_marker(location, marker_width, marker_height, confidence, area, original
     return TargetMarker(x, y, width, height, confidence, area, original_width, original_height)
 
 
-def find_locked_marker(frame, threshold=_DEFAULT_LOCK_THRESHOLD):
-    """Return the locked-target reticle, or ``None`` when it is not visible.
-
-    Matching is restricted to bright pixels so that arbitrary scenery cannot
-    contribute to the score.  Precision and recall of the white mask are
-    combined with their harmonic mean; the final score is in ``[0, 1]``.
-    """
-    array = np.asarray(frame) if frame is not None else None
-    if array is None or array.ndim < 2:
-        return None
-    original_size = (int(array.shape[1]), int(array.shape[0]))
-    if original_size[0] < 2 or original_size[1] < 2:
-        return None
-    canvas = _prepare_frame(frame)
-    if canvas is None or canvas.shape[0] < 2 or canvas.shape[1] < 2:
-        return None
-    profile = _vision_profile(array)
+def _locate_locked_marker(canvas, original_size, profile, threshold):
+    """Find the reticle in one normally contrasted BGR canvas."""
     white_level = _FRAME_WHITE_LEVEL_16X9 if profile == _PROFILE_16X9 else _FRAME_WHITE_LEVEL
     bright = (canvas.max(axis=2) > white_level).astype(np.float32)
     high_pass = None
@@ -336,6 +338,71 @@ def find_locked_marker(frame, threshold=_DEFAULT_LOCK_THRESHOLD):
     return marker
 
 
+def find_locked_marker(frame, threshold=_DEFAULT_LOCK_THRESHOLD):
+    """Return the locked-target reticle, or ``None`` when it is not visible.
+
+    Matching is restricted to bright pixels so that arbitrary scenery cannot
+    contribute to the score.  Precision and recall of the white mask are
+    combined with their harmonic mean; the final score is in ``[0, 1]``.
+    Night scenes can compress those pixels below the absolute white levels.
+    If the ordinary pass finds nothing, retry once on a contrast-stretched
+    copy so an existing lock is still recognized (and not toggled off by an
+    automatic middle click).
+    """
+    array = np.asarray(frame) if frame is not None else None
+    if array is None or array.ndim < 2:
+        return None
+    original_size = (int(array.shape[1]), int(array.shape[0]))
+    if original_size[0] < 2 or original_size[1] < 2:
+        return None
+    canvas = _prepare_frame(frame)
+    if canvas is None or canvas.shape[0] < 2 or canvas.shape[1] < 2:
+        return None
+    profile = _vision_profile(array)
+    marker = _locate_locked_marker(canvas, original_size, profile, threshold)
+    if marker is not None or int(array.max()) == int(array.min()):
+        return marker
+    # Stretch before resizing to the canvas width. Resampling afterwards would
+    # soften the recovered reticle peak below the white-pixel gate.
+    stretched = cv2.normalize(array, None, 0, 255, cv2.NORM_MINMAX)
+    normalized_canvas = _prepare_frame(stretched)
+    if normalized_canvas is None or np.array_equal(normalized_canvas, canvas):
+        return None
+    return _locate_locked_marker(normalized_canvas, original_size, profile, threshold)
+
+
+def _combat_hud_anchor_scores(high_pass, anchors):
+    """Score every fixed HUD anchor at its calibrated position."""
+    canvas_height, canvas_width = high_pass.shape[:2]
+    scores = []
+    weakest = 1.0
+    for name, path, expected_x, expected_y in anchors:
+        template = _hud_anchor_template(path)
+        template_height, template_width = template.shape[:2]
+        x0 = max(0, expected_x - _HUD_SEARCH_MARGIN)
+        y0 = max(0, expected_y - _HUD_SEARCH_MARGIN)
+        x1 = min(canvas_width, expected_x + template_width + _HUD_SEARCH_MARGIN)
+        y1 = min(canvas_height, expected_y + template_height + _HUD_SEARCH_MARGIN)
+        if x1 - x0 < template_width or y1 - y0 < template_height:
+            return None
+        response = cv2.matchTemplate(
+            high_pass[y0:y1, x0:x1], template, cv2.TM_CCOEFF_NORMED
+        )
+        _, score, _, _ = cv2.minMaxLoc(response)
+        score = float(score)
+        scores.append((name, score))
+        weakest = min(weakest, score)
+    return tuple(scores), weakest
+
+
+@lru_cache(maxsize=1)
+def _night_lift_lut():
+    """Return a LUT that expands the shadow detail of a dark game frame."""
+    values = np.arange(256, dtype=np.float32) / 255.0
+    lifted = np.power(values, _HUD_NIGHT_GAMMA) * 255.0
+    return np.clip(lifted + 0.5, 0, 255).astype(np.uint8)
+
+
 def find_combat_hud(frame, threshold=_DEFAULT_HUD_THRESHOLD):
     """Return combat-HUD evidence, or ``None`` outside simplified combat.
 
@@ -356,35 +423,38 @@ def find_combat_hud(frame, threshold=_DEFAULT_HUD_THRESHOLD):
     anchors = _COMBAT_HUD_ANCHORS.get(profile, ())
     if not anchors:
         return None
-    gray = cv2.cvtColor(canvas, cv2.COLOR_BGR2GRAY).astype(np.float32)
-    high_pass = gray - cv2.GaussianBlur(gray, (0, 0), _HUD_CONTRAST_SIGMA)
-    canvas_height, canvas_width = high_pass.shape[:2]
-    scores = []
-    weakest = 1.0
-    for name, path, expected_x, expected_y in anchors:
-        template = _hud_anchor_template(path)
-        template_height, template_width = template.shape[:2]
-        x0 = max(0, expected_x - _HUD_SEARCH_MARGIN)
-        y0 = max(0, expected_y - _HUD_SEARCH_MARGIN)
-        x1 = min(canvas_width, expected_x + template_width + _HUD_SEARCH_MARGIN)
-        y1 = min(canvas_height, expected_y + template_height + _HUD_SEARCH_MARGIN)
-        if x1 - x0 < template_width or y1 - y0 < template_height:
-            return None
-        response = cv2.matchTemplate(
-            high_pass[y0:y1, x0:x1], template, cv2.TM_CCOEFF_NORMED
+    gray = cv2.cvtColor(canvas, cv2.COLOR_BGR2GRAY)
+    threshold = float(threshold)
+
+    def match_gray(grayscale, preprocess):
+        gray_float = grayscale.astype(np.float32)
+        high_pass = gray_float - cv2.GaussianBlur(
+            gray_float, (0, 0), _HUD_CONTRAST_SIGMA
         )
-        _, score, _, _ = cv2.minMaxLoc(response)
-        score = float(score)
-        scores.append((name, score))
-        if score < float(threshold):
-            return None
-        weakest = min(weakest, score)
-    return CombatHudMatch(
-        confidence=weakest,
-        scores=tuple(scores),
-        frame_width=original_size[0],
-        frame_height=original_size[1],
-    )
+        scored = _combat_hud_anchor_scores(high_pass, anchors)
+        if scored is None:
+            return None, 0.0
+        scores, weakest = scored
+        if weakest < threshold:
+            return None, weakest
+        return CombatHudMatch(
+            confidence=weakest,
+            scores=scores,
+            frame_width=original_size[0],
+            frame_height=original_size[1],
+            preprocess=preprocess,
+        ), weakest
+
+    matched, raw_confidence = match_gray(gray, "normal")
+    if matched is not None:
+        return matched
+    # Do not pay for a second pass when even the unmodified correlation is
+    # almost zero; that is unrelated UI/scenery, not a dim combat HUD.
+    if raw_confidence < _HUD_NIGHT_RETRY_FLOOR:
+        return None
+    lifted = cv2.LUT(gray, _night_lift_lut())
+    matched, _ = match_gray(lifted, "night_gamma_lift")
+    return matched
 
 
 @lru_cache(maxsize=None)
@@ -503,9 +573,8 @@ def find_pending_marker(frame, threshold=_DEFAULT_PENDING_THRESHOLD):
     candidate must also be a bright, nearly neutral, compact round spot in the
     playfield.  The high-pass term keeps the signature stable across lighting
     changes; the shape and colour gates reject bright HUD icons, text and
-    scenery highlights.  This remains a hint for pressing the lock key only;
-    callers must never walk or attack until :func:`find_locked_marker`
-    confirms the lock.
+    scenery highlights.  Auto Battle no longer uses this detector to gate
+    attacks; it remains available for offline analysis and tests.
     """
     array = np.asarray(frame) if frame is not None else None
     if array is None or array.ndim < 2 or array.shape[0] < 2 or array.shape[1] < 2:
@@ -587,6 +656,9 @@ def find_prompt(frame, kind, threshold=_DEFAULT_PROMPT_THRESHOLD, region=_DEFAUL
     normalised correlation compares local contrast.  Only the configured
     central-lower prompt band is searched, so both the permanent combat legend
     on the right edge and confirmation-dialog emblems above it are excluded.
+    A candidate must also keep a minimum fraction of the template's local
+    contrast: normalised correlation alone is fooled by very dim copies of the
+    icon shown while the screen fades from black.
     """
     array = np.asarray(frame) if frame is not None else None
     if array is None or array.ndim < 2 or array.shape[0] < 2 or array.shape[1] < 2:
@@ -614,6 +686,13 @@ def find_prompt(frame, kind, threshold=_DEFAULT_PROMPT_THRESHOLD, region=_DEFAUL
         _, score, _, location = cv2.minMaxLoc(response)
         score = float(score)
         if score < float(threshold):
+            continue
+        # Break the brightness/contrast invariance of TM_CCOEFF_NORMED: compare
+        # the local high-pass energy of the matched patch with the template's.
+        patch = search[location[1]:location[1] + template_height,
+                       location[0]:location[0] + template_width]
+        template_contrast = float(template.std())
+        if template_contrast > 0 and float(patch.std()) < template_contrast * _PROMPT_MIN_CONTRAST_RATIO:
             continue
         if best is None or score > best[0]:
             best = (score, location, template_width, template_height)

@@ -1,7 +1,26 @@
 import time
 
+import cv2
+import numpy as np
 from ok import Logger
+from ok.feature.Box import Box
 from src.diagnostic_log import record_diagnostic
+from src.story_vision import (
+    DIALOGUE_STATUS_TEXTS,
+    STORY_CANVAS_HEIGHT,
+    STORY_CANVAS_WIDTH,
+    STORY_OCR_TEXT_THRESHOLD,
+    STORY_TEXT_BOTTOM_REGION,
+    STORY_TEXT_MID_REGION,
+    STORY_TEXT_PENDING_REGION,
+    STORY_TEXT_TOP_REGIONS,
+    StoryText,
+    StoryVision,
+    classify_story_texts,
+    clean_story_texts,
+    normalize_story_frame,
+    story_gray,
+)
 from src.task_diagnostics import describe_box, record_poll
 from src.tasks.GameTriggerTask import GameTriggerTask
 from src.tasks.foreground import ForegroundGuard
@@ -15,28 +34,42 @@ SKIP_BUTTON_TEMPLATE_16X9 = "skip_button_16x9"
 # 点击第一次跳过按钮后出现的“剧情梗概”确认窗口，识别其中的“跳过剧情”按钮。
 SKIP_STORY_CONFIRM_BUTTON_TEMPLATE = "skip_story_confirm_button"
 
+# 点击一次剧情跳过按钮后，等待并仅接受“确认跳过剧情”的时间窗口（秒）。
+SKIP_CONFIRM_PENDING_SECONDS = 4.0
+# OCR 只做视觉锚点未命中时的兜底，按此最小间隔节流，降低常驻轮询开销。
+STORY_OCR_MIN_INTERVAL = 0.6
+
 
 class AutoSkipStoryTask(ForegroundGuard, GameTriggerTask):
-    """Trigger task: click the story Skip button when its icon is detected."""
+    """Trigger task: advance story dialogue, optionally using story Skip controls."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.name = "Auto Skip Story"
+        self.name = "Auto Advance Story"
         self.description = (
-            "Automatically click the story Skip button when its icon is detected. "
-            "Only clicks while the game window is foreground."
+            "Automatically advances story dialogue by clicking the advance prompt or sending Space. "
+            "Turn on 'Skip Story' to use story Skip buttons and confirmations instead. "
+            "Only acts while the game window is foreground."
         )
-        # 连续对话会很快切换分幕，缩短轮询间隔以尽快发现重新出现的跳过按钮。
+        # 连续对话会很快切换分幕，缩短轮询间隔以尽快响应剧情推进提示。
         self.trigger_interval = 0.15
         self._last_click_at = 0.0
+        self._last_ocr_at = float("-inf")
+        self._skip_pending_until = 0.0
+        self._story_vision = StoryVision()
         self.default_config.update({
             "_enabled": True,
             "Match Threshold": 0.8,
             "Click Cooldown (s)": 1.0,
+            "Skip Story": False,
         })
         self.config_description.update({
             "Match Threshold": "Minimum template-matching confidence (0-1) required to accept the story Skip button.",
-            "Click Cooldown (s)": "Minimum seconds between two automatic story Skip clicks.",
+            "Click Cooldown (s)": "Minimum seconds between two automatic story actions.",
+            "Skip Story": (
+                "When enabled, click story Skip controls and confirmation buttons instead of only advancing dialogue. "
+                "When disabled, only dialogue advancement is performed."
+            ),
         })
 
     def validate_config(self, key, value):
@@ -51,6 +84,10 @@ class AutoSkipStoryTask(ForegroundGuard, GameTriggerTask):
                 return "Click Cooldown must be a number between 0 and 60 seconds."
             if not 0 <= value <= 60:
                 return "Click Cooldown must be between 0 and 60 seconds."
+            return None
+        if key == "Skip Story":
+            if not isinstance(value, bool):
+                return "Skip Story must be true or false."
             return None
         return None
 
@@ -69,10 +106,190 @@ class AutoSkipStoryTask(ForegroundGuard, GameTriggerTask):
         """Return the second-step 'Skip Story' button in the synopsis dialog."""
         return self.find_one(SKIP_STORY_CONFIRM_BUTTON_TEMPLATE, threshold=threshold)
 
+    def _normalized_frame(self):
+        try:
+            frame = self.frame
+        except Exception as error:  # frame source may be unavailable while loading.
+            record_poll(self, "no_frame", error=str(error))
+            return None
+        if not isinstance(frame, np.ndarray) or frame.size == 0:
+            record_poll(self, "no_frame")
+            return None
+        try:
+            return normalize_story_frame(frame)
+        except Exception as error:
+            record_poll(self, "invalid_frame", error=str(error))
+            return None
+
+    def _box_from_target(self, target, frame_shape):
+        height, width = frame_shape[:2]
+        sx = width / STORY_CANVAS_WIDTH
+        sy = height / STORY_CANVAS_HEIGHT
+        # ok-script's Box rejects zero-sized boxes; one pixel preserves a point target.
+        box_width = max(1, int(round(target.width * sx)))
+        box_height = max(1, int(round(target.height * sy)))
+        x = int(round(target.x * sx - box_width / 2.0))
+        y = int(round(target.y * sy - box_height / 2.0))
+        return Box(
+            x, y, box_width, box_height, float(target.confidence), target.kind,
+        )
+
+    def _read_story_texts(self, normalized, region):
+        left, top, right, bottom, scale = region
+        crop = normalized[top:bottom, left:right]
+        if crop.size == 0:
+            return []
+        if scale != 1.0:
+            crop = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        crop = np.ascontiguousarray(crop)
+        boxes = self.ocr(frame=crop, threshold=STORY_OCR_TEXT_THRESHOLD) or []
+        words = []
+        for item in boxes:
+            raw_text = getattr(item, "name", None) or getattr(item, "text", "")
+            confidence = float(getattr(item, "confidence", 1.0))
+            if confidence < STORY_OCR_TEXT_THRESHOLD:
+                continue
+            box_x = float(getattr(item, "x", 0.0))
+            box_y = float(getattr(item, "y", 0.0))
+            box_width = float(getattr(item, "width", 0.0))
+            box_height = float(getattr(item, "height", 0.0))
+            center_x = left + (box_x + box_width / 2.0) / scale
+            center_y = top + (box_y + box_height / 2.0) / scale
+            words.append(StoryText(
+                text=str(raw_text or ""),
+                x=int(round(center_x)),
+                y=int(round(center_y)),
+                width=max(0, int(round(box_width / scale))),
+                height=max(0, int(round(box_height / scale))),
+                confidence=confidence,
+            ))
+        return words
+
+    def _ocr_story_decision(self, normalized, *, skip_enabled, pending=False):
+        if pending:
+            mid = self._read_story_texts(normalized, STORY_TEXT_PENDING_REGION)
+            return classify_story_texts(
+                [], [], mid, skip_enabled=skip_enabled, pending=True,
+            )
+
+        top = []
+        for region in STORY_TEXT_TOP_REGIONS:
+            top.extend(self._read_story_texts(normalized, region))
+        first = classify_story_texts(top, [], [], skip_enabled=skip_enabled)
+        if first.target is not None:
+            return first
+        # 与参考实现一致：顶部没有对话控件或“跳过”字样时，不继续 OCR
+        # 底部字幕和中部选项区，减少无谓开销。
+        if not any(
+            text in DIALOGUE_STATUS_TEXTS or "跳过" in text
+            for text, _ in clean_story_texts(top)
+        ):
+            return first
+        bottom = self._read_story_texts(normalized, STORY_TEXT_BOTTOM_REGION)
+        mid = self._read_story_texts(normalized, STORY_TEXT_MID_REGION)
+        return classify_story_texts(
+            top, bottom, mid, skip_enabled=skip_enabled, pending=False,
+        )
+
+    def _click_box(self, box, *, kind, stage, notify=False):
+        if not self._is_foreground():  # 匹配期间切到其他窗口则丢弃结果。
+            record_poll(self, "focus_lost_after_match", stage=stage, kind=kind,
+                        box=describe_box(box))
+            return False  # 不计入冷却。
+        record_diagnostic(self, "match", stage=stage, kind=kind, box=describe_box(box))
+        logger.info(
+            f"Story {stage} detected: {box} kind={kind} conf={box.confidence:.2f}"
+        )
+        # 点击后移开光标，避免悬停高亮改变按钮外观，导致下一幕或确认阶段无法再次匹配。
+        self.click_box(box, after_sleep=0.1, move_back=True)
+        clicked_at = time.monotonic()
+        self._last_click_at = clicked_at
+        if kind == "skip":
+            self._skip_pending_until = clicked_at + SKIP_CONFIRM_PENDING_SECONDS
+        elif kind == "confirm":
+            self._skip_pending_until = 0.0
+        event = "skip_clicked" if kind in ("skip", "confirm") else "advance_clicked"
+        record_diagnostic(
+            self, event,
+            stage=stage,
+            kind=kind,
+            box=describe_box(box),
+            after_sleep=0.1,
+            move_back=True,
+        )
+        self.info_set("Last Match", f"{box.confidence:.2f}")
+        if kind == "confirm":
+            message = (
+                f"Story skip confirmation button detected (confidence {box.confidence:.2f}); "
+                "clicked it to confirm skipping the story."
+            )
+        elif kind == "skip":
+            message = (
+                f"Story Skip button detected (confidence {box.confidence:.2f}); "
+                "clicked it to skip the story."
+            )
+        elif kind == "next":
+            message = (
+                f"Story dialogue advance prompt detected (confidence {box.confidence:.2f}); "
+                "clicked it to advance the dialogue."
+            )
+        else:
+            message = (
+                f"Story dialogue subtitle detected (confidence {box.confidence:.2f}); "
+                "sent Space to advance the dialogue."
+            )
+        logger.info(message)
+        self.log_info(message, notify=notify)
+        return True
+
+    def _send_advance_space(self, target, *, stage):
+        if not self._is_foreground():
+            record_poll(self, "focus_lost_after_match", stage=stage, kind=target.kind)
+            return False
+        box = self._box_from_target(target, (STORY_CANVAS_HEIGHT, STORY_CANVAS_WIDTH))
+        record_diagnostic(self, "match", stage=stage, kind=target.kind,
+                          box=describe_box(box))
+        self.send_key("Space", after_sleep=0.1)
+        clicked_at = time.monotonic()
+        self._last_click_at = clicked_at
+        self._skip_pending_until = 0.0
+        record_diagnostic(
+            self, "advance_clicked",
+            stage=stage,
+            kind=target.kind,
+            key="Space",
+            after_sleep=0.1,
+        )
+        self.info_set("Last Match", f"{target.confidence:.2f}")
+        message = (
+            f"Story dialogue subtitle detected (confidence {target.confidence:.2f}); "
+            "sent Space to advance the dialogue."
+        )
+        logger.info(message)
+        self.log_info(message)
+        return True
+
+    def _click_target(self, target, normalized):
+        box = self._box_from_target(target, normalized.shape)
+        stage = target.stage or target.kind
+        if target.kind == "space":
+            return self._send_advance_space(target, stage=stage)
+        return self._click_box(
+            box,
+            kind=target.kind,
+            stage=stage,
+            notify=target.kind in ("skip", "confirm"),
+        )
+
     def run(self):
         # 点击后按钮可能还在淡出或等待响应，冷却期内不重复点击。
         cooldown = float(self.config.get("Click Cooldown (s)", 1.0))
         now = time.monotonic()
+        skip_enabled = self.config.get("Skip Story", False) is True
+        if not skip_enabled:
+            self._skip_pending_until = 0.0
+        elif self._skip_pending_until and now >= self._skip_pending_until:
+            self._skip_pending_until = 0.0
         if now - self._last_click_at < cooldown:
             record_poll(
                 self, "cooldown",
@@ -85,43 +302,69 @@ class AutoSkipStoryTask(ForegroundGuard, GameTriggerTask):
             return False
 
         threshold = float(self.config.get("Match Threshold", 0.8))
-        # 确认弹窗出现时优先点其中的“跳过剧情”，避免继续点击被遮挡的首次跳过按钮。
-        box = self._find_confirm_button(threshold)
-        confirm = box is not None
-        if not confirm:
-            box = self._find_skip_button(threshold)
-        if not box:
-            record_poll(self, "no_match", interval=1.0, threshold=threshold)
+
+        if skip_enabled:
+            # 确认弹窗出现时优先点其中的“跳过剧情”，避免继续点击被遮挡的首次跳过按钮。
+            confirm_box = self._find_confirm_button(threshold)
+            if confirm_box is not None:
+                return self._click_box(
+                    confirm_box, kind="confirm", stage="confirmation button", notify=True,
+                )
+
+            pending = now < self._skip_pending_until
+            if pending:
+                normalized = self._normalized_frame()
+                if normalized is None:
+                    record_poll(self, "awaiting_skip_confirmation", reason="no_frame")
+                    return False
+                self._last_ocr_at = time.monotonic()
+                decision = self._ocr_story_decision(
+                    normalized, skip_enabled=True, pending=True,
+                )
+                if decision.target is not None:
+                    return self._click_target(decision.target, normalized)
+                record_poll(
+                    self, "awaiting_skip_confirmation", label=decision.label,
+                    remaining=round(max(0.0, self._skip_pending_until - now), 3),
+                )
+                return False
+
+            skip_box = self._find_skip_button(threshold)
+            if skip_box is not None:
+                return self._click_box(
+                    skip_box, kind="skip", stage="button", notify=True,
+                )
+        else:
+            pending = False
+
+        normalized = self._normalized_frame()
+        if normalized is None:
             return False
 
-        stage = "confirmation button" if confirm else "button"
-        record_diagnostic(self, "match", stage=stage, box=describe_box(box))
-        logger.info(f"Story Skip {stage} detected: {box} conf={box.confidence:.2f}")
-        if not self._is_foreground():  # 匹配期间切到其他窗口则丢弃结果。
-            record_poll(self, "focus_lost_after_match", stage=stage, box=describe_box(box))
-            return False  # 不计入冷却。
-        # 模板就是跳过按钮本身，直接点击匹配框中心。点击后移开光标，
-        # 避免悬停高亮改变按钮外观，导致下一幕或确认阶段无法再次匹配。
-        self.click_box(box, after_sleep=0.1, move_back=True)
-        clicked_at = time.monotonic()
-        self._last_click_at = clicked_at
-        record_diagnostic(
-            self, "skip_clicked",
-            stage=stage,
-            box=describe_box(box),
-            after_sleep=0.1,
-            move_back=True,
+        if not pending and time.monotonic() - self._last_ocr_at < STORY_OCR_MIN_INTERVAL:
+            record_poll(
+                self, "ocr_throttled", interval=STORY_OCR_MIN_INTERVAL,
+                threshold=threshold,
+            )
+            return False
+
+        gray = story_gray(normalized)
+        visual = self._story_vision.scan(gray, skip_enabled=skip_enabled)
+        if visual.exploration:
+            record_poll(self, "exploration_ui", scores=visual.scores)
+            return False
+        if visual.target is not None:
+            return self._click_target(visual.target, normalized)
+
+        if not pending:
+            self._last_ocr_at = time.monotonic()
+        decision = self._ocr_story_decision(
+            normalized, skip_enabled=skip_enabled, pending=pending,
         )
-        self.info_set("Last Match", f"{box.confidence:.2f}")
-        if confirm:
-            self.log_info(
-                f"Story skip confirmation button detected (confidence {box.confidence:.2f}); "
-                "clicked it to confirm skipping the story.",
-                notify=True,
-            )
-        else:
-            self.log_info(
-                f"Story Skip button detected (confidence {box.confidence:.2f}); clicked it to skip the story.",
-                notify=True,
-            )
-        return True
+        if decision.target is not None:
+            return self._click_target(decision.target, normalized)
+        record_poll(
+            self, "no_action", label=decision.label, threshold=threshold,
+            scores=visual.scores,
+        )
+        return False

@@ -35,10 +35,11 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 try:  # imported as ``cardgame.runner`` / ``src.cardgame.runner``
-    from . import advise, market, recog, strategy, target_guard
+    from . import advise, market, planner, recog, strategy, target_guard
 except ImportError:  # pragma: no cover - direct script-style import
     import advise  # type: ignore
     import market  # type: ignore
+    import planner  # type: ignore
     import recog  # type: ignore
     import strategy  # type: ignore
     import target_guard  # type: ignore
@@ -655,7 +656,11 @@ class CardGameRunner:
         st["last_play"] = st.get("plays") == 1
         st.setdefault("targets", {}).setdefault(n, {})[r] = opp
 
-        action, idx, best = strategy.plan(cards, st, opp - me)
+        if st.get("balance_round") != rnd:
+            money = self._money()
+            st["money"] = money if money is not None and 0 <= money <= 150 else None
+            st["balance_round"] = rnd
+        action, idx, best = planner.choose(cards, st, opp - me)
         check_action(action, idx, len(cards), st["disc"])
         self._log(rnd, me, "/", opp, "出弃", st["plays"], st["disc"], " ".join(cards), best["牌型"], best["分数"], action, idx)
         # Never act on a number/hand that changed while we were planning.
@@ -718,7 +723,7 @@ class CardGameRunner:
                 st["slots"] = int(count[2])
             self._save_state()
 
-            rows = market.offers(st, ls)
+            rows = market.select_lagers(st, market.offers(st, ls))
             self._log("商店", money, [l["t"] for l in ls if min(abs(l.get("cy", 1e9) - 309), abs(l.get("cy", 1e9) - 531)) < 10], [(row[0], row[1]) for row in rows])
             if money is None:
                 self._sleep(0.8)

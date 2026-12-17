@@ -165,9 +165,11 @@ class TestAutoCoffeeTask(unittest.TestCase):
                 task.config["Mode"] = mode
                 session = object()
                 with patch("src.tasks.AutoCoffeeTask.CoffeeSession", return_value=session) as session_cls, \
+                        patch("src.tasks.AutoCoffeeTask.ensure_ready") as nav_cls, \
                         patch("src.tasks.AutoCoffeeTask.CoffeeEngine") as engine_cls:
                     self.assertTrue(task.run())
                 session_cls.assert_called_once_with(task)
+                nav_cls.assert_called_once_with("coffee", session)
                 engine_cls.assert_called_once_with(session)
                 engine_cls.return_value.run.assert_called_once_with(mode)
                 task.info_set.assert_called_once()
@@ -187,6 +189,7 @@ class TestAutoCoffeeTask(unittest.TestCase):
     def test_expected_exit_is_reported_as_failure(self):
         task = self.make_task()
         with patch("src.tasks.AutoCoffeeTask.CoffeeSession"), \
+                patch("src.tasks.AutoCoffeeTask.ensure_ready"), \
                 patch("src.tasks.AutoCoffeeTask.CoffeeEngine") as engine_cls:
             engine_cls.return_value.run.side_effect = CoffeeExit("体力不足，已停止")
             self.assertFalse(task.run())
@@ -197,6 +200,7 @@ class TestAutoCoffeeTask(unittest.TestCase):
     def test_unexpected_exception_is_logged_without_leaking_detail(self):
         task = self.make_task()
         with patch("src.tasks.AutoCoffeeTask.CoffeeSession"), \
+                patch("src.tasks.AutoCoffeeTask.ensure_ready"), \
                 patch("src.tasks.AutoCoffeeTask.CoffeeEngine") as engine_cls, \
                 patch("src.tasks.AutoCoffeeTask.logger") as logger:
             engine_cls.return_value.run.side_effect = RuntimeError("secret detail")
@@ -206,6 +210,21 @@ class TestAutoCoffeeTask(unittest.TestCase):
         self.assertIn("RuntimeError", message)
         self.assertNotIn("secret detail", message)
         task.log_warning.assert_called_once_with(message, notify=True)
+
+    def test_navigation_failure_stops_before_engine(self):
+        from src.activity_nav import NavigationError
+
+        task = self.make_task()
+        with patch("src.tasks.AutoCoffeeTask.CoffeeSession"), \
+                patch("src.tasks.AutoCoffeeTask.ensure_ready",
+                      side_effect=NavigationError("活动导航按钮位置异常")) as nav_cls, \
+                patch("src.tasks.AutoCoffeeTask.CoffeeEngine") as engine_cls:
+            self.assertFalse(task.run())
+        nav_cls.assert_called_once()
+        engine_cls.assert_not_called()
+        self.assertEqual(task.info_set.call_args.args[1], "活动导航按钮位置异常")
+        task.log_warning.assert_called_once_with("活动导航按钮位置异常", notify=True)
+        task.log_info.assert_not_called()
 
 
 if __name__ == "__main__":

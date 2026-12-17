@@ -1,6 +1,6 @@
 ---
 name: deploy
-description: Commit completed repository changes, create the next annotated version tag, and push the commit and tag to the publishing remote. Use when the user asks to deploy, release, publish a version, create or push a release tag, run `deploy` for a stable release, `deploy beta` for a beta prerelease, or `deploy alpha`/`release alpha` for an alpha prerelease.
+description: Commit completed repository changes, create the next annotated version tag, and push the commit and tag to the publishing remote. Use when the user asks to deploy, release, publish a version, create or push a release tag, run `deploy` for a stable release, or `deploy beta` for a beta prerelease that appends betaN to the current stable version number.
 ---
 
 # Deploy
@@ -9,15 +9,17 @@ Use this workflow to turn validated local changes into one commit and one annota
 
 ## Variants
 
-- `deploy` or `deploy release`: create a stable tag, such as `v3.3.54`.
-- `deploy beta`: create a beta tag, such as `v3.3.55-beta.1`.
-- `deploy alpha` or `release alpha`: create an alpha tag, such as `v3.3.55-alpha.1`.
+- `deploy` or `deploy release`: create the next stable tag, such as `v0.16` after `v0.15` (or `v0.1.6` after a three-part `v0.1.5`).
+- `deploy beta`: create a beta tag on the **same version number as the latest stable release**, appending `betaN`: after `v0.15` the first test build is `v0.15beta1`, the second `v0.15beta2`, and so on. Test builds never bump the base version number.
 
-Stable versions increment the patch number of the latest stable `vMAJOR.MINOR.PATCH` tag. For alpha and beta independently:
+ok-spa's stable number is `vMAJOR.MINOR` (for example `v0.15`); three-part `vMAJOR.MINOR.PATCH` tags such as `v0.1.3` are still understood. The latest stable tag is the current base:
 
-- Continue an unreleased prerelease line by incrementing its suffix, for example `v3.3.55-beta.1` to `v3.3.55-beta.2`.
-- If no prerelease exists for a version beyond the latest stable release, begin the next patch at `.1`, for example stable `v3.3.54` creates `v3.3.55-beta.1`.
-- Treat a prerelease whose base version has already been released as closed; start the following patch rather than tagging a prerelease after its stable release.
+- A beta increments the highest `betaN` already tagged for that exact stable base; it does not start `.1` or reset to `beta1`.
+- If the latest stable has no beta tags yet, start at `beta1`.
+- Releasing a newer stable (computed by incrementing the last component of the latest stable) closes the previous base's beta line; the next beta starts from the new stable's number.
+- Legacy hyphenated tags such as `v0.1.4-beta.1` are historical only and are ignored by the calculator.
+
+If the user explicitly names a release version, use that requested tag (after confirming it is absent locally and remotely) instead of the calculator's suggestion.
 
 Use `scripts/next_tag.py` to calculate tags; it ignores tags outside these formats.
 
@@ -34,12 +36,11 @@ Use `scripts/next_tag.py` to calculate tags; it ignores tags outside these forma
    ```
 
    Write a concise commit message describing the staged changes in the same natural language as that subject. For example, if the latest non-merge subject is Chinese, write the new subject in Chinese; if it is English, write it in English. Preserve a recognizable local style when practical.
-4. Calculate the tag before committing, selecting `release`, `beta`, or `alpha` from the user's command. Include the publishing remote when configured, typically `origin`, so local and published tag names are both considered without overwriting an existing local tag:
+4. Calculate the tag before committing, selecting `release` or `beta` from the user's command. Include the publishing remote when configured, typically `origin`, so local and published tag names are both considered without overwriting an existing local tag:
 
    ```powershell
-   .\.venv\Scripts\python.exe .agent\skills\deploy\scripts\next_tag.py release --remote origin
-   .\.venv\Scripts\python.exe .agent\skills\deploy\scripts\next_tag.py beta --remote origin
-   .\.venv\Scripts\python.exe .agent\skills\deploy\scripts\next_tag.py alpha --remote origin
+   .\.venv\Scripts\python.exe .agents\skills\deploy\scripts\next_tag.py release --remote origin
+   .\.venv\Scripts\python.exe .agents\skills\deploy\scripts\next_tag.py beta --remote origin
    ```
 
    If no repository `.venv` exists, run the script with available Python. If remote tag lookup fails, stop before creating a version tag rather than guessing from stale local tags.
@@ -76,4 +77,5 @@ Use `scripts/next_tag.py` to calculate tags; it ignores tags outside these forma
 - Never include merge commits when choosing the commit-message language.
 - Never infer a successful release from a local tag alone; report push success separately from CI publishing.
 - Do not push when the user explicitly requests a local-only commit or tag.
-- Keep stable, beta, and alpha numbering independent except that the latest stable release closes older or equal prerelease base versions.
+- Beta tags always append `betaN` to the latest stable tag (`v0.15` → `v0.15beta1`) and never receive a new version number of their own.
+- The packaging workflow marks tags ending in `betaN` as GitHub Pre-release; stable tags remain the default update target.

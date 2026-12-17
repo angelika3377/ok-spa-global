@@ -164,10 +164,12 @@ class TestAutoCardGameTask(unittest.TestCase):
         task = self.make_task()
         session = object()
         with patch("src.tasks.AutoCardGameTask.CardSession", return_value=session) as session_cls, \
+                patch("src.tasks.AutoCardGameTask.ensure_ready") as nav_cls, \
                 patch("src.tasks.AutoCardGameTask.CardGameRunner") as runner_cls:
             runner_cls.return_value.run.return_value = "all_cleared"
             self.assertTrue(task.run())
         session_cls.assert_called_once_with(task)
+        nav_cls.assert_called_once_with("vine", session)
         runner_cls.assert_called_once_with(session, rewards=False, mode="campaign")
         runner_cls.return_value.run.assert_called_once_with()
         message = task.info_set.call_args.args[1]
@@ -179,6 +181,7 @@ class TestAutoCardGameTask(unittest.TestCase):
         task = self.make_task()
         task.config["Claim Rewards"] = True
         with patch("src.tasks.AutoCardGameTask.CardSession"), \
+                patch("src.tasks.AutoCardGameTask.ensure_ready"), \
                 patch("src.tasks.AutoCardGameTask.CardGameRunner") as runner_cls:
             runner_cls.return_value.run.return_value = "single_done"
             self.assertTrue(task.run())
@@ -191,6 +194,7 @@ class TestAutoCardGameTask(unittest.TestCase):
             with self.subTest(exc=type(exc).__name__):
                 task = self.make_task()
                 with patch("src.tasks.AutoCardGameTask.CardSession"), \
+                        patch("src.tasks.AutoCardGameTask.ensure_ready"), \
                         patch("src.tasks.AutoCardGameTask.CardGameRunner") as runner_cls:
                     runner_cls.return_value.run.side_effect = exc
                     self.assertFalse(task.run())
@@ -201,6 +205,7 @@ class TestAutoCardGameTask(unittest.TestCase):
     def test_unexpected_exception_is_logged_and_returned_as_failure(self):
         task = self.make_task()
         with patch("src.tasks.AutoCardGameTask.CardSession"), \
+                patch("src.tasks.AutoCardGameTask.ensure_ready"), \
                 patch("src.tasks.AutoCardGameTask.CardGameRunner") as runner_cls, \
                 patch("src.tasks.AutoCardGameTask.logger") as logger:
             runner_cls.return_value.run.side_effect = RuntimeError("secret detail")
@@ -210,6 +215,21 @@ class TestAutoCardGameTask(unittest.TestCase):
         self.assertIn("RuntimeError", message)
         self.assertNotIn("secret detail", message)
         task.log_warning.assert_called_once_with(message, notify=True)
+
+    def test_navigation_failure_stops_before_runner(self):
+        from src.activity_nav import NavigationError
+
+        task = self.make_task()
+        with patch("src.tasks.AutoCardGameTask.CardSession"), \
+                patch("src.tasks.AutoCardGameTask.ensure_ready",
+                      side_effect=NavigationError("活动导航模板不完整")) as nav_cls, \
+                patch("src.tasks.AutoCardGameTask.CardGameRunner") as runner_cls:
+            self.assertFalse(task.run())
+        nav_cls.assert_called_once()
+        runner_cls.assert_not_called()
+        self.assertEqual(task.info_set.call_args.args[1], "活动导航模板不完整")
+        task.log_warning.assert_called_once_with("活动导航模板不完整", notify=True)
+        task.log_info.assert_not_called()
 
     def test_both_new_tasks_are_registered_as_one_time_tasks(self):
         from src.config import config

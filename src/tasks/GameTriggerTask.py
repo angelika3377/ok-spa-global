@@ -1,12 +1,14 @@
 from ok import Logger, TriggerTask, communicate
 from src.diagnostic_log import record_diagnostic
+from src.tasks.robust_feature import RobustFeatureMixin
 from src.task_diagnostics import TaskDiagnosticsMixin
+from src.task_ui_i18n import LocalizedTaskMixin
 
 
 logger = Logger.get_logger(__name__)
 
 
-class GameTriggerTask(TaskDiagnosticsMixin, TriggerTask):
+class GameTriggerTask(TaskDiagnosticsMixin, RobustFeatureMixin, LocalizedTaskMixin, TriggerTask):
     """Trigger task whose on/off switch never brings the game forward."""
 
     def enable(self):

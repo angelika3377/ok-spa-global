@@ -19,19 +19,25 @@ ok-spa turns repetitive in-game actions into tasks you can pause and stop at any
 
 **Daily activities and resources**
 
-- **Daily Automation**: runs the integrated daily modules from the game's main screen; currently only ordinary City Estate income. It previews without claiming by default and saves a report for each run.
+- **Daily Automation**: runs the integrated daily modules from the game's main screen: ordinary City Estate income, plus the free rewards on 城中漫游, 侦探行令, and 阶段计划 (ported from ok-sp). Optional OCR sign-in and mail claim-all sections are off by default pending live calibration and share the fail-closed claim guard. It previews without claiming by default; the reward master switch and each section have their own switch so you can run only the parts you choose, and it saves a report for each run.
 - **City Estate Income**: reads the forecast, balance, and cooldown of ordinary income. It only previews by default; after checking the readings, you can enable claiming.
-- **Coffee Workshop**: start it inside the service screen. Daily, Fast, and Peak modes automatically prepare drinks, handle minigames, settle, and claim rewards. It never buys or refills stamina.
-- **Redvine Card Game**: start it inside the activity screen. It reads your hand and handles plays, discards, in-game shop trades, and settlement. Rewards are skipped by default, so no 5 travel passes are spent, and it never selects "Redvine's End".
+- **Coffee Workshop**: from the open world or main menu, it navigates to the entrance and enters the service screen; if you are already inside, it starts directly. Daily, Fast, and Peak modes automatically prepare drinks, handle minigames, settle, and claim rewards. It never buys or refills stamina.
+- **Redvine Card Game**: from the open world or main menu, it navigates to the entrance; if you are already inside, it starts directly and resumes existing progress. It reads your hand and handles plays, discards, in-game shop trades, and settlement. Rewards are skipped by default, so no 5 travel passes are spent, and it never selects "Redvine's End". Play and shop strategies are synced with upstream v1.0.14: multi-step simulated planning, two-play finish planning, and prioritizing upgrades for frequently played hand types.
 
 **Background assistance**
 
-- **Combat Assistance**: Auto Battle, Auto Resolve, and Auto Dodge. Enable Simplified Combat and Offensive Assist in the game first. ok-spa does not move your character, find paths, select targets, or cast active skills.
+- **Combat Assistance**: Auto Battle, Auto Resolve, and Auto Dodge. Enable Simplified Combat and Offensive Assist in the game first. By default, Auto Battle presses middle click once to lock a target in each new fight, then holds left click for combos. The task settings let you change the lock button or turn automatic locking off. ok-spa does not move your character, find paths, or cast active skills.
 - **Auto Login**: clicks `CLICK TO START` on the login title screen.
-- **Auto Skip Story**: recognizes and confirms the skip prompt. When enabled, it skips story scenes it encounters.
-- **Auto Collect Clues**: clicks each currently visible clue icon on the collection screen. The same clue may have several appearances, and there may be 1–5 or more in a scene. The task handles as many as are visible.
+- **Auto Advance Story**: by default clicks advance prompts, or sends Space to advance dialogue when no clickable prompt is available. Turn on "Skip Story" in the task settings to use Skip buttons and confirmations; it is off by default.
+- **Auto Collect Clues**: clicks each currently visible clue icon on the collection screen. The same clue may have several appearances, and there may be 1–5 or more in a scene. A task setting controls the interval between consecutive clue clicks. The task handles as many as are visible, then clicks "End Observation" at the lower right once all clues are gone.
 
 All tasks target Simplified Chinese game UI and a visible 16:9 game window in the foreground. Background trigger tasks are enabled by default; turn off any you do not need on the Tasks page.
+
+Before sending any input, a task confirms read-only that it has not been stopped, the game is still in the foreground, and the user is not holding modifier keys or mouse buttons. Claim operations write a local guard file before clicking and clear it only after the screen confirms the result; an unconfirmed claim keeps the record and blocks the next one.
+
+The app follows the selected interface language. With Simplified Chinese selected, task names, setting labels and options, validation errors, task results, and run notifications are shown in Chinese. Internal config values, logs, and saved reports remain in English to stay compatible with existing configurations and make troubleshooting easier.
+
+Screenshot templates are matched with the original template and threshold first. Only when that direct match fails does recognition retry with grayscale contour matching that tolerates darker, brighter, or slightly scaled renders. Templates, click positions, and task trigger conditions are unchanged.
 
 ## Download and get started
 
@@ -51,6 +57,10 @@ Take a few minutes to read [Tasks at a Glance](https://yibotvt.github.io/ok-spa/
 - [Development and Release](https://yibotvt.github.io/ok-spa/en/development/): running from source, testing, template adaptation, MCP debugging, and releases
 
 Chinese documentation is available at [简体中文](https://yibotvt.github.io/ok-spa/). Sources live under [`docs/`](docs/).
+
+## Automatic updates
+
+Standalone release packages support in-app updates. When the release provides an incremental patch matching the installed version, the client downloads `*-patch-*.zip` first and replaces only changed files. If no patch matches or verification fails, it falls back to ranged or full updates automatically. `ok-oldking/pyappify` verifies and applies the packages; running from source never self-updates.
 
 ## Run from source
 
@@ -84,6 +94,7 @@ Thanks to the projects and contributors that made this possible:
 - [OnnxOCR](https://github.com/ok-oldking/OnnxOCR): text recognition support.
 - [PyQt-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets): interface controls and themes.
 - [silverpalace-auto](https://github.com/Gloaming02/silverpalace-auto): reference logic, strategies, and assets for Coffee Workshop and Redvine Card Game, MIT licensed.
+- [Xicheng-Z/ok-sp](https://github.com/Xicheng-Z/ok-sp): reference open-world/main-menu activity navigation rules and 51 navigation templates at 1920×1080 for Coffee Workshop and Redvine Card Game.
 - [SilverPalaceQuickLaunch](https://github.com/WGecy/SilverPalaceQuickLaunch): reference implementation for the quick-launch handshake, MIT licensed.
 
 Third-party sources, original licenses, and rights information for game artwork are under [`third_party/`](third_party/) and [`icons/README.md`](icons/README.md). App icons and game artwork are not covered by this project's AGPL license.

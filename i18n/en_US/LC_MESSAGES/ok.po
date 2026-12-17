@@ -917,3 +917,39 @@ msgstr "After City Estate, claim the Detective Pass Chronicles / Records rewards
 
 msgid "After City Estate, claim the red-dotted 阶段计划 stage rewards. Also requires Read Only (No Claim) and Claim Daily Rewards to be on."
 msgstr "After City Estate, claim the red-dotted Stage Plan stage rewards. Also requires Read Only (No Claim) to be off and Claim Daily Rewards to be on."
+
+msgid "Automatically click visible clue markers only while the clue-collection screen is detected and the game window is foreground, then click End Observation once no clues remain."
+msgstr "Automatically click visible clue markers only while the clue-collection screen is detected and the game window is foreground, then click End Observation once no clues remain."
+
+msgid "Minimum template-matching confidence (0-1) required to accept the clue-collection screen and clue markers or the End Observation button."
+msgstr "Minimum template-matching confidence (0-1) required to accept the clue-collection screen and clue markers or the End Observation button."
+
+msgid "Minimum seconds between two automatic clue or End Observation clicks."
+msgstr "Minimum seconds between two automatic clue or End Observation clicks."
+
+msgid "One-click daily routine. Currently runs the fully navigable City Estate ordinary-income module, then, when Claim Daily Rewards is on, claims the free rewards on the reward pages you enable (城中漫游, 侦探行令 and 阶段计划 each have their own switch). Optional OCR-based sign-in and mailbox claim-all modules can be enabled separately; they are off by default pending live calibration. All claim actions share the fail-closed guard and succeed only after returning to the main screen with no unresolved claim. Rewards are only clicked when the page state is confirmed twice; it never buys levels, unlocks passes or confirms purchase dialogs. Foreground, Simplified Chinese UI and 16:9 only."
+msgstr "One-click daily routine. Currently runs the fully navigable City Estate ordinary-income module, then, when Claim Daily Rewards is on, claims the free rewards on the reward pages you enable (City Roam, Detective Pass and Stage Plan each have their own switch). Optional OCR-based sign-in and mailbox claim-all modules can be enabled separately; they are off by default pending live calibration. All claim actions share the fail-closed guard and succeed only after returning to the main screen with no unresolved claim. Rewards are only clicked when the page state is confirmed twice; it never buys levels, unlocks passes or confirms purchase dialogs. Foreground, Simplified Chinese UI and 16:9 only."
+
+msgid "Claim Sign-in Rewards"
+msgstr "Claim Sign-in Rewards"
+
+msgid "Opt-in OCR module: after the template reward pages, open the events hub and claim 开幕签到 only when exactly one 待领取 card and its 领取 button are confirmed twice. Unknown layouts stop without input. Requires Read Only (No Claim) and Claim Daily Rewards to be on."
+msgstr "Opt-in OCR module: after the template reward pages, open the events hub and claim Opening Sign-In only when exactly one unclaimed card and its Claim button are confirmed twice. Unknown layouts stop without input. Requires Read Only (No Claim) to be off and Claim Daily Rewards to be on."
+
+msgid "Claim Mail Rewards"
+msgstr "Claim Mail Rewards"
+
+msgid "Opt-in OCR module: after the template reward pages, claim via the single visible 领取全部 / 一键领取 button. Single attachments are left alone; never selects, deletes, or reads mail content. Requires Read Only (No Claim) and Claim Daily Rewards to be on."
+msgstr "Opt-in OCR module: after the template reward pages, claim via the single visible Claim All button. Single attachments are left alone; never selects, deletes, or reads mail content. Requires Read Only (No Claim) to be off and Claim Daily Rewards to be on."
+
+msgid "Clue Click Interval (s)"
+msgstr "Clue Click Interval (s)"
+
+msgid "Minimum seconds after one automatic clue click before clicking another clue. Does not delay the End Observation click, which only uses Click Cooldown."
+msgstr "Minimum seconds after one automatic clue click before clicking another clue. Does not delay the End Observation click, which only uses Click Cooldown."
+
+msgid "Clue Click Interval must be a number between 0 and 60 seconds."
+msgstr "Clue Click Interval must be a number between 0 and 60 seconds."
+
+msgid "Clue Click Interval must be between 0 and 60 seconds."
+msgstr "Clue Click Interval must be between 0 and 60 seconds."

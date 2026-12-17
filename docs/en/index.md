@@ -14,7 +14,7 @@ ok-spa turns repetitive in-game actions into tasks you can start, pause, and sto
 
 ## Task guides
 
-- [Daily Automation](daily.md): runs the daily modules that are currently integrated, starting with ordinary City Estate income only.
+- [Daily Automation](daily.md): runs the integrated daily modules: ordinary City Estate income, plus the free rewards on 城中漫游, 侦探行令, and 阶段计划.
 - [City Estate Income](estate.md): reads the forecast, balance, and cooldown of ordinary income. Preview is the default; claiming is optional.
 - [Coffee Workshop](coffee.md): automates service, drink preparation, and minigames in Daily, Fast, or Peak mode.
 - [Redvine Card Game](cardgame.md): reads your hand and handles plays, discards, in-game shop trades, and settlement. Reward claiming is off by default.

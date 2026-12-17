@@ -2,14 +2,21 @@
 
 Coffee Workshop automates service at the café: it reads customer orders, prepares and delivers drinks, plays heat and milk-foam minigames when needed, and completes settlement and reward collection.
 
-Enter the Coffee Workshop service screen manually before starting the task. It does not find the entrance from the main screen. Once started, it consumes actual service opportunities and claims rewards, but **never buys stamina or refills it**.
+Start the task from the open world or main menu and it navigates to the Coffee Workshop entrance and enters the service screen; if you are already inside, it starts directly. Once started, it consumes actual service opportunities and claims rewards, but **never buys stamina or refills it**.
 
 ## Before starting
 
-- Coffee Workshop is unlocked and the game is on its service screen.
+- Coffee Workshop is unlocked; you can start from the open world or main menu, or already be on its service screen.
 - The game uses Simplified Chinese UI, a resolution of at least 1280×720, and a 16:9 picture in the foreground.
 - You have enough stamina for the number of rounds you plan to run. If you only want to finish remaining attempts, check your current state first.
 - Do not use the mouse or keyboard while the task runs, and do not run another one-time task at the same time.
+
+## Automatic navigation
+
+- When started in the open world, the task opens the main menu, City Trends, and the activity hub as confirmed by the screen, selects Coffee Workshop, fast-travels, and walks up to the counter. It presses `F` to enter only after the entrance prompt is confirmed on two consecutive frames.
+- If the task starts on the Coffee Workshop service screen, it begins directly without sending navigation input or resetting the current service state.
+- Every click or key press checks that the current page and next step match a known transition. Navigation stops and reports the reason if the page is unrecognized, the entrance prompt does not appear, templates are incomplete, the step or time limit is reached, or three `F` presses at the entrance get no response. It does not click blindly.
+- Navigation only reaches the entrance. It never buys or refills stamina and does not change the selected `Mode`.
 
 ## Service modes
 

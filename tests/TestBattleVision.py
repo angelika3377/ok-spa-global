@@ -293,6 +293,108 @@ class TestBattleVision(unittest.TestCase):
         self.assertIsNone(find_combat_hud(np.zeros((1440, 2304, 3), dtype=np.uint8)))
         self.assertIsNone(find_combat_hud(np.zeros((0, 0, 3), dtype=np.uint8)))
 
+    def test_combat_hud_survives_uniform_darkening(self):
+        # Night-time captures are darker overall.  The HUD gate uses local
+        # high-pass contrast and must not become dependent on scene brightness.
+        for name in (
+            "combat_16x9_locked_a.png",
+            "combat_16x9_locked_b.png",
+            "combat_16x9_pending_resolve.png",
+            "combat_16x9_resolve_a.png",
+            "combat_16x9_dodge_a.png",
+            "combat_16x9_dodge_b.png",
+        ):
+            original = _read(name)
+            for scale in (0.65, 0.40, 0.25):
+                with self.subTest(name=name, scale=scale):
+                    darkened = (original.astype(np.float32) * scale).clip(0, 255).astype(np.uint8)
+                    hud = find_combat_hud(darkened)
+                    self.assertIsNotNone(hud)
+                    self.assertGreater(hud.confidence, 0.90)
+
+    def test_combat_hud_recovers_detail_from_gamma_darkened_night_frames(self):
+        # A dim scene can also be tone-mapped: after gamma compression the
+        # bright-to-dark HUD detail sits in the low end of the 8-bit range.
+        # The fallback must recover the fixed anchors, not simply lower the
+        # threshold until unrelated UI starts matching.
+        combat = (
+            "combat_16x9_locked_a.png",
+            "combat_16x9_locked_b.png",
+            "combat_16x9_pending_resolve.png",
+            "combat_16x9_resolve_a.png",
+            "combat_16x9_dodge_a.png",
+            "combat_16x9_dodge_b.png",
+        )
+        lift_used = False
+        for name in combat:
+            with self.subTest(name=name):
+                original = _read(name).astype(np.float32) / 255.0
+                night = np.power(original, 5.0) * 0.05 * 255.0
+                night = np.clip(night + 0.5, 0, 255).astype(np.uint8)
+                hud = find_combat_hud(night)
+                self.assertIsNotNone(hud)
+                self.assertGreaterEqual(hud.confidence, 0.55)
+                self.assertIn(hud.preprocess, ("normal", "night_gamma_lift"))
+                lift_used = lift_used or hud.preprocess == "night_gamma_lift"
+        self.assertTrue(lift_used)
+
+    def test_gamma_night_fallback_does_not_match_unrelated_screens(self):
+        for name in (
+            "exploration_hud_16x9.png",
+            "skip_story_screen_16x9.png",
+            "login_screen.png",
+            "main.png",
+            "resolve_prompt.png",
+            "dodge_prompt.png",
+            "exit_confirm_dialog.png",
+        ):
+            with self.subTest(name=name):
+                original = _read(name).astype(np.float32) / 255.0
+                night = np.power(original, 5.0) * 0.05 * 255.0
+                night = np.clip(night + 0.5, 0, 255).astype(np.uint8)
+                self.assertIsNone(find_combat_hud(night))
+
+    def test_locked_reticle_survives_night_and_unrelated_frames_stay_rejected(self):
+        def night(frame, gamma, factor):
+            dark = np.power(frame.astype(np.float32) / 255.0, gamma) * factor * 255.0
+            return np.clip(dark + 0.5, 0, 255).astype(np.uint8)
+
+        locked = {
+            "combat_16x9_locked_a.png": (809, 480, 49, 50),
+            "combat_16x9_locked_b.png": (938, 432, 55, 53),
+            "auto_battle_locked.png": (808, 524, 42, 46),
+        }
+        for name, box in locked.items():
+            original = _read(name)
+            variants = {
+                "uniform_dark": (original.astype(np.float32) * 0.4).clip(0, 255).astype(np.uint8),
+                "dusk": night(original, 1.5, 0.4),
+                "night": night(original, 5.0, 0.05),
+            }
+            for variant, frame in variants.items():
+                with self.subTest(name=name, variant=variant):
+                    marker = find_locked_marker(frame)
+                    self.assertIsNotNone(marker)
+                    self.assertGreater(marker.confidence, 0.72)
+                    self.assertEqual((marker.frame_width, marker.frame_height),
+                                     (original.shape[1], original.shape[0]))
+                    self.assertEqual((marker.x, marker.y, marker.width, marker.height), box)
+
+        for name in (
+            "combat_16x9_pending_resolve.png",
+            "combat_16x9_resolve_a.png",
+            "combat_16x9_dodge_a.png",
+            "combat_16x9_dodge_b.png",
+            "combat_16x9_walk_false_positive_a.jpg",
+            "exploration_hud_16x9.png",
+            "skip_story_screen_16x9.png",
+            "auto_battle_pending.png",
+        ):
+            original = _read(name)
+            for gamma, factor in ((1.5, 0.4), (5.0, 0.05)):
+                with self.subTest(name=name, gamma=gamma):
+                    self.assertIsNone(find_locked_marker(night(original, gamma, factor)))
+
     def test_locked_marker_rejects_walk_by_false_positives_from_recorded_video(self):
         # These three frames were recorded while walking, not fighting.  The
         # old bright-pixel-only reticle detector reported F1 scores of roughly
@@ -406,6 +508,41 @@ class TestBattleVision(unittest.TestCase):
                 found = finder((frame.astype(np.float32) * 0.65).astype(np.uint8))
                 self.assertIsNotNone(found)
                 self.assertGreater(found.confidence, 0.95)
+
+    def test_prompt_rejects_faint_fade_ghost_of_real_icon(self):
+        # Entering the weapon pool fades in from black.  While the frame is
+        # almost black the game still draws a few-percent-opacity ghost of the
+        # combat prompt icons; TM_CCOEFF_NORMED scores that ghost ~1.0, which
+        # used to right-click/Shift on the weapon pool.  The contrast gate must
+        # reject the ghost while the full-brightness icon stays detectable.
+        import src.battle_vision as battle_vision
+        for name, finder, other in (
+                ("combat_16x9_resolve_a.png", find_resolve_prompt, find_dodge_prompt),
+                ("combat_16x9_dodge_a.png", find_dodge_prompt, find_resolve_prompt),
+                ("auto_resolve_prompt.png", find_resolve_prompt, find_dodge_prompt),
+                ("auto_dodge_prompt.png", find_dodge_prompt, find_resolve_prompt)):
+            frame = _read(name)
+            box = finder(frame)
+            self.assertIsNotNone(box)
+            x, y, w, h = box.x, box.y, box.width, box.height
+            for alpha in (0.04, 0.10):
+                with self.subTest(name=name, alpha=alpha):
+                    ghost = np.zeros_like(frame)
+                    ghost[y:y + h, x:x + w] = (
+                        frame[y:y + h, x:x + w].astype(np.float32) * alpha
+                    ).astype(np.uint8)
+                    # Without the contrast gate the faded ghost still matches.
+                    original = battle_vision._PROMPT_MIN_CONTRAST_RATIO
+                    battle_vision._PROMPT_MIN_CONTRAST_RATIO = 0.0
+                    try:
+                        unguarded = finder(ghost)
+                    finally:
+                        battle_vision._PROMPT_MIN_CONTRAST_RATIO = original
+                    self.assertIsNotNone(unguarded)
+                    self.assertGreater(unguarded.confidence, 0.95)
+                    # With the gate enabled it is ignored, as is the other kind.
+                    self.assertIsNone(finder(ghost))
+                    self.assertIsNone(other(ghost))
 
     def test_prompt_rejects_blank_frames_bad_region_and_unknown_kind(self):
         for frame in (None, np.zeros((0, 0, 3), dtype=np.uint8),

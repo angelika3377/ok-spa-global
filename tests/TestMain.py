@@ -1,4 +1,5 @@
 import os
+import threading
 import time
 import unittest
 from types import SimpleNamespace
@@ -21,7 +22,6 @@ IMAGE_DIR = os.path.join(os.path.dirname(__file__), 'images')
 IMAGE = os.path.join(IMAGE_DIR, 'main.png')
 RESOLVE_IMAGE = os.path.join(IMAGE_DIR, 'auto_resolve_prompt.png')
 DODGE_IMAGE = os.path.join(IMAGE_DIR, 'auto_dodge_prompt.png')
-PENDING_DOT_IMAGE = os.path.join(IMAGE_DIR, 'auto_battle_pending_dot.png')
 EXIT_CONFIRM_IMAGE = os.path.join(IMAGE_DIR, 'exit_confirm_dialog.png')
 # TaskTestCase.setUpClass clears config['trigger_tasks'] before init_ok; capture the
 # shipped registration while the module is imported.
@@ -78,10 +78,17 @@ class TestOkSpaTasks(TaskTestCase):
         # on_create(); resetting default_config here does not re-run on_create.
         self.battle_task._enabled = True
         self.battle_task._holding_attack = False
-        self.battle_task._last_lock_at = -1e9
+        self.battle_task._cancel_grace_timer_locked()
+        self.battle_task._lock_session_active = False
+        self.battle_task._last_hud_at = 0.0
+        self.battle_task._last_diagnostic_state = None
         combat_input._response_depth = 0
         combat_input._suspended_attacker = None
         combat_input.bind_attacker(self.battle_task)
+        # Never let a unit test inject a real lock-button event.
+        sender = patch("src.tasks.AutoBattleTask.send_lock_click")
+        self.send_lock_click = sender.start()
+        self.addCleanup(sender.stop)
 
     # ---- target configuration and task registration ----
 
@@ -398,221 +405,328 @@ class TestOkSpaTasks(TaskTestCase):
         with patch.object(AutoDodgeTask, "hwnd", new_callable=PropertyMock, return_value=hwnd_window):
             self.assertFalse(self.dodge_task._is_foreground())
 
-    # ---- AutoBattleTask: locked-target gate, optional auto-lock, no path-following ----
+    # ---- AutoBattleTask: configurable target lock and HUD-driven hold ----
 
-    def test_auto_battle_is_enabled_trigger_in_combat_branch(self):
+    def test_auto_battle_settings_defaults_and_removed_movement_options(self):
         task = self.battle_task
         self.assertIsInstance(task, TriggerTask)
         self.assertEqual(task.trigger_branch, "Combat Assist")
         self.assertTrue(task.config.get("_enabled"))
-        self.assertIs(task.config.get("Auto Lock"), False)
-        self.assertEqual(task.config.get("Lock Button"), "middle")
-        self.assertEqual(task.config.get("Lock Loss Grace (s)"), 1.5)
-        for removed in ("Move Up Key", "Move Down Key", "Move Left Key",
-                        "Move Right Key", "Aim Dead Zone"):
+        expected = {
+            "Auto Lock": True,
+            "Lock Button": "middle",
+            "Lock Threshold": 0.72,
+            "Combat HUD Threshold": 0.55,
+            "HUD Loss Grace (s)": 0.35,
+            "Lock Session Gap (s)": 5.0,
+        }
+        for key, value in expected.items():
+            self.assertEqual(task.config.get(key), value, key)
+            self.assertIn(key, task.config_description)
+        self.assertEqual(task.config_type["Lock Button"]["options"], ["left", "middle", "right"])
+        for obsolete in ("Pending Threshold", "Lock Cooldown (s)", "Lock Loss Grace (s)"):
+            self.assertNotIn(obsolete, task.config)
+        for removed in (
+            "Move Up Key", "Move Down Key", "Move Left Key",
+            "Move Right Key", "Aim Dead Zone",
+        ):
             self.assertNotIn(removed, task.config)
 
-    def test_auto_battle_validation(self):
+    def test_auto_battle_validate_restored_settings(self):
         task = self.battle_task
-        self.assertIsNone(task.validate_config("Auto Lock", True))
-        self.assertIsNone(task.validate_config("Auto Lock", False))
-        self.assertTrue(task.validate_config("Auto Lock", 1))
-        self.assertTrue(task.validate_config("Auto Lock", "true"))
-        self.assertIsNone(task.validate_config("Lock Button", "middle"))
-        self.assertTrue(task.validate_config("Lock Button", "scroll"))
-        self.assertIsNone(task.validate_config("Lock Threshold", 0.72))
-        self.assertIsNone(task.validate_config("Pending Threshold", 0.60))
-        self.assertTrue(task.validate_config("Lock Threshold", 0.1))
-        self.assertTrue(task.validate_config("Pending Threshold", 1.2))
-        self.assertTrue(task.validate_config("Lock Threshold", True))
-        self.assertTrue(task.validate_config("Lock Cooldown (s)", -1))
-        self.assertIsNone(task.validate_config("Lock Loss Grace (s)", 0))
-        self.assertIsNone(task.validate_config("Lock Loss Grace (s)", 10))
-        for invalid in (-0.1, 10.1, True, "1.5"):
-            self.assertTrue(task.validate_config("Lock Loss Grace (s)", invalid), invalid)
+        valid = {
+            "Auto Lock": True,
+            "Lock Button": "right",
+            "Lock Threshold": 0.3,
+            "Combat HUD Threshold": 0.99,
+            "HUD Loss Grace (s)": 0,
+            "Lock Session Gap (s)": 60,
+        }
+        for key, value in valid.items():
+            self.assertIsNone(task.validate_config(key, value), (key, value))
+        invalid = (
+            ("Auto Lock", 1), ("Auto Lock", "true"),
+            ("Lock Button", "side"), ("Lock Button", None),
+            ("Lock Threshold", True), ("Lock Threshold", 0.29), ("Lock Threshold", 1.0),
+            ("Combat HUD Threshold", "0.55"), ("Combat HUD Threshold", 0.2),
+            ("HUD Loss Grace (s)", -0.1), ("HUD Loss Grace (s)", 10.1),
+            ("Lock Session Gap (s)", True), ("Lock Session Gap (s)", 60.1),
+        )
+        for key, value in invalid:
+            self.assertIsNotNone(task.validate_config(key, value), (key, value))
 
-    def test_auto_battle_with_auto_lock_presses_lock_then_attacks_after_confirmation(self):
+    def test_auto_battle_manual_mode_still_holds_left_without_auto_click(self):
         task = self.battle_task
-        task.config["Auto Lock"] = True
-        pending_marker = SimpleNamespace(center_x=0.304, center_y=0.386)
-        locked_marker = SimpleNamespace(center_x=0.36, center_y=0.5)
+        task.config["Auto Lock"] = False
+        hud = SimpleNamespace(confidence=0.91)
         frame = np.zeros((1440, 2304, 3), dtype=np.uint8)
         with patch.object(task, "_is_foreground", return_value=True), \
                 patch.object(AutoBattleTask, "frame", new_callable=PropertyMock,
                              return_value=frame), \
                 patch("src.tasks.AutoBattleTask.find_combat_hud",
-                      return_value=object()), \
-                patch("src.tasks.AutoBattleTask.find_locked_marker",
-                      return_value=None) as locked, \
-                patch("src.tasks.AutoBattleTask.find_pending_marker",
-                      return_value=pending_marker), \
+                      return_value=hud) as find_hud, \
                 patch.object(task, "click") as click, \
                 patch.object(task, "mouse_down") as mouse_down, \
                 patch.object(task, "mouse_up") as mouse_up:
             self.assertTrue(task.run())
-            click.assert_called_once()
-            self.assertEqual(click.call_args.kwargs["key"], "middle")
-            mouse_down.assert_not_called()
-            mouse_up.assert_not_called()
-            self.assertFalse(task._holding_attack)
-            self.assertEqual(task.info_get("State"), "Locking Target")
-            # The pending icon stays visible during the lock attempt: do not
-            # spam the lock key or start attacking before the lock confirms.
-            self.assertFalse(task.run())
-            click.assert_called_once()
-            mouse_down.assert_not_called()
-            task._last_lock_at -= task.config["Lock Cooldown (s)"] + 0.1
             self.assertTrue(task.run())
-            self.assertEqual(click.call_count, 2)
-            self.assertEqual(click.call_args.kwargs["key"], "middle")
-            mouse_down.assert_not_called()
-            mouse_up.assert_not_called()
-            # Once the game confirms the lock, hold left and start simplified combat.
-            locked.return_value = locked_marker
-            self.assertTrue(task.run())
+            self.assertEqual(find_hud.call_count, 2)
+            click.assert_not_called()
             mouse_down.assert_called_once_with(key="left")
+            mouse_up.assert_not_called()
             self.assertTrue(task._holding_attack)
             self.assertEqual(task.info_get("State"), "Attacking")
-            self.assertEqual(click.call_count, 2)
+        self.send_lock_click.assert_not_called()
 
-    def test_auto_battle_real_small_dot_presses_middle_to_lock(self):
-        # Frame reported by the player: Auto Lock must turn the small neutral
-        # dot on the enemy into one middle-button press, not sit at Waiting.
+    def test_auto_battle_holds_on_real_combat_frames_without_a_lock_reticle(self):
         task = self.battle_task
-        task.config["Auto Lock"] = True
-        frame = cv2.imread(PENDING_DOT_IMAGE, cv2.IMREAD_COLOR)
-        self.assertIsNotNone(frame)
+        for name in (
+            "combat_16x9_locked_a.png", "combat_16x9_locked_b.png",
+            "combat_16x9_resolve_a.png", "combat_16x9_dodge_a.png",
+            "combat_16x9_dodge_b.png", "combat_16x9_pending_resolve.png",
+        ):
+            with self.subTest(name=name):
+                task._holding_attack = False
+                frame = cv2.imread(os.path.join(IMAGE_DIR, name), cv2.IMREAD_COLOR)
+                self.assertIsNotNone(frame)
+                with patch.object(task, "_is_foreground", return_value=True), \
+                        patch.object(AutoBattleTask, "frame", new_callable=PropertyMock,
+                                     return_value=frame), \
+                        patch.object(task, "click") as click, \
+                        patch.object(task, "mouse_down") as mouse_down, \
+                        patch.object(task, "mouse_up") as mouse_up:
+                    self.assertTrue(task.run())
+                    click.assert_not_called()
+                    mouse_down.assert_called_once_with(key="left")
+                    mouse_up.assert_not_called()
+                    self.assertTrue(task._holding_attack)
+                    self.assertEqual(task.info_get("State"), "Attacking")
+
+    def test_auto_battle_locks_a_new_target_before_holding_left(self):
+        task = self.battle_task
+        hud = SimpleNamespace(confidence=0.93)
+        frame = np.zeros((1440, 2304, 3), dtype=np.uint8)
+        events = []
+        self.send_lock_click.side_effect = lambda button: events.append(button)
         with patch.object(task, "_is_foreground", return_value=True), \
                 patch.object(AutoBattleTask, "frame", new_callable=PropertyMock,
                              return_value=frame), \
-                patch.object(task, "click") as click, \
+                patch("src.tasks.AutoBattleTask.find_combat_hud", return_value=hud), \
+                patch("src.tasks.AutoBattleTask.find_locked_marker", return_value=None) as find_locked, \
+                patch.object(task, "mouse_down",
+                             side_effect=lambda **kwargs: events.append(kwargs["key"])), \
+                patch.object(task, "mouse_up"):
+            self.assertTrue(task.run())
+            self.assertTrue(task.run())
+        self.assertEqual(events, ["middle", "left"])
+        self.send_lock_click.assert_called_once_with("middle")
+        find_locked.assert_called_once_with(frame, threshold=0.72)
+
+    def test_auto_battle_uses_configured_lock_button_and_hud_threshold(self):
+        task = self.battle_task
+        task.config["Lock Button"] = "right"
+        task.config["Lock Threshold"] = 0.8
+        task.config["Combat HUD Threshold"] = 0.63
+        hud = SimpleNamespace(confidence=0.91)
+        frame = np.zeros((1440, 2304, 3), dtype=np.uint8)
+        with patch.object(task, "_is_foreground", return_value=True), \
+                patch.object(AutoBattleTask, "frame", new_callable=PropertyMock, return_value=frame), \
+                patch("src.tasks.AutoBattleTask.find_combat_hud", return_value=hud) as find_hud, \
+                patch("src.tasks.AutoBattleTask.find_locked_marker", return_value=None) as find_locked, \
+                patch.object(task, "mouse_down"), patch.object(task, "mouse_up"):
+            self.assertTrue(task.run())
+        find_hud.assert_called_once_with(frame, threshold=0.63)
+        find_locked.assert_called_once_with(frame, threshold=0.8)
+        self.send_lock_click.assert_called_once_with("right")
+
+    def test_auto_battle_uses_configured_grace_and_session_gap(self):
+        task = self.battle_task
+        task.config["HUD Loss Grace (s)"] = 0.8
+        task.config["Lock Session Gap (s)"] = 10.0
+        hud = SimpleNamespace(confidence=0.93)
+        frame = np.zeros((1440, 2304, 3), dtype=np.uint8)
+        clock = [300.0]
+        with patch.object(task, "_is_foreground", return_value=True), \
+                patch.object(AutoBattleTask, "frame", new_callable=PropertyMock, return_value=frame), \
+                patch("src.tasks.AutoBattleTask.find_combat_hud",
+                      side_effect=[hud, None, None, hud]), \
+                patch("src.tasks.AutoBattleTask.time.monotonic",
+                      side_effect=lambda: clock[0]), \
+                patch("src.tasks.AutoBattleTask.find_locked_marker", return_value=None), \
+                patch.object(task, "_arm_grace_timer_locked") as arm, \
                 patch.object(task, "mouse_down") as mouse_down, \
                 patch.object(task, "mouse_up") as mouse_up:
             self.assertTrue(task.run())
-            click.assert_called_once_with(key="middle", down_time=0.03, after_sleep=0)
-            mouse_down.assert_not_called()
-            mouse_up.assert_not_called()
-            self.assertFalse(task._holding_attack)
-            self.assertEqual(task.info_get("State"), "Locking Target")
-            self.assertEqual(task.info_get("Target"), "0.44, 0.48")
+            clock[0] = 300.5
+            self.assertTrue(task.run())
+            arm.assert_called_once()
+            self.assertAlmostEqual(arm.call_args.args[0], 300.8)
+            clock[0] = 301.0
+            self.assertFalse(task.run())
+            mouse_up.assert_called_once_with(key="left")
+            clock[0] = 310.5
+            self.assertTrue(task.run())
+        self.assertEqual(self.send_lock_click.call_count, 2)
+        self.assertEqual(mouse_down.call_count, 2)
 
-    def test_auto_battle_auto_lock_off_waits_for_manual_lock_and_ignores_pending(self):
+    def test_auto_battle_does_not_toggle_a_manually_locked_target(self):
         task = self.battle_task
+        hud = SimpleNamespace(confidence=0.93)
         frame = np.zeros((1440, 2304, 3), dtype=np.uint8)
-        pending_marker = SimpleNamespace(center_x=0.304, center_y=0.386)
+        with patch.object(task, "_is_foreground", return_value=True), \
+                patch.object(AutoBattleTask, "frame", new_callable=PropertyMock,
+                             return_value=frame), \
+                patch("src.tasks.AutoBattleTask.find_combat_hud", return_value=hud), \
+                patch("src.tasks.AutoBattleTask.find_locked_marker",
+                      return_value=SimpleNamespace(confidence=0.99)), \
+                patch.object(task, "mouse_down") as mouse_down, \
+                patch.object(task, "mouse_up") as mouse_up:
+            self.assertTrue(task.run())
+        self.send_lock_click.assert_not_called()
+        mouse_down.assert_called_once_with(key="left")
+        mouse_up.assert_not_called()
+        self.assertTrue(task._holding_attack)
+
+    def test_auto_battle_survives_brief_hud_gap_and_locks_once_per_fight(self):
+        task = self.battle_task
+        hud = SimpleNamespace(confidence=0.93)
+        frame = np.zeros((1440, 2304, 3), dtype=np.uint8)
+        clock = [300.0]
         with patch.object(task, "_is_foreground", return_value=True), \
                 patch.object(AutoBattleTask, "frame", new_callable=PropertyMock,
                              return_value=frame), \
                 patch("src.tasks.AutoBattleTask.find_combat_hud",
-                      return_value=object()), \
-                patch("src.tasks.AutoBattleTask.find_locked_marker",
-                      return_value=None), \
-                patch("src.tasks.AutoBattleTask.find_pending_marker",
-                      return_value=pending_marker) as pending, \
-                patch.object(task, "click") as click, \
+                      side_effect=[hud, hud, None, hud, None, hud, hud]), \
+                patch("src.tasks.AutoBattleTask.time.monotonic",
+                      side_effect=lambda: clock[0]), \
+                patch("src.tasks.AutoBattleTask.find_locked_marker", return_value=None), \
+                patch.object(task, "_arm_grace_timer_locked") as arm, \
                 patch.object(task, "mouse_down") as mouse_down, \
                 patch.object(task, "mouse_up") as mouse_up:
-            self.assertFalse(task.run())
-            self.assertFalse(task.run())
-            pending.assert_not_called()
-            click.assert_not_called()
-            mouse_down.assert_not_called()
-            mouse_up.assert_not_called()
-            self.assertFalse(task._holding_attack)
-            self.assertEqual(task.info_get("State"), "Waiting for Lock")
+            self.assertTrue(task.run())
+            clock[0] = 300.1
+            self.assertTrue(task.run())
+            self.send_lock_click.assert_called_once_with("middle")
+            self.assertEqual(mouse_down.call_count, 1)
 
-    def test_auto_battle_off_attacks_after_manual_lock_without_relocking(self):
-        task = self.battle_task
-        locked = SimpleNamespace(center_x=0.36, center_y=0.5)
-        frame = np.zeros((1440, 2304, 3), dtype=np.uint8)
-        with patch.object(task, "_is_foreground", return_value=True), \
-                patch.object(AutoBattleTask, "frame", new_callable=PropertyMock,
-                             return_value=frame), \
-                patch("src.tasks.AutoBattleTask.find_combat_hud",
-                      return_value=object()), \
-                patch("src.tasks.AutoBattleTask.find_locked_marker",
-                      return_value=locked), \
-                patch("src.tasks.AutoBattleTask.find_pending_marker") as pending, \
-                patch.object(task, "click") as click, \
-                patch.object(task, "mouse_down") as mouse_down, \
-                patch.object(task, "mouse_up") as mouse_up:
+            # A short HUD gap from an attack effect keeps the existing hold
+            # and arms a real deadline instead of waiting for the next poll.
+            clock[0] = 300.25
             self.assertTrue(task.run())
-            self.assertTrue(task.run())
-            click.assert_not_called()
-            pending.assert_not_called()
-            mouse_down.assert_called_once_with(key="left")
-            mouse_up.assert_not_called()
             self.assertTrue(task._holding_attack)
+            self.assertEqual(task.info_get("State"), "Attacking")
+            arm.assert_called_once()
+            self.assertAlmostEqual(arm.call_args.args[0], 300.45)
 
-    def test_auto_battle_holds_through_brief_reticle_loss_then_releases_after_grace(self):
+            # The HUD returns before the deadline: same hold, no extra input.
+            clock[0] = 300.30
+            self.assertTrue(task.run())
+            self.assertEqual(mouse_down.call_count, 1)
+            self.assertEqual(self.send_lock_click.call_count, 1)
+            mouse_up.assert_not_called()
+
+            # The deadline has passed without a fresh HUD observation.
+            clock[0] = 300.70
+            self.assertFalse(task.run())
+            mouse_up.assert_called_once_with(key="left")
+            self.assertFalse(task._holding_attack)
+            self.assertEqual(task.info_get("State"), "Waiting for Combat HUD")
+
+            # Re-entering the same fight resumes the hold without toggling
+            # the existing target lock off with a second middle click.
+            clock[0] = 301.10
+            self.assertTrue(task.run())
+            self.assertEqual(self.send_lock_click.call_count, 1)
+            self.assertEqual(mouse_down.call_count, 2)
+
+            # A new fight after the lock-retention gap gets one fresh lock.
+            clock[0] = 306.30
+            self.assertTrue(task.run())
+            self.assertEqual(self.send_lock_click.call_count, 2)
+            self.assertEqual(mouse_down.call_count, 3)
+
+    def test_hud_loss_deadline_releases_even_without_another_trigger_tick(self):
         task = self.battle_task
-        locked = SimpleNamespace(center_x=0.36, center_y=0.5)
+        hud = SimpleNamespace(confidence=0.93)
         frame = np.zeros((1440, 2304, 3), dtype=np.uint8)
-        reticle = [locked]
+        released = threading.Event()
+        release_attack = task._release_attack
+
+        def release_and_signal(reason="release_attack"):
+            release_attack(reason)
+            released.set()
+
+        with patch.object(task, "_is_foreground", return_value=True), \
+                patch.object(AutoBattleTask, "frame", new_callable=PropertyMock,
+                             return_value=frame), \
+                patch("src.tasks.AutoBattleTask.find_combat_hud",
+                      side_effect=[hud, None]), \
+                patch("src.tasks.AutoBattleTask.find_locked_marker", return_value=None), \
+                patch.object(task, "_release_attack", side_effect=release_and_signal), \
+                patch.object(task, "mouse_down") as mouse_down, \
+                patch.object(task, "mouse_up") as mouse_up:
+            self.assertTrue(task.run())
+            self.assertTrue(task.run())
+            self.assertTrue(task._holding_attack)
+            # Timer may wake a fraction early and re-arm itself for the last
+            # few microseconds. Wait for the release, not just one timer.
+            self.assertTrue(released.wait(timeout=1.0))
+            self.assertFalse(task._holding_attack)
+        mouse_down.assert_called_once_with(key="left")
+        mouse_up.assert_called_once_with(key="left")
+
+    def test_auto_battle_keeps_one_hold_then_releases_and_resumes_with_hud(self):
+        task = self.battle_task
+        hud = SimpleNamespace(confidence=0.93)
+        frame = np.zeros((1440, 2304, 3), dtype=np.uint8)
         clock = [100.0]
         with patch.object(task, "_is_foreground", return_value=True), \
                 patch.object(AutoBattleTask, "frame", new_callable=PropertyMock,
                              return_value=frame), \
-                patch("src.tasks.AutoBattleTask.time",
-                      SimpleNamespace(monotonic=lambda: clock[0])), \
                 patch("src.tasks.AutoBattleTask.find_combat_hud",
-                      return_value=object()), \
-                patch("src.tasks.AutoBattleTask.find_locked_marker",
-                      side_effect=lambda *args, **kwargs: reticle[0]), \
-                patch("src.tasks.AutoBattleTask.find_pending_marker") as pending, \
+                      side_effect=[hud, hud, None, hud]), \
+                patch("src.tasks.AutoBattleTask.time.monotonic",
+                      side_effect=lambda: clock[0]), \
+                patch.object(task, "click") as click, \
                 patch.object(task, "mouse_down") as mouse_down, \
                 patch.object(task, "mouse_up") as mouse_up:
             self.assertTrue(task.run())
-            self.assertTrue(task._holding_attack)
-            self.assertEqual(task._last_reticle_at, 100.0)
-            # A combo / animation frame where the reticle detector misses must
-            # not release and turn the held combo into one normal click.
-            reticle[0] = None
-            clock[0] = 100.2
-            self.assertTrue(task.run())
-            pending.assert_not_called()
-            mouse_down.assert_called_once_with(key="left")
-            mouse_up.assert_not_called()
-            self.assertTrue(task._holding_attack)
-            self.assertEqual(task.info_get("State"), "Attacking")
-            # Seeing the reticle again refreshes the window without re-pressing.
-            reticle[0] = locked
-            clock[0] = 100.4
-            self.assertTrue(task.run())
-            reticle[0] = None
-            clock[0] = 101.0
+            clock[0] = 100.1
             self.assertTrue(task.run())
             mouse_down.assert_called_once_with(key="left")
             mouse_up.assert_not_called()
             self.assertTrue(task._holding_attack)
-            # Only a sustained loss past the grace window releases the hold.
-            clock[0] = 102.0
+
+            # Once the brief combat-effect grace has elapsed without a HUD,
+            # the held button is released in exploration.
+            clock[0] = 100.46
             self.assertFalse(task.run())
-            pending.assert_not_called()
-            mouse_down.assert_called_once_with(key="left")
             mouse_up.assert_called_once_with(key="left")
             self.assertFalse(task._holding_attack)
-            self.assertEqual(task.info_get("State"), "Waiting for Lock")
+            self.assertEqual(task.info_get("State"), "Waiting for Combat HUD")
 
-    def test_auto_battle_requires_combat_hud_even_when_reticle_matches(self):
+            # Re-entering combat starts one fresh hold, even with no reticle.
+            clock[0] = 100.5
+            self.assertTrue(task.run())
+            self.assertEqual(mouse_down.call_count, 2)
+            mouse_up.assert_called_once_with(key="left")
+            self.assertTrue(task._holding_attack)
+            click.assert_not_called()
+
+    def test_auto_battle_requires_combat_hud_and_releases_a_stale_hold(self):
         task = self.battle_task
-        task.config["Auto Lock"] = True
         task._holding_attack = True
         frame = np.zeros((1440, 2304, 3), dtype=np.uint8)
         with patch.object(task, "_is_foreground", return_value=True), \
                 patch.object(AutoBattleTask, "frame", new_callable=PropertyMock,
                              return_value=frame), \
                 patch("src.tasks.AutoBattleTask.find_combat_hud", return_value=None) as hud, \
-                patch("src.tasks.AutoBattleTask.find_locked_marker") as locked, \
-                patch("src.tasks.AutoBattleTask.find_pending_marker") as pending, \
                 patch.object(task, "click") as click, \
                 patch.object(task, "mouse_down") as mouse_down, \
                 patch.object(task, "mouse_up") as mouse_up:
             self.assertFalse(task.run())
             self.assertFalse(task._holding_attack)
             hud.assert_called_once()
-            locked.assert_not_called()
-            pending.assert_not_called()
             click.assert_not_called()
             mouse_down.assert_not_called()
             mouse_up.assert_called_once_with(key="left")
@@ -623,49 +737,6 @@ class TestOkSpaTasks(TaskTestCase):
             mouse_up.assert_called_once_with(key="left")
             click.assert_not_called()
             mouse_down.assert_not_called()
-
-    def test_auto_battle_releases_at_once_when_combat_hud_disappears_and_blocks_grace(self):
-        task = self.battle_task
-        locked = SimpleNamespace(center_x=0.36, center_y=0.5)
-        frame = np.zeros((1440, 2304, 3), dtype=np.uint8)
-        clock = [100.0]
-        with patch.object(task, "_is_foreground", return_value=True), \
-                patch.object(AutoBattleTask, "frame", new_callable=PropertyMock,
-                             return_value=frame), \
-                patch("src.tasks.AutoBattleTask.time",
-                      SimpleNamespace(monotonic=lambda: clock[0])), \
-                patch("src.tasks.AutoBattleTask.find_combat_hud",
-                      side_effect=[object(), None, object()]) as hud, \
-                patch("src.tasks.AutoBattleTask.find_locked_marker",
-                      side_effect=[locked, None]) as find_locked, \
-                patch("src.tasks.AutoBattleTask.find_pending_marker") as pending, \
-                patch.object(task, "click") as click, \
-                patch.object(task, "mouse_down") as mouse_down, \
-                patch.object(task, "mouse_up") as mouse_up:
-            self.assertTrue(task.run())
-            self.assertTrue(task._holding_attack)
-            self.assertEqual(task.info_get("State"), "Attacking")
-            # The HUD vanishes while walking / in a cutscene.  This must win
-            # over the 1.5 s reticle-loss grace window and release immediately.
-            clock[0] = 100.1
-            self.assertFalse(task.run())
-            self.assertFalse(task._holding_attack)
-            self.assertEqual(hud.call_count, 2)
-            find_locked.assert_called_once()
-            pending.assert_not_called()
-            click.assert_not_called()
-            mouse_down.assert_called_once_with(key="left")
-            mouse_up.assert_called_once_with(key="left")
-            self.assertEqual(task.info_get("State"), "Waiting for Combat HUD")
-            # Back in the HUD, but still inside the old grace period: with no
-            # reticle hit there is no stale hold to keep alive.
-            clock[0] = 100.2
-            self.assertFalse(task.run())
-            self.assertEqual(find_locked.call_count, 2)
-            mouse_down.assert_called_once_with(key="left")
-            mouse_up.assert_called_once_with(key="left")
-            self.assertFalse(task._holding_attack)
-            self.assertEqual(task.info_get("State"), "Waiting for Lock")
 
     def test_auto_battle_prompt_resume_is_blocked_without_combat_hud(self):
         task = self.battle_task
@@ -693,7 +764,7 @@ class TestOkSpaTasks(TaskTestCase):
             mouse_down.assert_not_called()
             mouse_up.assert_called_once_with(key="left")
             self.assertFalse(task._holding_attack)
-            self.assertEqual(task.info_get("State"), "Waiting for Lock")
+            self.assertEqual(task.info_get("State"), "Waiting for Combat HUD")
 
     def test_auto_battle_releases_attack_when_foreground_is_lost(self):
         task = self.battle_task
@@ -783,22 +854,21 @@ class TestOkSpaTasks(TaskTestCase):
         mouse_down.assert_called_once_with(key="left")
         self.assertTrue(self.battle_task._holding_attack)
 
-    def test_prompt_resume_starts_grace_and_survives_missing_reticle(self):
+    def test_prompt_resume_holds_while_hud_is_visible_then_releases_without_it(self):
         self.set_image(RESOLVE_IMAGE)
         task = self.battle_task
         task._holding_attack = True
         frame = np.zeros((1440, 2304, 3), dtype=np.uint8)
-        clock = [50.0]
+        hud = SimpleNamespace(confidence=0.94)
+        clock = [200.0]
         with patch.object(self.auto_task, "_is_foreground", return_value=True), \
                 patch.object(task, "_is_foreground", return_value=True), \
-                patch("src.tasks.AutoBattleTask.time",
-                      SimpleNamespace(monotonic=lambda: clock[0])), \
                 patch.object(AutoBattleTask, "frame", new_callable=PropertyMock,
                              return_value=frame), \
                 patch("src.tasks.AutoBattleTask.find_combat_hud",
-                      return_value=object()), \
-                patch("src.tasks.AutoBattleTask.find_locked_marker", return_value=None), \
-                patch("src.tasks.AutoBattleTask.find_pending_marker") as pending, \
+                      side_effect=[hud, hud, None]) as find_hud, \
+                patch("src.tasks.AutoBattleTask.time.monotonic",
+                      side_effect=lambda: clock[0]), \
                 patch.object(task, "mouse_up") as mouse_up, \
                 patch.object(task, "mouse_down") as mouse_down, \
                 patch.object(self.auto_task, "right_click") as right_click:
@@ -807,20 +877,24 @@ class TestOkSpaTasks(TaskTestCase):
             mouse_up.assert_called_once_with(key="left")
             mouse_down.assert_called_once_with(key="left")
             self.assertTrue(task._holding_attack)
-            self.assertEqual(task._last_reticle_at, 50.0)
-            # The first Auto Battle tick after the response has no reticle
-            # hit yet, but must keep the freshly restored hold alive.
-            clock[0] = 50.3
+            self.assertEqual(task.info_get("State"), "Attacking")
+            # A normal Auto Battle tick keeps the same hold, with or without
+            # any visible reticle, for as long as the combat HUD remains.
+            clock[0] = 200.05
             self.assertTrue(task.run())
-            pending.assert_not_called()
+            self.assertEqual(find_hud.call_count, 2)
             mouse_up.assert_called_once_with(key="left")
             mouse_down.assert_called_once_with(key="left")
             self.assertTrue(task._holding_attack)
             self.assertEqual(task.info_get("State"), "Attacking")
-            clock[0] = 51.6
+            # When the combat HUD disappears, release instead of keeping a
+            # grace-period hold alive outside combat.
+            clock[0] = 200.45
             self.assertFalse(task.run())
+            self.assertEqual(find_hud.call_count, 3)
             self.assertEqual(mouse_up.call_count, 2)
             self.assertFalse(task._holding_attack)
+            self.assertEqual(task.info_get("State"), "Waiting for Combat HUD")
 
     def test_prompt_frame_does_not_cross_trigger_the_other_response(self):
         self.set_image(RESOLVE_IMAGE)

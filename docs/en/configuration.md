@@ -63,6 +63,8 @@ Template search works together with the current group filter, making it easier t
 
 Use **About → App update** to check for and download a new version. Only standalone release packages support in-app updates; a source checkout never updates itself.
 
+When the release provides an incremental patch matching the installed version, the app downloads that patch first and replaces only added or changed files. Files removed by the new version are cleaned up automatically; user configuration and logs are left untouched. If no patch matches, the patch fails verification, or it is not smaller than the full archive, the updater falls back to ranged or full downloads automatically.
+
 If downloads from GitHub are slow, open **GitHub Mirror** and enter either a mirror prefix such as `https://gh-proxy.com/` or a full URL template containing `{url}`. Leave it blank to connect to GitHub directly. The mirror is used only to download update files; checking the version list still contacts `api.github.com`. Use only mirrors you trust.
 
 ## Local data

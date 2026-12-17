@@ -28,6 +28,9 @@ jobs:
       - name: Install runtime dependencies
         run: python -m pip install --index-url https://pypi.org/simple/ --no-deps --upgrade -r requirements.txt
 
+      - name: Install test tooling
+        run: python -m pip install --index-url https://pypi.org/simple/ --no-deps --upgrade polib==1.2.0
+
       - name: Run unit tests
         run: python run_tests.py
 
@@ -42,7 +45,13 @@ jobs:
           $path = 'src/config.py'
           $source = Get-Content $path -Raw -Encoding utf8
           if (!$source.Contains('version = "dev"')) { throw 'Missing development version marker' }
-          if ($appVersion -notmatch '^\d+\.\d+\.\d+(-(alpha|beta)\.\d+)?$') { throw 'Invalid version' }
+          # Stable: 0.15 / 0.1.5. Test builds keep the stable number and append betaN: 0.15beta1.
+          if ($appVersion -notmatch '^\d+\.\d+(\.\d+)?(beta[1-9]\d*)?$') { throw 'Invalid version' }
+          if ($appVersion -match 'beta[1-9]\d*$') {
+            'APP_PRERELEASE=true' >> $env:GITHUB_ENV
+          } else {
+            'APP_PRERELEASE=false' >> $env:GITHUB_ENV
+          }
           $source.Replace('version = "dev"', ('version = "' + $appVersion + '"')) | Set-Content $path -Encoding utf8NoBOM -NoNewline
           python -B -c "from src.config import config; assert not config['mcp']['enabled']"
 
@@ -54,45 +63,48 @@ jobs:
           add_version_name: true
           package_update: true
 
+      - name: Build incremental update packages
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python tools/build_incremental_updates.py --dist pyappify_dist --index pyappify_dist/ok-spa-win32-Global-update.json --repo "${{ github.repository }}" --history-limit 10
+
+      - name: Verify release artifacts
+        if: startsWith(github.ref, 'refs/tags/')
+        run: python tools/verify_release.py --dist pyappify_dist --index pyappify_dist/ok-spa-win32-Global-update.json --expect-version "${{ github.ref_name }}"
+
       - name: Release
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/')
         with:
           generate_release_notes: true
+          prerelease: ${{ env.APP_PRERELEASE == 'true' }}
           fail_on_unmatched_files: true
+          # 每条更新公告都必须以下载指引开头；修改说明时不要删除这一段。
           body: |
             > [!IMPORTANT]
             > **下载指引**：Windows 用户请下载发布页的 **`*-full-*.zip`** 全量包，完整解压到单独文件夹后运行目录内的启动脚本（内嵌 Python 3.12 与依赖，免安装）。
             > **`*-update.json`** 仅用于客户端自动更新，请勿手动下载覆盖。
+            > **自动更新**：客户端会优先下载与当前版本匹配的 `*-patch-*.zip` 增量补丁包，只替换发生变化的文件；没有匹配补丁或补丁校验失败时会自动回退到按需或全量更新。补丁包仅供客户端使用，请勿手动解压覆盖。
             > 交流 QQ 群：**517389818**
 
             ### ✨ 新功能
 
-            - **16:9 实拍模板**：自动战斗、自动化解、自动闪避与自动跳过剧情新增 16:9 原生模板库，以 2304×1296 为主基线，兼容 1920×1080 与 1280×720；旧 16:10 模板保留兼容，不再用旧画面拉伸代替。
-            - **自动战斗**：识别锁定白条、待锁定亮点并自动维持长按攻击；默认需先在游戏内手动锁定，也可开启「自动锁定」。丢失准星时短暂保持攻击，超时、暂停、失焦或任务销毁时释放左键。
-            - **自动化解 / 自动闪避**：改用实拍键帽图标模板识别，不再依赖 OCR 文字；与自动战斗共用串行输入，先松开长按左键，执行化解或闪避后立即恢复攻击。
-            - **自动登录 / 自动跳过剧情 / 自动收集线索**：识别登录界面、跳过按钮及线索收集界面后自动点击；线索任务先确认收集界面，再尝试所有可见线索并避免重复点击。
-            - **红藤卡牌**：新增手牌识别、出牌评分与商店交易，支持领奖开关、重试与进度保存；仅简体中文界面、16:9 前台窗口可用。
-            - **城市地产收益**：OCR 预览收益与冷却，默认只读不领取；显式关闭只读后才领取，并带守卫文件防止重复误领。
-            - **咖啡工坊**：新增日常、速刷、峰值三种模式，自动处理营业与火候、奶泡小游戏；不购买或补充体力。
-            - **模板分组**：模板页新增分组栏，可新建、重命名、删除分组，并把截图归入对应分组，方便整理战斗、登录和界面素材。
+            - **咖啡工坊自动前往**：可从游戏大世界或主菜单启动，自动打开城中动向 → 万能事务 → 咖啡工坊，寻路并确认入口后进入营业界面；已在营业界面时会直接开始。不会购买或补充体力。
+            - **红藤卡牌自动前往**：可从大世界或主菜单启动，自动寻路到红藤卡牌入口并进入；已在玩法界面时直接开始，沿用原有对局与角色进度。不会购买入场次数。
+            - **可选签到 / 邮件 OCR（实验性）**：一键日常新增「领取开幕签到奖励」与「领取邮件奖励」两个独立章节，默认关闭。签到只在确认恰好一张「待领取」卡片及同列「领取」按钮时点击；邮件只处理明确的「领取全部」/「一键领取」，不打开或读取邮件，也不处理单封附件。
+            - **线索收集收尾**：所有可见线索图标都收完后，任务会点击右下角「结束观察」；若按钮仍在，会等待约 5 秒后重试。新增 `Clue Click Interval (s)` 设置（默认 1 秒），用于调节连续点击线索之间的间隔。
 
-            ### 🚀 优化
+            ### 🚀 优化与修复
 
-            - 重构自动战斗状态机：统一处理前台检查、锁定冷却、攻击长按、提示响应与失焦清理，切出游戏或无画面时及时释放输入。
-            - 完善快速启动与窗口恢复：已有游戏进程时不再重复启动，支持恢复最小化窗口；打开应用不会自动拉起或前置游戏，只有从列表启动需要它的任务时才切到游戏。
-            - 新增分辨率与截图前检查：16:9 至少 1280×720、16:10 至少 1280×800，避免错误拉伸或非前台输入。
-            - 更新应用图标、日志与错误诊断，完善中英文文档和任务配置说明。
+            - 咖啡工坊与红藤卡牌的自动导航新增逐步画面确认、连续两帧确认、超时与步数上限；入口连续按 `F` 无响应、模板不完整或无法识别页面时会停止并报告原因，不会盲点。
+            - 一键日常的报告新增 `daily_extras` 章节结果；可选 OCR 章节识别不唯一、状态不稳定或无法确认领取结果时会失败即锁定，避免重复领取。
+            - 修复 MCP 调试运行可能抢占执行器并中断用户正在运行的一次性任务的问题：有一次性任务正在排队或运行时，新的 MCP `run_task` / `run_code` / `reload_tasks` 会返回执行器忙碌。
+            - 同步更新中英文任务说明、开发文档与常见问题；关于页和 FAQ 新增可点击的 QQ 群入口。
 
-            ### 🐛 修复
+            ### ⚠️ 测试版说明
 
-            - 修复退出确认、结算等非战斗界面被误识别为战斗提示的问题；化解与闪避搜索默认限制在中下部提示带。
-            - 修复线索收集在界面尚未确认或图标淡出时重复点击、遮挡其他线索的问题。
-            - 修复任务开关互相干扰、切出游戏后仍保持输入或按键未释放的问题。
-            - 修复 16:10 旧模板在 16:9 画面上直接拉伸导致的误匹配与定位偏差。
-
-            ### 📌 使用说明
-
-            - 当前版本主要通过真实截图离线识别与单元测试验证，整场真机端到端仍在持续完善；遇到识别偏差欢迎带截图与日志到 QQ 群反馈。
-            - 触发任务需要游戏位于前台才会输入。涉及自动点击或按键时游戏会占用真实鼠标，请避免与手动操作同时进行。
+            - 本版本是测试版（Pre-release），沿用当前正式版版本号并追加 `beta1`、`beta2`……，例如 `v0.15.1beta1`、`v0.15.1beta2`。客户端勾选测试版后才能看到；自动更新默认只接收正式版。
+            - 开幕签到与邮件一键领取章节尚未用当前客户端实图校准，因此保持默认关闭并在异常时停止。请先核对游戏界面与识别结果，再自行决定是否开启。
+            - 自动导航与 OCR 章节均通过真实截图离线测试验证；咖啡工坊、红藤卡牌与游戏内入口仍需实机确认。遇到偏差请带截图、日志与复现步骤反馈。
           files: pyappify_dist/*

@@ -11,7 +11,7 @@ The project uses Python 3.12, ok-script 3 (`ok-script==3.0.23`), and a PySide6 d
 | `src/config.py` | App defaults, task registration, and trigger branches |
 | `src/tasks/` | One-time tasks and background trigger tasks |
 | `src/` | Vision, input, estate flow, template groups, updates, diagnostics, and related modules |
-| `assets/` | Combat, Coffee Workshop, Redvine Card Game, and shared template assets |
+| `assets/` | Combat, Coffee Workshop, Redvine Card Game, activity navigation, and shared template assets |
 | `tests/` | Offline unit and task tests, plus samples under `images/` and `fixtures/` |
 | `tools/` | Check scripts and the MCP debugging client |
 | `i18n/` | Gettext catalogs for `zh_CN` and `en_US` |
@@ -38,12 +38,13 @@ py -3.12 -m venv .venv
 
 ## Templates and visual assets {#templates-and-visual-assets}
 
-`assets/battle/` holds templates for Simplified Combat, resolve, and dodge. `assets/coffee/` and `assets/cardgame/` hold assets for those activities, and `assets/templates/` holds shared templates for login, story skip, clues, and similar UI.
+`assets/battle/` holds templates for Simplified Combat, resolve, and dodge. `assets/coffee/` and `assets/cardgame/` hold assets for those activities. `assets/navigation/templates/` holds the 1920×1080 activity-navigation patches for Coffee Workshop and Redvine Card Game, and `assets/templates/` holds shared templates for login, story skip, clues, and similar UI.
 
 - Develop, capture, calibrate, and test with real **16:9** screens. Prefer collecting at 2304×1296, while supporting common resolutions such as 1920×1080 and client areas down to 1280×720. Never stretch a 16:10 screenshot and treat it as a 16:9 sample.
 - 16:10 templates are kept only for legacy compatibility. Treat old 16:10 templates as not yet adapted to 16:9 until they are recaptured and recalibrated.
 - Groups on the Templates page organize multiple appearance samples or captures for different purposes, such as variants of one clue icon. Groups are stored in `ok_templates/template_groups.json`; they do not change source template images or COCO annotations, and do not mean that any new screenshot will be recognized.
 - After changing recognition rules, test positive samples, appearance variants, occlusion, loss of focus, and non-matching screens to confirm there are no false triggers on ordinary UI.
+- Fixed screenshot templates go through `src/template_vision.py`: ordinary color matching with the original template and threshold runs first and returns any hit unchanged. Only a miss falls back to grayscale high-pass contour evidence, searching a narrow 0.9–1.1 scale range. Feature-template lookups enter through `RobustFeatureMixin`; custom preprocessing, masks, inline templates, and non-default matching methods keep ok-script's original flow. Coffee Workshop localization and card-rank scoring reuse this fallback on low scores, while binary card glyphs are not converted to grayscale. `src/battle_vision.py` already has its own robust matcher and is left separate. Reuse these adapters for new templates or recognition entry points, and cover original-path hits, scaled/brightness-degraded hits, and negative samples in tests.
 
 ## Checks and tests
 
@@ -59,6 +60,19 @@ py -3.12 -m venv .venv
 - Never send real game keyboard or mouse input from a unit test, and do not depend on a running game.
 - For claim, resource-spending, and recovery logic, cover at least success, timeout, mismatched readings, lost foreground focus, and repeated runs.
 - Vision and input checks should verify screen conditions, cooldowns, key release, and resuming execution rather than assuming a frame rate or fixed timing.
+- Claiming tasks share two safety layers. `src/input_guard.py` checks read-only before every input that the task has not been stopped, the game window is still in the foreground, and the user is not physically holding a modifier key or mouse button; if any check cannot be confirmed, input is refused. `src/action_journal.py` and `src/action_gateway.py` durably record the intent to claim before the click and clear it only after the screen shows the expected receipt; a crash, timeout, or ambiguous reading keeps the record and blocks the next claim. City Estate uses `configs/estate-guard.json`; the Daily Automation reward sections use `configs/daily-guard.json` in the same directory. New claim entry points should reuse these layers instead of implementing their own retries.
+- `tests/TestSyntheticWindow.py` paints synthetic interfaces on an offscreen Qt canvas in code and feeds them to the real readers, checking the "render → capture → recognize" chain without a game window. Synthetic samples only complement real screenshots and never replace live verification. `tests/TestInputGuard.py` and `tests/TestDailyClaimGuard.py` cover held user input, focus loss, corrupt guard files, and repeated runs.
+
+### Offline screenshot diagnosis
+
+To see why a screenshot was judged unusable, or to inspect the interface state without starting the game, use the offline diagnosis tool:
+
+```powershell
+.\.venv\Scripts\python.exe tools\diagnose_screenshot.py screenshot.png
+.\.venv\Scripts\python.exe tools\diagnose_screenshot.py shot.png --mask uid --mask chat --mask 0.0,0.0,0.2,0.1 --out reports/screenshot-diagnosis
+```
+
+The tool only reads local images; it does not capture the screen, send input, run OCR, or modify the source image. It writes a masked preview and a JSON report to the output directory (default `reports/screenshot-diagnosis/<file name>/`, which is git-ignored); exit code `0` means the frame is usable, `2` means it is unusable or could not be read, and the report is still written. The `uid` region is masked by default; repeat `--mask` to add `chat`, `minimap`, `topbar`, or a relative rectangle, and use `--no-mask` only when the image is known to contain no private data. Never paste original screenshots containing UID, chat, or nicknames directly into a public issue.
 
 ## Debugging with MCP
 
@@ -81,7 +95,7 @@ Key points:
 - Windows PowerShell 5.1 may strip quotes from inline JSON passed to native executables. Pass JSON for tool calls on standard input, or write it to a UTF-8 file and use `@args.json`. Calls without arguments, such as `screenshot`, can omit it.
 - `run_code` takes module-level `source`; do not write a top-level `return`. The final expression is the result. `self` is a fresh task instance, so changing `self.config` affects only that call. Asynchronous methods such as `ocr()` must be awaited.
 - `reload_tasks` takes the full task IDs printed by `tasks` (`module.Class`), not short class names. New task registrations or configuration-shape changes still require an app restart.
-- During `run_task` or `run_code`, one-time tasks stop and trigger tasks pause, then resume afterward. Only one run can execute at a time. `stop_task` ends the current run; `exit_process` exits the whole app and closes its window, so use it with care.
+- While a one-time task is queued or running, a new MCP `run_task`, `run_code`, or `reload_tasks` call reports that the executor is busy instead of stopping that task; wait until it finishes before calling again. With no one-time task active, trigger tasks pause during an MCP run and resume afterward. Only one run can execute at a time. `stop_task` ends the current MCP run; `exit_process` exits the whole app and closes its window, so use it with care.
 - Use `screenshot` for a raw frame. For full logs, read the `run.log` at the `log_path` returned by `get_run_status`. Do not operate the same window through desktop automation while MCP calls are running.
 - Real WGC screen capture and Pynput/PyDirect input need a normal user's interactive desktop session. Restricted sandboxes, low-privilege child processes, and headless CI cannot validate real mouse and keyboard input.
 - Prefer the built-in MCP for debugging and verification instead of creating separate scripts that launch `init_ok` directly.
@@ -94,6 +108,8 @@ When changing task names, setting descriptions, or user-facing text, update both
 .\.venv\Scripts\python.exe .agents\skills\ok-script-i18n\scripts\task_i18n_helper.py check --i18n i18n
 ```
 
+Task classes, logs, and saved reports use English as their stable canonical text; do not rewrite config keys, option values, or internal states just for display. `src/task_ui_i18n.py` translates the Simplified Chinese interface at the presentation layer: startup installs a Qt translator limited to the task `app` context, tasks use `LocalizedTaskMixin` to translate validation results only at the UI boundary, and the module's rules handle dynamic notifications absent from the catalog. The English interface keeps the source text. New tasks must keep inheriting a base class with this mixin; when adding visible text, update both gettext catalogs and add cases to `tests/TestTaskUiI18n.py` for dynamic notifications that interpolate values or exception types.
+
 Documentation changes must update `README.md`, `README_en.md`, `docs/*.md`, and `docs/en/*.md` together. Check `docs/mkdocs.yml` when navigation changes. Finish with a strict build to catch broken links, missing anchors, or pages updated in only one language:
 
 ```powershell
@@ -103,7 +119,11 @@ Documentation changes must update `README.md`, `README_en.md`, `docs/*.md`, and 
 ## Packaging, updates, and release
 
 - `pyappify.yml` defines the standalone Windows package, bundled Python, icons, and GitHub Releases update source. `pyappify` is a runtime component, not a local packaging CLI; `python -m pyappify` is not supported.
+- Version naming: stable tags use `vX.Y` (three-part `vX.Y.Z` is also accepted), for example `v0.15`. Test builds after a stable release keep the same base version and only append `betaN`: `v0.15beta1`, `v0.15beta2`, with the number always increasing. The next stable release increments the last component (`v0.15` → `v0.16`). The workflow marks `betaN` tags as GitHub Pre-releases, so ordinary auto-updates only receive stable releases; at startup the client also fixes PyAppify's test-version comparison and ordering so the update card treats them as newer test builds of that same stable version when test versions are enabled. Legacy tags such as `v0.1.4-beta.1` remain historical only.
 - Pushing a `v*` tag starts `.github/workflows/build.yml`, which runs tests and packages with `ok-oldking/pyappify-action@master`. The workflow publishes the full archive, installer, update metadata, and other assets that clients use for automatic updates. Source runs never self-update.
+- After packaging, the workflow runs `tools/build_incremental_updates.py`. It reads the file manifest inside the new full archive, finds up to 10 recent usable releases through the GitHub API, and range-reads only the manifest inside each older full archive. It then builds `*-patch-<new>-from-<old>.zip` for each old release. A patch contains only added and modified files plus `changes.json`; if it would not be smaller than the full archive, no patch is written for that version. The generated patches and their checksums are added to the update index as `deltas` and published with the Release.
+- Before the release step, the workflow runs `tools/verify_release.py --dist pyappify_dist --index pyappify_dist/ok-spa-win32-Global-update.json --expect-version "<tag>"` against the exact artifacts that are about to be uploaded. It checks that the update index and embedded manifests share the tagged version, that the full archive and every patch match the index size and SHA-256, that archives are readable and every listed file matches its content hash, that no local artefacts such as `configs/`, `logs/`, `reports/`, `screenshots/`, `cache/`, or `site/` were packaged, and that every patch is actually smaller than the full archive. A failure stops the workflow at that step so nothing is released. The same command can check a local `pyappify_dist/` build.
+- The existing PyAppify updater prefers a `deltas` patch whose `from` matches the installed package manifest, verifies its SHA-256 and base files, and replaces only the changed files. A failed check or a missing matching patch falls back to ranged or full updates automatically. Older releases without patch entries still update normally, so the desktop client needs no separate updater. `GitHub Mirror` also applies to patch downloads.
 - Before a release, confirm there is a real version change and downloadable Release assets. Do not fabricate version numbers or create tags casually.
 - If GitHub downloads are slow, users can configure GitHub Mirror on the About page; checking the version list still contacts `api.github.com`. The setting is stored in `configs/update_mirror.json` and can also be set with the `OK_SPA_UPDATE_MIRROR` environment variable.
 - MirrorChyan is an optional upload destination. It requires a resource ID and `vars.MIRRORCHYAN_RID` plus `secrets.MirrorChyanUploadToken`. It is not enabled yet; without those values the upload workflow skips automatically.

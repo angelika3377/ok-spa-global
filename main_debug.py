@@ -9,6 +9,8 @@ if __name__ == '__main__':
     ok = ok.OK(config)
     disable_auto_shortcuts(ok)
     disable_auto_start_game(ok)
+    from src.task_ui_i18n import install_task_ui_i18n
     from src.template_groups_ui import install_template_groups
+    install_task_ui_i18n()
     install_template_groups()
     ok.start()

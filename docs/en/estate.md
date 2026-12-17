@@ -30,6 +30,8 @@ If the screen is not the expected one, a required number cannot be read, the cla
 
 Before clicking to claim, the task writes a record to `configs/estate-guard.json`. This prevents claiming again while the result of an earlier claim is still unconfirmed.
 
+The Daily Automation reward sections (城中漫游, 侦探行令, 阶段计划) use a separate `configs/daily-guard.json` in the same directory under the same rules: while a pending record exists, the reward part does not run and the report is marked Blocked. Check the matching in-game page first, then delete the matching file; the estate guard and the reward guard do not replace each other.
+
 The record is kept when:
 
 - waiting for the balance or cooldown to change after a claim times out;
