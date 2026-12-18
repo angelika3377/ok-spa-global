@@ -45,11 +45,15 @@ def dialog(reader, img):
     for mult,y in ((1,318),(2,408)):
         line = text(reader, img, (389,y-28,757,y+28))
         if not re.fullmatch(fr"x{mult}spend[.]?x{30*mult}" +
-                            (r"toobtainrewards\.?" if mult==1 else r"for2xrewards\.?"), line):
+                            (r"toobtainrewards\.?" if mult==1 else r"for2.?rewards\.?"), line):
             return None
-        b,g,r = img[y-10:y+11,865:886].astype(int).transpose(2,0,1)
-        if np.count_nonzero((r>175)&(g>145)&(r-b>40)) >= 15:
+        # The chosen radio has a bright centre dot (about 160); an empty one is
+        # about 18. Anything in between is unknown and never authorizes a claim.
+        dot = float(np.mean(img[y-2:y+3,873:879]))
+        if dot >= 100:
             selected.append(mult)
+        elif dot > 60:
+            return None
     return (balance, selected[0]) if len(selected)==1 else None
 
 
