@@ -76,7 +76,13 @@ class EstateAction:
 
 
 class EstateSession:
-    """Only accept two unchanged frames (with a sane cooldown) as a stable view."""
+    """Only accept two compatible frames (with a sane cooldown) as a stable view.
+
+    Ordinary income keeps accruing and the wallet can tick while we look at it,
+    so ``amount`` and ``balance`` values are deliberately not part of the
+    stability key.  Their completeness, the rate and the claim state are:
+    a transient OCR miss or a changed saving plan still invalidates the frame.
+    """
 
     def __init__(self):
         self.last = None
@@ -88,8 +94,11 @@ class EstateSession:
 
     @staticmethod
     def _identity(view):
-        return (view.amount, view.rate, view.balance, view.available,
-                view.cooldown is None, view.conflict)
+        return (view.page, view.rate,
+                tuple(value is not None for value in view.amount),
+                any(value is not None and value > 0 for value in view.amount),
+                tuple(value is not None for value in view.balance),
+                view.available, view.cooldown is None, view.conflict)
 
     def feed(self, view, now):
         prev = self.last
@@ -150,6 +159,24 @@ class EstateRun:
         self.session.reset()
         self.deadline = now + self.step_timeout
         self.notes.append("Income reading changed before input. Checking again without clicking.")
+        return True
+
+    def accept_fresh_claim(self, view):
+        """Revalidate a claim on a brand-new frame and adopt it as the preview.
+
+        The amount may have ticked up and the wallet may have changed since the
+        stable reading.  The claim must still be ready with the same rate and a
+        complete balance; the fresh snapshot is what the guard and receipt use.
+        """
+        old = self.before
+        if (old is None or old.page != ESTATE or view.page != ESTATE
+                or not old.ready or not view.ready or view.rate != old.rate
+                or None in view.balance):
+            return False
+        self.before = view
+        if view != old:
+            self.notes.append("Preview refreshed immediately before the claim: "
+                              f"{old.describe()} -> {view.describe()}.")
         return True
 
     def _leave(self, now):

@@ -110,6 +110,55 @@ class TestUiPolishHelpers(unittest.TestCase):
             self.assertEqual(translator.translate('ConfigCard', 'Reset Config'), '恢复默认')
             self.assertEqual(translator.translate('app', 'WeCom'), '企业微信')
             self.assertEqual(translator.translate('app', 'SMTP Email'), 'SMTP 邮件')
+            self.assertEqual(translator.translate('app', 'Bark'), 'Bark 推送')
+            self.assertEqual(translator.translate('app', 'Discord'), 'Discord 推送')
+            self.assertEqual(translator.translate('app', 'Telegram'), 'Telegram 推送')
+            self.assertEqual(translator.translate('app', 'PushPlus'), 'PushPlus 推送')
+            for source, expected in {
+                'Screenshot Privacy': '截图隐私',
+                'Mask Private Info in Screenshots': '在截图中遮挡隐私信息',
+                'Screenshot Privacy Regions': '截图隐私遮挡区域',
+                'Top bar (nickname / currency)': '顶部栏（昵称/货币）',
+                'UID / watermark': 'UID / 水印',
+                'Chat panel': '聊天框',
+                'Minimap': '小地图',
+            }.items():
+                with self.subTest(source=source):
+                    self.assertEqual(translator.translate('app', source), expected)
+            self.assertTrue(
+                translator.translate(
+                    'app',
+                    'Mosaic private areas in screenshots saved by ok-script '
+                    'and images sent by notifications. Game recognition still '
+                    'uses the original image. Template captures, logs, and '
+                    'reports are not masked; do not share unmasked '
+                    'template-capture images.',
+                ).endswith('请勿公开未打码的模板采集图片。')
+            )
+            self.assertIn(
+                '模板采集、日志和报告不会打码',
+                translator.translate(
+                    'app',
+                    'Masks private areas in auto-saved, click, manual, and MCP '
+                    'screenshots and in images sent by notifications. Game '
+                    'recognition still uses the original image. Template '
+                    'captures, logs, and reports are not masked; do not share '
+                    'unmasked template-capture images.',
+                ),
+            )
+            self.assertEqual(
+                translator.translate(
+                    'app',
+                    'Choose regions to mosaic: the top bar (nickname / '
+                    'currency), UID / watermark in the lower-right corner, '
+                    'chat panel in the lower-left corner, and minimap in the '
+                    'upper-left corner. The top bar, UID, and chat panel are '
+                    'masked by default; the minimap is not.',
+                ),
+                '选择要打码的区域：顶部栏（昵称/货币）、右下角 UID/水印、'
+                '左下角聊天框、左上角小地图。默认遮罩顶部栏、UID 和聊天框；'
+                '小地图默认不遮。',
+            )
             self.assertEqual(translator.translate('app', 'Unknown copy'), None)
             self.assertEqual(translator.translate('OtherContext', 'WeCom'), None)
         with patch('src.app_ui_i18n.uses_simplified_chinese_ui', return_value=False):
@@ -414,8 +463,8 @@ class TestUiPolishWidgets(unittest.TestCase):
             assert list(tab.section.group_widgets) == expected_groups
             assert len(tab.section.forms) == len(expected_groups)
             assert [group.findChildren(QLabel)[0].text() for group in tab.section.group_widgets.values()] == [
-                '系统托盘', 'BARK', 'DISCORD', 'TELEGRAM', '企业微信',
-                'QQ 机器人', 'PUSHPLUS', 'SMTP 邮件', '桌面客户端（不稳定）',
+                '系统托盘', 'BARK 推送', 'DISCORD 推送', 'TELEGRAM 推送', '企业微信',
+                'QQ 机器人', 'PUSHPLUS 推送', 'SMTP 邮件', '桌面客户端（不稳定）',
             ]
             rendered_keys = {
                 widget.key for form in tab.section.forms for widget in form.config_widgets

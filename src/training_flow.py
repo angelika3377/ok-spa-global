@@ -8,7 +8,7 @@ verified before the next click.  Unknown or conflicting screens stop input.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 import re
 from time import monotonic
 import unicodedata
@@ -16,11 +16,12 @@ import unicodedata
 import cv2
 import numpy as np
 
-from src.activity_nav import NavigationError, make_hit
+from src.activity_nav import NavigationError, make_hit, walk_hold_seconds
 from src.combat_input import combat_input, send_lock_click
 from src.daily_rewards import RewardsError
 from src.foreground_click import click_training_point
 from src.input_guard import is_background_interaction
+from src.held_inputs import register_pause_listener
 from src.training_combat import AttackHold, CombatPolicy, combat_state
 from src.training_reader import TRAINING_DUNGEON_OPTIONS, TRAINING_GROUPS
 
@@ -41,20 +42,32 @@ _TABS = {
     "手法积累": ("catalog_method", 716),
 }
 # These are relative mouse deltas in a 1920-wide game client.  The reference's
-# 100px/25px nudges were much too slow on this client.  A coarse 900px turn
-# finds the reward quickly; after crossing it, keep using 300px and then 100px
-# corrections instead of jumping back to a coarse 900px turn on every frame.
+# 100px/25px nudges were much too slow on this client.  Live reward steering
+# measured about 0.083 screen pixels per mouse count, so the former 900px/300px/
+# 100px steps often needed a dozen tiny corrections.  Double every step; after
+# crossing the marker, keep using the smaller medium/fine levels instead of
+# jumping back to a coarse turn on every frame.
 _TURN_STEPS = {
-    "left": -900, "right": 900,
-    "left_small": -300, "right_small": 300,
-    "left_fine": -100, "right_fine": 100,
+    "left": -1800, "right": 1800,
+    "left_small": -600, "right_small": 600,
+    "left_fine": -200, "right_fine": 200,
 }
 _TURNS = {"reward_" + name: name
           for name in ("left", "right", "left_small", "right_small")}
 _REWARD_WALK_STEPS = 18
-# When a followed marker disappears, try a few forward taps to reach the F
-# prompt.  If it stays hidden, resume the camera sweep rather than giving up.
-_REWARD_BLIND_STEPS = 3
+# A full in-place search is bounded so a missed marker/prompt stops with a
+# clear reason instead of rotating forever.  Steering turns have their own
+# generous cap to contain a pathological feedback loop.
+_REWARD_SEARCH_TURNS = 120
+_REWARD_TURN_LIMIT = 180
+# After a forward step the guidance crest may vanish a frame or two before the
+# F prompt is drawn.  Poll in place for this long before resuming the search;
+# never send another W while the marker is missing.
+_REWARD_PROMPT_WAIT = .8
+_TURN_CURSOR_MARGIN = 8
+# Only walk while the reward crest is tightly centred.  A wider tolerance
+# walked diagonally past the interaction point and never produced the F prompt.
+_REWARD_ALIGN_PX = 64
 _LEVEL_TEMPLATES = (
     "training_level_selected",
     "training_level_row",
@@ -78,6 +91,25 @@ class Scene:
     level: int | None = None
     alternate: tuple | None = None
     double_badge: bool = False
+    # Steering measurement only; it must not make a stable page look new when
+    # template detection jitters by a pixel between frames.
+    reward_dx: int | None = field(default=None, compare=False)
+    # Diagnostic only: the wide side crest was visible, but neither the forward
+    # crest templates nor the distance readout confirmed a reachable reward.
+    reward_crest: bool = field(default=False, compare=False)
+    # Secondary action on the result page.  Its template position can jitter,
+    # and the exit button remains the primary point for leaving the dungeon.
+    retry: tuple | None = field(default=None, compare=False)
+
+
+def _turn_anchor_x(width, dx):
+    """Return the in-client start closest to centre that fits the whole delta."""
+    margin = _TURN_CURSOR_MARGIN
+    low = max(margin, margin - dx)
+    high = min(width - 1 - margin, width - 1 - margin - dx)
+    if low > high:
+        raise RuntimeError("历练视角目标超出游戏画面，未调整历练视角")
+    return min(max(width // 2, low), high)
 
 
 @dataclass(frozen=True)
@@ -392,31 +424,36 @@ def _reward_distance_visible(frame, centre_x, centre_y):
 def _reward_marker(frame, hit):
     if not _world_hud(hit):
         return Scene()
-    # The crest alone is not proof of a reachable reward: when the point is
-    # behind the character, the overhead arrow variant looks almost identical
-    # but has no distance readout.  Position alone then walks the wrong way.
-    # Include the higher/larger translucent crest form; its top was clipped by
-    # the old y=180 search floor and made every visible marker look absent.
+    # The wide side crest is also used by the behind/overshot form, so it must
+    # not be the only evidence used for steering.  The forward reward crest is
+    # visible in the narrower ROI too: it matches training_mark_close and/or
+    # training_mark at high confidence even when no distance text is drawn.
+    # Live frames measure .89/.98 for that label-less forward crest, while the
+    # side-only behind form measures only .36/.46.  Keep the distance readout as
+    # a second, independent confirmation for the nearer side-on form.
     side = hit("training_reward_side", 50, 100, 1870, 700, .70)
-    marker = None
-    if side:
-        marker = side
-    else:
-        # The close marker is the same crest at the nearer/wider form seen in
-        # live visible frames; the regular marker tolerates its lighter
-        # translucent state.
-        marker = (hit("training_mark_close", 360, 140, 1560, 435, .65)
-                  or hit("training_mark", 360, 140, 1560, 435, .54))
-    if not marker or not _reward_distance_visible(frame, marker[0], marker[1]):
+    close = hit("training_mark_close", 360, 140, 1560, 435, .65)
+    regular = hit("training_mark", 360, 140, 1560, 435, .54)
+    marker = side or close or regular
+    if not marker:
         # The fight is over and the open-world HUD is present, but the
         # reachable reward is behind us or outside the camera view.  Keep this
         # separate from ``unknown``: only the post-battle caller may turn.
         return Scene("reward_scan")
+    forward_crest = bool(close or regular)
+    readout = _reward_distance_visible(frame, marker[0], marker[1])
+    if not forward_crest and not readout:
+        # Only the wide side template matched and there is no distance text.
+        # That is the behind/overshot form; walking toward it would carry the
+        # character farther away, so let the caller search in place instead.
+        return Scene("reward_scan", reward_crest=True)
     dx = marker[0] - 960
-    if abs(dx) <= 180:
-        return Scene("reward_walk")
+    label_less = not readout
+    if abs(dx) <= _REWARD_ALIGN_PX:
+        return Scene("reward_walk", reward_dx=dx, reward_crest=label_less)
     turn = "right" if dx > 0 else "left"
-    return Scene("reward_" + turn + ("_small" if abs(dx) < 340 else ""))
+    return Scene("reward_" + turn + ("_small" if abs(dx) < 340 else ""),
+                 reward_dx=dx, reward_crest=label_less)
 
 
 def _energy_not_lower(before, after):
@@ -487,7 +524,11 @@ def recognize(frame, task, hit, in_run=False, target=EXERCISE):
     if mark("done", 838, 185, 1090, 296, .84):
         leave = mark("exit", 601, 936, 809, 1037, .83)
         if leave and mark("got", 895, 253, 1033, 333):
-            return Scene("result", leave, double_badge=bool(mark("double", 575, 410, 687, 492, .84)))
+            return Scene(
+                "result", leave,
+                double_badge=bool(mark("double", 575, 410, 687, 492, .84)),
+                retry=mark("retry", 1130, 936, 1300, 1037, .90),
+            )
         return unknown
     if mark("payout", 438, 246, 701, 351):
         confirm = mark("confirm", 1040, 711, 1223, 813, .83)
@@ -635,9 +676,11 @@ class TrainingFlow:
             if width <= 0 or height <= 0 or abs(width / height - 16 / 9) > 0.015:
                 raise RuntimeError("游戏画面不是 16:9，未调整历练视角")
             dx = round(step * width / 1920)
-            x, y = width // 2, height // 2
-            if not (0 <= x + dx < width):
-                raise RuntimeError("历练视角目标超出游戏画面，未调整历练视角")
+            # Doubled coarse turns can be wider than half a 1920-wide client.
+            # Pick the valid start closest to the centre so the whole relative
+            # delta stays inside the captured frame without being split.
+            x = _turn_anchor_x(width, dx)
+            y = height // 2
             # 用 PostMessage 向游戏窗口发送 WM_MOUSEMOVE，不移动真实光标。
             interaction.move(x, y)
             interaction.move(x + dx, y)
@@ -665,11 +708,12 @@ class TrainingFlow:
             raise RuntimeError("鼠标位置或目标被遮挡，未调整历练视角")
         if not 0 <= x + dx < width:
             # A full reward search needs more horizontal travel than one
-            # cursor sweep.  Recenter only when the next relative step would
-            # reach the client edge; the next short MOUSEEVENTF_MOVE keeps the
-            # calibrated turn step independent of where the cursor started.
-            centre = win32gui.ClientToScreen(hwnd, (width // 2, height // 2))
-            win32api.SetCursorPos(centre)
+            # cursor sweep.  A doubled coarse step is wider than half of the
+            # client, so a fixed centre would still leave from the edge.  Pick
+            # the valid start closest to the centre that fits the whole delta.
+            anchor_x = _turn_anchor_x(width, dx)
+            anchor = win32gui.ClientToScreen(hwnd, (anchor_x, height // 2))
+            win32api.SetCursorPos(anchor)
             pos = win32gui.GetCursorPos()
             x, y = win32gui.ScreenToClient(hwnd, pos)
         moved = (pos[0] + dx, pos[1])
@@ -807,16 +851,23 @@ class TrainingFlow:
             routes.add("reward_scan")
         if view.page not in routes:
             return view
-        moves = walk_moves = blind_moves = 0
-        spotted = reward and (view.page in _TURNS or view.page == walk)
+        moves = walk_moves = scan_turns = turns_made = 0
         last_side = None
-        # 0: coarse 900px, 1: medium 300px, 2: fine 100px.  The level is sticky
+        # 0: coarse 1800px, 1: medium 600px, 2: fine 200px.  The level is sticky
         # while turning toward the same side; only real feedback changes it.
         turn_level = 0
+        last_action = None
         steps = 0
-        # Reward steering is deliberately not capped by a turn or travel count.
-        # Continue while the task is live and the ordinary guard/recognizer
-        # still permit input.  Non-reward entry guidance keeps its old bound.
+        walk_streak = 0
+        reporter = getattr(self.task, "info_set", None)
+
+        def report(text):
+            if callable(reporter):
+                reporter("历练导航", text)
+
+        # Non-reward entry guidance keeps its old bound.  Reward steering has
+        # no small old-mouse budget, but search and total turns are bounded so
+        # a missing marker/prompt cannot rotate the camera forever.
         while reward or steps < 42:
             steps += 1
             if view.page == prompt:
@@ -824,6 +875,7 @@ class TrainingFlow:
             self.guard()
             fresh = self.sample(reward)
             if fresh != view:
+                walk_streak = 0
                 if fresh.page not in routes and fresh.page not in ("unknown", "world"):
                     raise RuntimeError("接近目标时页面变化，停止移动")
                 view = self.wait({prompt} if fresh.page == prompt else routes, 3,
@@ -834,44 +886,77 @@ class TrainingFlow:
             if view.page == walk and (
                     (not reward and moves < _REWARD_WALK_STEPS)
                     or (reward and walk_moves < _REWARD_WALK_STEPS)):
-                self._hold_key("w", .12)
+                self._hold_key("w", walk_hold_seconds(walk_streak))
                 moves += 1
+                walk_streak += 1
                 if reward:
-                    spotted = True
                     walk_moves += 1
-                    blind_moves = 0
-                    # Forward movement changes the lateral offset; a direction
-                    # seen afterwards starts from coarse guidance again.
-                    last_side = None
-                    turn_level = 0
+                    scan_turns = 0
+                    # Keep the learned correction level across a step.  A
+                    # lateral drift after walking needs a fine correction, not
+                    # a fresh coarse turn followed by another blind step.
+                    last_action = "walk"
+                    report(
+                        f"领奖标记可见，跟随标记向前移动（第 {walk_moves}/{_REWARD_WALK_STEPS} 步）"
+                    )
             elif reward and view.page == "reward_scan":
-                if spotted:
-                    if blind_moves < _REWARD_BLIND_STEPS:
-                        # The followed marker usually disappears at the screen
-                        # centre just before the F prompt.  Walk a few short
-                        # taps, then resume looking if no prompt appears.
-                        self._hold_key("w", .12)
-                        moves += 1
-                        blind_moves += 1
-                    else:
-                        blind_moves = 0
-                        last_side = None
-                        turn_level = 0
-                        self._turn("right")
+                walk_streak = 0
+                crest_only = bool(getattr(view, "reward_crest", False))
+                if last_action == "walk":
+                    # The marker can disappear in the last stride just before
+                    # the F prompt is drawn.  Wait for that prompt without
+                    # sending another W: a missing marker is also what happens
+                    # after walking past the point, and blind forward taps then
+                    # push the character into the scenery.
+                    last_action = "lost_wait"
+                    report("领奖标记消失，原地等待交互提示")
+                    deadline = self.clock() + _REWARD_PROMPT_WAIT
+                    polled = view
+                    while self.clock() < deadline:
+                        self._sleep(.08)
+                        polled = self.sample(reward)
+                        if polled.page == prompt:
+                            return polled
+                        if polled.page != "reward_scan":
+                            break
+                    view = polled
                 else:
-                    # No artificial sweep limit.  Keep sweeping the real 360°
-                    # view until the guided reward marker enters the frame.
+                    # Either no crest is visible or only the behind/overshot
+                    # side form is left.  Never walk in this state; search in
+                    # place with visible progress and a hard limit.
                     last_side = None
                     turn_level = 0
+                    if scan_turns >= _REWARD_SEARCH_TURNS:
+                        reason = "领奖标记仍在身后" if crest_only else "未找到领奖标记或交互提示"
+                        raise RuntimeError(
+                            f"已转动视角寻找 {scan_turns} 步，{reason}，停止操作"
+                        )
+                    if turns_made >= _REWARD_TURN_LIMIT:
+                        raise RuntimeError(
+                            f"历练领奖视角调整超过 {_REWARD_TURN_LIMIT} 步仍未确认交互提示，停止操作"
+                        )
+                    scan_turns += 1
+                    turns_made += 1
                     self._turn("right")
+                    last_action = "scan"
+                    note = "，仅见无距离读数的背向标记" if crest_only else ""
+                    report(
+                        f"未看到可交互的领奖标记{note}，向右转动视角寻找"
+                        f"（第 {scan_turns}/{_REWARD_SEARCH_TURNS} 步，"
+                        f"本步转动 {abs(_TURN_STEPS['right'])} 像素）"
+                    )
             elif reward and view.page in _TURNS:
-                spotted = True
-                blind_moves = 0
+                walk_streak = 0
+                scan_turns = 0
                 direction = _TURNS[view.page]
                 side = direction.split("_", 1)[0]
                 near_centre = direction.endswith("_small")
+                dx = getattr(view, "reward_dx", None)
                 if last_side is None:
-                    turn_level = 1 if near_centre else 0
+                    if dx is not None:
+                        turn_level = 0 if abs(dx) >= 340 else (1 if abs(dx) >= 150 else 2)
+                    else:
+                        turn_level = 1 if near_centre else 0
                 else:
                     if side != last_side:
                         # Crossing the marker switches to a medium correction.
@@ -882,12 +967,19 @@ class TrainingFlow:
                         turn_level = max(turn_level, 1)
                 suffix = ("", "_small", "_fine")[turn_level]
                 command = side + suffix
+                if turns_made >= _REWARD_TURN_LIMIT:
+                    raise RuntimeError(
+                        f"历练领奖视角调整超过 {_REWARD_TURN_LIMIT} 步仍未确认交互提示，停止操作"
+                    )
                 self._turn(command)
-                reporter = getattr(self.task, "info_set", None)
-                if callable(reporter):
-                    label = "右" if side == "right" else "左"
-                    reporter("历练导航", f"领奖目标在{label}侧，本步转动 {abs(_TURN_STEPS[command])} 像素")
+                turns_made += 1
+                label = "右" if side == "right" else "左"
+                offset = f"，偏差 {dx:+d}px" if dx is not None else ""
+                report(
+                    f"领奖目标在{label}侧{offset}，本步转动 {abs(_TURN_STEPS[command])} 像素"
+                )
                 last_side = side
+                last_action = "turn"
             else:
                 break
             self._sleep(.06)
@@ -906,6 +998,7 @@ class TrainingFlow:
         deadline = self.clock() + self.combat_timeout
         policy = CombatPolicy()
         hold = AttackHold(self._mouse_down, self._mouse_up, clock=self.clock)
+        unregister_pause = register_pause_listener(self.task, hold.release)
         combat_guard = getattr(self, "combat_guard", None)
         interaction = getattr(
             getattr(self.task, "executor", None), "interaction", None
@@ -975,6 +1068,7 @@ class TrainingFlow:
                     self._sleep(.03)
                 raise RuntimeError("历练战斗未在限时内结束；已释放攻击输入")
         finally:
+            unregister_pause()
             hold.release()
 
     def enter_and_reach_claim(self, list_view, *, limit, baseline, combat_timeout=270.0):
@@ -1017,6 +1111,10 @@ class TrainingFlow:
             view = self.wait({"battle"}, 32, reason="入场后未确认限时战斗")
         if view.page != "battle":
             raise RuntimeError("未确认限时战斗")
+        return self._reach_claim_after_battle(baseline)
+
+    def _reach_claim_after_battle(self, baseline):
+        """Finish this fight and return the verified reward page or result."""
         view = self._fight()
         if view.page in ("result", "single", "double"):
             return view, baseline
@@ -1026,6 +1124,30 @@ class TrainingFlow:
         self.send(view, reward=True)
         view = self.wait({"single", "double"}, 10, reason="未确认历练奖励倍率页面", reward=True)
         return view, baseline
+
+    def retry_and_reach_claim(self, result, *, limit, baseline, combat_timeout=270.0):
+        """Use the result page's own retry action for the next planned run.
+
+        This path never opens the training list or repeats fast travel.  The
+        click is sent once against a fresh result page; the following fight
+        uses the same reward verification as a run entered from the menu.
+        """
+        if result.page != "result" or not _energy_not_lower(limit, baseline):
+            raise TrainingSkip("未确认领奖后的精力预算，未点击再来一次")
+        self.combat_timeout = float(combat_timeout)
+        self.guard()
+        fresh = self.sample(reward=False)
+        if not _same_view(result, fresh):
+            raise RuntimeError("结算页或奖励倍率已变化，未点击再来一次")
+        if fresh.page != "result" or not fresh.retry:
+            raise RuntimeError("未确认结算页的再来一次按钮，未重复挑战")
+        # The game starts another attempt directly from this button.  No exit,
+        # F2, list selection or travel action is sent between these battles.
+        self._click(fresh.retry)
+        self._sleep(.06)
+        view = self.wait(
+            {"battle"}, 32, reason="点击再来一次后未确认新的限时战斗，未重复点击")
+        return self._reach_claim_after_battle(baseline)
 
     def choose_rate(self, claim_view, desired, *, baseline):
         if not _energy_not_lower(baseline, claim_view.energy):

@@ -11,7 +11,6 @@ button), and :class:`TrainingBudget` decides single/double rewards and when to
 stop.  No stamina refill, team change or weekly-boss flow is performed.
 """
 from dataclasses import dataclass, field
-import time
 
 from src.action_gateway import ActionDenied
 from src.daily_rewards import DailyRewardsRunner, RewardsError, RewardsReport
@@ -74,7 +73,7 @@ class TrainingRunner(DailyRewardsRunner):
         self._started_input = False
         self.flow = TrainingFlow(
             task, session, dungeon, self._check,
-            combat_guard=self._combat_guard, clock=time.monotonic,
+            combat_guard=self._combat_guard, clock=self._clock,
         )
 
     def _combat_guard(self, *, owned_controls=()):
@@ -101,13 +100,15 @@ class TrainingRunner(DailyRewardsRunner):
         return self.report
 
     def _settle_receipt(self, charge, available_before_claim):
-        receipt = TrainingReceipt(points=charge.points, runs=charge.runs)
+        receipt = TrainingReceipt(points=charge.points, runs=charge.runs, doubled=charge.doubled)
         try:
             stored = None
             if self.gateway is not None:
                 stored = self.gateway.confirm(
-                    {"points": receipt.points, "runs": receipt.runs},
-                    note=f"Training receipt {receipt.points} stamina, {receipt.runs} run(s)")
+                    {"points": receipt.points, "runs": receipt.runs,
+                     "doubled": receipt.doubled},
+                    note=f"Training receipt {receipt.points} stamina, {receipt.runs} run(s)"
+                         + (", doubled" if receipt.doubled else ""))
             if isinstance(stored, str):
                 raise OSError(stored)
             self.report.claim_confirmed = True
@@ -121,15 +122,23 @@ class TrainingRunner(DailyRewardsRunner):
         self.report.confirmed_runs = self.budget.confirmed_runs
         self.report.confirmed_points = self.budget.confirmed_points
         self._note(
-            f"Training · receipt verified: {receipt.runs} run(s), {receipt.points} stamina; "
+            f"Training · receipt verified: {receipt.runs} run(s), {receipt.points} stamina"
+            f"{' (2x)' if receipt.doubled else ''}; "
             f"total {self.budget.confirmed_runs} run(s)")
         return available_before_claim - charge.points
 
-    def _claim_once(self, list_view, charge, baseline):
-        desired = "double" if charge.runs == 2 else "single"
-        claim, base = self.flow.enter_and_reach_claim(
-            list_view, limit=charge.points, baseline=baseline,
-            combat_timeout=self.combat_timeout)
+    def _claim_once(self, list_view, charge, baseline, *, retry_from=None):
+        desired = "double" if charge.doubled else "single"
+        if retry_from is None:
+            claim, base = self.flow.enter_and_reach_claim(
+                list_view, limit=charge.points, baseline=baseline,
+                combat_timeout=self.combat_timeout)
+        else:
+            # The previous receipt is already settled.  Continue through the
+            # game's own result-page button, not another list/fast-travel pass.
+            claim, base = self.flow.retry_and_reach_claim(
+                retry_from, limit=charge.points, baseline=baseline,
+                combat_timeout=self.combat_timeout)
         self._started_input = True
         self.report.started_battles += 1
         if claim.page in ("result", "single", "double") and claim.page != desired and base == baseline:
@@ -153,9 +162,13 @@ class TrainingRunner(DailyRewardsRunner):
                 verified_energy = verified.energy
                 if self.gateway is not None:
                     self.gateway.arm(
-                        "training", f"{charge.runs} run(s), {charge.points} stamina",
+                        "training", f"{charge.runs} run(s), {charge.points} stamina"
+                        + (" (2x)" if charge.doubled else ""),
                         available=verified_energy, points=charge.points, runs=charge.runs)
-                self._active_claim = {"section": "training", "label": f"{charge.runs} run(s)"}
+                self._active_claim = {
+                    "section": "training",
+                    "label": f"{charge.runs} run(s)" + (" (2x)" if charge.doubled else ""),
+                }
 
             self.flow.confirm_claim(claim, on_verified=authorize)
         except ActionDenied as denied:
@@ -188,6 +201,9 @@ class TrainingRunner(DailyRewardsRunner):
             raise RewardsError(
                 "领奖前未完成精力复核，不记录领奖回执。", code="training_claim_recheck")
         available_after = self._settle_receipt(charge, verified_energy)
+        return available_after, result
+
+    def _exit_result(self, result):
         end_view = self.flow.exit_result(result)
         # A transient entrance view proves the result card was left, but it is
         # not the world HUD promised by the report and by the daily pipeline.
@@ -196,7 +212,6 @@ class TrainingRunner(DailyRewardsRunner):
             raise RewardsError(
                 "领奖已核验，但退出结算后未确认回到世界主界面；停止继续操作。",
                 code="training_exit")
-        return available_after
 
     def run(self):
         self.report = TrainingReport(
@@ -209,17 +224,21 @@ class TrainingRunner(DailyRewardsRunner):
             return self._blocked_pending()
         error = None
         try:
+            self._check()
+            list_view = self.flow.goto_list()
+            baseline = list_view.energy
+            retry_from = None
             for _ in range(99):
                 self._check()
-                list_view = self.flow.goto_list()
-                baseline = list_view.energy
                 charge = self.budget.next_charge(baseline)
                 if charge is None:
+                    if retry_from is not None:
+                        self._exit_result(retry_from)
                     if not self.budget.finished(baseline):
                         raise RewardsError(
-                            f"Training target needs {self.budget.limit_runs} round(s), but only "
-                            f"{self.budget.confirmed_runs} can be completed with the remaining "
-                            "stamina and selected multiplier; stopped before another fight.",
+                            f"Training target not reached: {self.budget.confirmed_runs} of "
+                            f"{self.budget.limit_runs} run(s) verified; {baseline} stamina "
+                            "cannot pay the next selected bill; stopped before another fight.",
                             code="training_budget")
                     if self.budget.confirmed_runs == 0:
                         self.report.returned_home = True
@@ -229,21 +248,26 @@ class TrainingRunner(DailyRewardsRunner):
                     break
                 self._note(
                     f"Training · stamina {baseline}/240; planned {charge.runs} run(s), "
-                    f"cost {charge.points}")
+                    f"cost {charge.points}" + (" (2x)" if charge.doubled else ""))
                 try:
-                    available_after = self._claim_once(list_view, charge, baseline)
+                    available_after, result = self._claim_once(
+                        list_view, charge, baseline, retry_from=retry_from)
                 except TrainingSkip as exc:
                     self.budget.abandon_unconfirmed()
                     raise RewardsError(str(exc), code="training_skip") from exc
                 if self.budget.finished(available_after):
+                    self._exit_result(result)
                     break
                 if not self.budget.can_afford_next(available_after):
+                    self._exit_result(result)
                     raise RewardsError(
-                        f"Training target needs {self.budget.limit_runs} round(s), but only "
-                        f"{self.budget.confirmed_runs} can be completed with the remaining stamina "
-                        "and selected multiplier; stopped before the next fight.",
+                        f"Training target not reached: {self.budget.confirmed_runs} of "
+                        f"{self.budget.limit_runs} run(s) verified; {available_after} stamina "
+                        "cannot pay the next selected bill; stopped before the next fight.",
                         code="training_budget")
-                self._note("Training · starting the next planned run from a fresh menu check")
+                self._note("Training · using the result page's retry button for the next planned run")
+                retry_from = result
+                baseline = available_after
         except RewardsError as exc:
             error = exc
         except TrainingSkip as exc:

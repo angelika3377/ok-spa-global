@@ -1,5 +1,6 @@
 """A button held by the player delays the daily rewards instead of ending them."""
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
@@ -127,6 +128,23 @@ class TestPausedGame(unittest.TestCase):
         with self.assertRaises(RewardsError) as caught:
             self.runner(task)._capture()
         self.assertEqual(caught.exception.code, "capture")
+
+    def test_focus_pause_time_is_not_subtracted_twice(self):
+        from src.runtime_clock import ActiveClock
+        now = [100.0]
+        clock = ActiveClock(lambda: now[0])
+        task = SimpleNamespace(_automation_clock=clock, log_info=lambda text: None)
+
+        def sleep(seconds):
+            clock.pause()
+            now[0] += 60
+            clock.resume()
+            now[0] += seconds
+        task.sleep = sleep
+        session = TaskRewardsSession(task)
+        before = session.active_time()
+        session.sleep(1)
+        self.assertAlmostEqual(session.active_time() - before, 1)
 
 
 if __name__ == "__main__":

@@ -1,9 +1,6 @@
 name: MirrorChyan
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       tag:
@@ -13,20 +10,31 @@ on:
 
 jobs:
   mirrorchyan:
+    if: ${{ github.repository_owner == 'yiboTvT' }}
     runs-on: ubuntu-latest
-    # Skipped until a MirrorChyan resource id is configured in repository variables.
-    if: ${{ vars.MIRRORCHYAN_RID != '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: win
+            arch: x64
+            # The HTTP setup is the installer recommended to users: it needs no Git or pip.
+            filename: 'ok-spa-win32-Global-setup-*-http-update.exe'
+          # PyAppify uses the full ZIP for updates and omits arch.
+          - os: win
+            arch: ''
+            filename: 'ok-spa-win32-Global-full-*.zip'
     steps:
       - name: Upload release package to MirrorChyan
         uses: MirrorChyan/uploading-action@v1
         with:
           filetype: latest-release
-          filename: "ok-spa-win32-Global-full-*.zip"
-          mirrorchyan_rid: ${{ vars.MIRRORCHYAN_RID }}
-          tag: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-          os: ${{ vars.MIRRORCHYAN_OS || 'win' }}
-          arch: ${{ vars.MIRRORCHYAN_ARCH || 'x64' }}
-          owner: ${{ github.repository_owner }}
-          repo: ${{ github.event.repository.name }}
+          filename: ${{ matrix.filename }}
+          mirrorchyan_rid: yiboTvT_ok-spa
+          tag: ${{ inputs.tag }}
+          os: ${{ matrix.os }}
+          arch: ${{ matrix.arch }}
+          owner: yiboTvT
+          repo: ok-spa
           github_token: ${{ secrets.GITHUB_TOKEN }}
           upload_token: ${{ secrets.MirrorChyanUploadToken }}

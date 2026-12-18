@@ -102,6 +102,7 @@ class TestUpdateMirror(unittest.TestCase):
             edit = card.findChild(QLineEdit)
             self.assertIsNotNone(edit)
             self.assertEqual(edit.text(), 'https://gh-proxy.com/')
+            self.assertEqual(edit.toolTip(), um.mirror_tooltip())
             self.assertGreaterEqual(card.layout().itemAt(1).widget().layout().indexOf(edit), 0)
             edit.setText('https://m.example/')
             edit.editingFinished.emit()
@@ -111,6 +112,13 @@ class TestUpdateMirror(unittest.TestCase):
             update_card_module.UpdateCard.__init__ = original_init
             card.deleteLater()
             app.processEvents()
+
+    def test_mirror_tooltip_follows_simplified_chinese_ui(self):
+        with patch.object(um, '_uses_simplified_chinese_ui', return_value=True):
+            self.assertEqual(um.mirror_tooltip(), um.MIRROR_TOOLTIP)
+        with patch.object(um, '_uses_simplified_chinese_ui', return_value=False):
+            self.assertEqual(um.mirror_tooltip(), um.MIRROR_TOOLTIP_EN)
+            self.assertIn('Leave blank', um.mirror_tooltip())
 
     def test_installed_open_routes_release_index_through_mirror(self):
         from pyappify import package_range, package_update

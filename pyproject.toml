@@ -14,8 +14,8 @@ Source = "https://github.com/yiboTvT/ok-spa"
 [project.optional-dependencies]
 # ok-script 3 provides the Qt UI through ok-pyside-minimal.
 qt = [
-    "ok-script[adb,default,ocr,qt]==3.0.23",
-    "pyappify[standalone]>=1.0.28",
+    "ok-script[adb,default,ocr,qt]==3.0.27b7",
+    "pyappify[standalone]==1.0.29",
     "openvino-minimal",
     "ok-opencv-minimal",
 ]

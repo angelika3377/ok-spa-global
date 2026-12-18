@@ -47,7 +47,7 @@ def make_frame(cards):
     return frame
 
 
-def make_tray_frame(n, raised=()):
+def make_tray_frame(n, raised=(), ranks=None):
     """Build a partially overlapping hand using the real glyph templates.
 
     Unlike :func:`make_frame`, a card body only spans its visible top section
@@ -55,7 +55,7 @@ def make_tray_frame(n, raised=()):
     """
     frame = np.zeros((1080, 1920, 3), np.uint8)
     templates = recog.templates()
-    ranks = "KQJT986543"[:n]
+    ranks = ranks or "KQJT986543"[:n]
     pitch = min(110, 792 / (n - 1))
     for i, rank in enumerate(ranks):
         x, y = 518 + round(i * pitch), 809 - (60 if i in raised else 0)
@@ -277,6 +277,129 @@ class RecogDetectionTests(unittest.TestCase):
         self.assertEqual([card["card"] for card in hand], [r + "R" for r in "KQJT986543"])
         self.assertEqual([i for i, card in enumerate(hand) if card["selected"]], list(raised))
 
+    def test_eleven_and_twelve_card_trays_with_raised_selection(self):
+        ranks = "KQJT98765432A"
+        for n in (11, 12):
+            recog.LAST_N[0] = None
+            flat = make_tray_frame(n, ranks=ranks[:n])
+            before = recog.read_hand(flat)
+            self.assertEqual(len(before), n)
+            self.assertEqual([card["card"] for card in before], [r + "R" for r in ranks[:n]])
+            self.assertEqual(recog.LAST_N[0], n)
+            self.assertEqual([i for i, card in enumerate(before) if card["selected"]], [])
+            for raised in ((0, n - 1), (1, 5), (1, 2, 5, 9)):
+                with self.subTest(n=n, raised=raised):
+                    after = make_tray_frame(n, raised, ranks=ranks[:n])
+                    hand = recog.read_hand(after)
+                    self.assertEqual(len(hand), n)
+                    self.assertEqual([card["card"] for card in hand], [r + "R" for r in ranks[:n]])
+                    self.assertEqual([i for i, card in enumerate(hand) if card["selected"]], list(raised))
+                    # Checked against the pre-click hand and the frame, not the reader's flags.
+                    self.assertEqual(recog.checked_selection(after, hand, before), {i + 1 for i in raised})
+                    tampered = [dict(card, selected=not card["selected"]) for card in hand]
+                    self.assertEqual(recog.checked_selection(after, tampered, before), {i + 1 for i in raised})
+
+    def test_low_contrast_glyph_is_recovered_by_grayscale_fallback(self):
+        # Log pattern: the rank glyph is dim (all gray levels above the binary
+        # threshold) while the white card and coloured suit stay untouched.
+        # The old binary reader returned a blank glyph for all 13 ranks.
+        for rank in recog.RANKS:
+            with self.subTest(rank=rank):
+                recog.LAST_N[0] = None
+                frame = make_frame([(500, 800, rank, "R")])
+                crop = frame[806:846, 506:542].copy()
+                lit = crop[..., 0] > 127
+                crop[lit] = (205, 205, 205)
+                crop[~lit] = (132, 132, 132)
+                frame[806:846, 506:542] = crop
+                self.assertEqual(int(recog.glyph(frame, 500, 800).sum()), 0)
+                hand = recog.read_hand(frame)
+                self.assertEqual([card["card"] for card in hand], [rank + "R"])
+                self.assertGreaterEqual(hand[0]["rank_conf"], 0.8)
+                self.assertGreaterEqual(hand[0]["suit_conf"], 0.6)
+                self.assertFalse(hand[0]["selected"])
+
+    def test_whole_dim_tray_and_dim_raised_card_are_read(self):
+        ranks = "KQJT98765432A"
+        n = 11
+        pitch = min(recog.CW, 792 / (n - 1))
+
+        def dim_tray(raised):
+            frame = make_tray_frame(n, raised, ranks=ranks[:n])
+            for i in range(n):
+                x = 518 + round(i * pitch)
+                y = 809 - (60 if i in raised else 0)
+                crop = frame[y + 6:y + 46, x + 6:x + 42].copy()
+                lit = crop[..., 0] > 127
+                crop[lit] = (205, 205, 205)
+                crop[~lit] = (132, 132, 132)
+                frame[y + 6:y + 46, x + 6:x + 42] = crop
+            return frame
+
+        for raised in ((), (1, 5)):
+            with self.subTest(raised=raised):
+                recog.LAST_N[0] = None
+                flat = recog.read_hand(dim_tray(()))
+                self.assertEqual([card["card"] for card in flat], [r + "R" for r in ranks[:n]])
+                self.assertEqual(recog.LAST_N[0], n)
+                if not raised:
+                    continue
+                hand = recog.read_hand(dim_tray(raised))
+                self.assertEqual([card["card"] for card in hand], [r + "R" for r in ranks[:n]])
+                self.assertEqual([i for i, card in enumerate(hand) if card["selected"]], list(raised))
+                self.assertTrue(all(card["rank_conf"] >= 0.8 and card["suit_conf"] >= 0.6 for card in hand))
+
+    def test_featureless_or_noise_gray_never_becomes_confident(self):
+        tpls = recog.templates()
+        blank = np.zeros(recog.GLYPH, np.uint8)
+        for gray in (np.zeros(recog.GLYPH, np.uint8), np.full(recog.GLYPH, 180, np.uint8)):
+            rank, score = recog.rank(blank, tpls, gray)
+            self.assertLess(score, 0.8, (rank, score))
+        rng = np.random.RandomState(20261218)
+        for _ in range(5):
+            noise = rng.randint(0, 256, size=recog.GLYPH).astype(np.uint8)
+            _, score = recog.rank(blank, tpls, noise)
+            self.assertLess(score, 0.8)
+
+    def test_edge_selection_reads_lower_edges_and_rejects_ambiguity(self):
+        recog.LAST_N[0] = None
+        before = recog.read_hand(make_tray_frame(11, ranks="KQJT98765432A"[:11]))
+        after = make_tray_frame(11, (1, 5), ranks="KQJT98765432A"[:11])
+        self.assertEqual(recog.edge_selection(after, before), {2, 6})
+
+        already = [dict(card) for card in before]
+        already[0]["selected"] = True
+        self.assertIsNone(recog.edge_selection(after, already))
+
+        first = before[0]
+        band = after[first["y"] + 56:first["y"] + 64, first["x"] - 10:first["x"] + 20]
+        band[4:] = 0  # half white / half table: card may still be moving
+        self.assertIsNone(recog.edge_selection(after, before))
+
+        self.assertIsNone(recog.edge_selection(after, [dict(before[0], y=1070)]))
+
+    def test_checked_selection_handles_lost_layout_and_tight_tray(self):
+        recog.LAST_N[0] = None
+        before = recog.read_hand(make_tray_frame(11, ranks="KQJT98765432A"[:11]))
+        raised = (1, 5)
+        after = make_tray_frame(11, raised, ranks="KQJT98765432A"[:11])
+        current = recog.read_hand(after)
+        self.assertEqual(recog.checked_selection(after, current, before), {2, 6})
+        with mock.patch.object(recog, "_checked_selection", return_value=None):
+            self.assertEqual(recog.checked_selection(after, current, before), {2, 6})
+            tampered = [dict(card) for card in current]
+            tampered[1]["selected"] = False
+            self.assertIsNone(recog.checked_selection(after, tampered, before))
+
+        # With no confirmed prior hand, or one that already shows a raised
+        # card, selection cannot be checked and must stay unconfirmed.
+        self.assertIsNone(recog.checked_selection(after, current, []))
+        already = [dict(card) for card in before]
+        already[0]["selected"] = True
+        self.assertIsNone(recog.checked_selection(after, current, already))
+        # Layout loss falls back to the independently checked edge strips.
+        self.assertEqual(recog.checked_selection(after, [], before), {2, 6})
+
     def test_cut_glyph_drops_entire_hand(self):
         frame = np.zeros((1080, 1920, 3), np.uint8)
         with mock.patch.object(recog, "cards", return_value=[(500, 800), (610, 1060)]):
@@ -296,6 +419,31 @@ class RecogDetectionTests(unittest.TestCase):
                 self.assertEqual(recog.read_hand(frame), [])
 
 
+class TemplateCacheTests(unittest.TestCase):
+    def setUp(self):
+        recog._templates_at.cache_clear()
+
+    def tearDown(self):
+        recog._templates_at.cache_clear()
+
+    def test_valid_templates_are_decoded_only_once_per_process(self):
+        first = recog.templates()
+        second = recog.templates()
+        self.assertIs(first, second)
+        self.assertEqual(set(first), set(recog.RANKS))
+        info = recog._templates_at.cache_info()
+        self.assertEqual((info.hits, info.misses), (1, 1))
+
+    def test_invalid_template_folder_is_never_cached(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(recog, "TPL", folder):
+            for _ in range(2):
+                with self.assertRaises(SystemExit):
+                    recog.templates()
+            info = recog._templates_at.cache_info()
+            self.assertEqual((info.hits, info.currsize), (0, 0))
+            self.assertEqual(info.misses, 2)
+
+
 class RecogImportHygieneTests(unittest.TestCase):
     def test_source_imports_only_os_cv2_numpy(self):
         source = Path(recog.__file__).read_text(encoding="utf-8")
@@ -306,7 +454,7 @@ class RecogImportHygieneTests(unittest.TestCase):
                 imported.update(alias.name.split(".")[0] for alias in node.names)
             elif isinstance(node, ast.ImportFrom):
                 imported.add((node.module or "").split(".")[0])
-        self.assertEqual(imported, {"os", "cv2", "numpy"})
+        self.assertEqual(imported, {"os", "functools", "cv2", "numpy"})
         for forbidden in ("silverpalace-auto-ref", "AppData", "os.makedirs",
                           "cv2.imwrite", "sys.path", "__main__"):
             self.assertNotIn(forbidden, source)

@@ -418,7 +418,8 @@ class DailyTasksPage(CustomTab):
             if read_only and self._effective_steps():
                 run_tip = _tr(
                     "只读模式只会核对城市地产；请先开启城市地产，或关闭只读选项。",
-                    "Read Only only checks City Estate. Turn it on, or switch off Read Only.",
+                    "Read Only checks only the City Estate step. Turn that step on, or "
+                    "switch off Read Only.",
                 )
             else:
                 run_tip = _tr("没有启用的步骤。打开至少一个开关后再运行。",

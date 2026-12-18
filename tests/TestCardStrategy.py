@@ -83,14 +83,30 @@ class StrategyTests(unittest.TestCase):
 
     def test_stage_four(self):
         self.state.update(cur_round="3/14", knowers=[], disc=2, plays=4)
+        desc = "若打出的传闻只有2张参与计分+15可信度"
         offers = [dict(t=name, cx=x, cy=y) for name, x, y in [
             ("二进之冠", 1186, 309), ("溢流", 646, 531), ("升格", 1186, 531)]]
+        # The offer's description must confirm the name line before it is buyable.
+        offers.append(dict(t=desc, cx=1200, cy=350))
         rows = market.offers(self.state, offers)
         self.assertEqual([r[1] for r in rows], ["二进之冠"])
         cards = "AR AF KM KR QM 6S 5R 5F".split()
         self.assertEqual(strategy.plan(cards, self.state, 1100)[0], "discard")
         self.state["knowers"].append(rows[0][-1])
         self.assertEqual(strategy.plan(cards, self.state, 1100)[2]["分数"], 884)
+
+    def test_offer_is_bought_as_the_name_confirmed_by_its_description(self):
+        self.state.update(cur_round="3/14", knowers=[], disc=2, plays=4)
+        title = dict(t="双射之冠", cx=1186, cy=309)
+        confirmed = market.offers(self.state, [
+            title,
+            dict(t="打出的传闻包含成对类型+8可信度", cx=1200, cy=350),
+        ])
+        self.assertEqual([r[1] for r in confirmed], ["双子之冠"])
+        self.assertEqual(confirmed[0][-1]["name"], "双子之冠")
+        for description in ([], [dict(t="秘密线索数量加倍，最高20", cx=1200, cy=350)]):
+            with self.subTest(description=description):
+                self.assertEqual(market.offers(self.state, [title, *description]), [])
 
     def test_round_seven_modifier_order(self):
         self.state['knowers'] = [dict(id='named', name=n) for n in ('上流阶层', '加冕', '饱和集', '首秀')]

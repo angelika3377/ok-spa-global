@@ -93,8 +93,8 @@ class DailyTrainingOptions(QWidget):
         form.addRow(_tr("战斗超时（秒）", "Combat timeout (s)"), self.timeout_input)
 
         self.note = Label(
-            _tr("关闭只读预览后，将按所选副本、模式和倍率真实消耗体力并领取奖励。",
-                "After Read-only preview is switched off, uses stamina and claims rewards for this dungeon, mode and multiplier."),
+            _tr("实际运行将按所选副本、模式和倍率消耗体力并领取奖励；只读预览不执行历练。",
+                "A real run uses stamina and claims rewards for the selected dungeon, mode and multiplier; Read-only preview skips training."),
             "secondary", self, word_wrap=True,
         )
         form.addRow("", self.note)
@@ -150,6 +150,11 @@ class DailyTrainingOptions(QWidget):
             self.runs_input.setEnabled(self._editing and fixed)
             self.multiplier_combo.setEnabled(self._editing)
             self.timeout_input.setEnabled(self._editing)
+            self.note.setText(_tr(
+                "实际运行将按所选副本、模式和倍率消耗体力并领取奖励；只读预览不执行历练。",
+                "A real run uses stamina and claims rewards for the selected dungeon, "
+                "mode and multiplier; Read-only preview skips training.",
+            ))
         finally:
             self._loading = False
 

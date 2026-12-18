@@ -25,18 +25,19 @@ class AutoCardGameTask(ForegroundGuard, MyBaseTask):
             "Automatically plays the Redvine card campaign: recognises your own hand, "
             "chooses plays and discards, shops, retries losses and advances characters "
             "and difficulties until all are cleared. Foreground only; Simplified Chinese "
-            "UI with a 16:9 game client. Reward claims spend 5 stamina each and are "
-            "opt-in. Refill or supplement prompts are always cancelled and stop the task; "
-            "never selects End of Redvine."
+            "UI with a 16:9 game client. Reward claims cost 5 travel passes each and "
+            "are opt-in. Stamina or travel-pass refill/supplement prompts are always "
+            "cancelled and stop the task; never selects End of Redvine."
         )
         self.default_config.update({
             "Claim Rewards": False,
         })
         self.config_description.update({
             "Claim Rewards": (
-                "After a win, click 结算 → 继续 → 领取奖励 instead of 跳过. Each claim spends "
-                "5 stamina (行程); disabled by default, so rewards are skipped and no stamina "
-                "is spent. Any refill, supplement or purchase prompt is always cancelled."
+                "After a win, click 结算 → 继续 → 领取奖励 instead of 跳过. Each claim costs "
+                "5 travel passes; disabled by default, so rewards are skipped and no travel "
+                "passes are spent. Any stamina or travel-pass refill/supplement prompt, or "
+                "purchase prompt, is always cancelled."
             ),
         })
 

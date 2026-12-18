@@ -30,7 +30,9 @@ class AutoDodgeTask(ForegroundGuard, GameTriggerTask):
             "and the held light attack is chained back after the dodge key press."
         )
         self.trigger_branch = "Combat Assist"
-        self.trigger_interval = 0.12
+        # Prompts can be visible only briefly: poll at 25 Hz; the old 0.12 s
+        # interval added up to ~120 ms of avoidable detection lag.
+        self.trigger_interval = 0.04
         self._last_press_at = 0.0
         self.default_config.update({
             "_enabled": True,

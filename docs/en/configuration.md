@@ -48,6 +48,18 @@ ok-spa reads task progress from screen recognition and uses real foreground mous
 
 Auto Battle, Auto Resolve, and Auto Dodge also require the matching assistance options enabled in the game. See [Combat Assistance](tasks.md#combat-assistance).
 
+### Screen capture problems
+
+ok-spa automatically checks the screen-capture methods supported by the system at startup; manual configuration is usually unnecessary. If frames stop updating or tasks cannot recognize the screen, first make sure the game window is displayed normally, not minimized or fully covered, and running in a normal interactive Windows desktop session. When reporting a problem, include your Windows version, game window mode, and the capture information from the log.
+
+See [Development and Release](development.md#screen-capture-compatibility) for screen-capture backend and compatibility details.
+
+## Administrator mode
+
+A pill in the middle of the title bar shows the current Windows privilege level of ok-spa. Green **Administrator mode** means the app is running as administrator. Orange **Not running as administrator** means it has ordinary rights, and a **Restart as administrator** button is shown beside the status.
+
+Choosing **Restart as administrator** opens the Windows User Account Control (UAC) confirmation. After approval, ok-spa starts a new elevated instance and automatically closes the old window. Cancelling UAC leaves the current instance running and makes the button available again. If Windows cannot start the elevated process, the current window stays open and a notification shows the error code and what to do next. This action restarts ok-spa only and does not close the game.
+
 ## Interface and task icons
 
 When the interface language is Simplified Chinese, the Settings page and the headings, groups, buttons, field help, and dropdown choices on Basic Options, Game Launch, App Launcher, and Notification are also shown in Chinese. Configuration keys, stored values, and logs remain in English, so existing configurations need no migration.
@@ -66,6 +78,17 @@ Task settings and grouped settings sections show Reset only after their values d
 
 The Notification page groups delivery providers into separate cards: system tray, Bark, Discord, Telegram, WeCom, QQ Bot, PushPlus, SMTP email, and the unstable QQ / WeChat desktop clients. Each channel keeps its own master switch, and its detail fields appear only after it is enabled. Grouping changes only the presentation; configuration keys and delivery behavior stay the same.
 
+## Screenshot and notification privacy mask
+
+The **Screenshot Privacy** section on the Settings page controls images saved or sent outside the game-recognition path. `Mask Private Info in Screenshots` is on by default and masks the top bar (nickname/currency), bottom-right UID/watermark, and bottom-left chat panel; adjust them with `Screenshot Privacy Regions`, which can also add the top-left minimap. Masking uses a mosaic and never changes the original frame used for game recognition.
+
+- Masked: automatic screenshots saved by ok-script, click screenshots, manual captures, MCP screenshots, and copies of images sent by task notifications to configured channels. Changes take effect on the next save or send without a restart.
+- Not masked: the original live recognition frame in memory, template images and annotations produced by template capture, run logs, event logs, JSON reports, and screenshots you save separately with other tools. Do not disable protection to capture recognition templates and then publish the unmasked templates or originals in a public issue.
+- With the master switch off or no regions selected, newly saved or sent images remain unmasked. Missing or corrupt settings conservatively fall back to masking on with the default regions; if you deliberately turned the master switch off, it is not turned back on automatically.
+- The offline screenshot diagnosis tool has its own mask arguments (masking only `uid` by default) and is separate from this global setting; see [Development and Release](development.md#offline-screenshot-diagnosis).
+
+The mosaic covers only preset regions; unusual resolutions, custom layouts, or cropped images can still contain other private information. Review screenshots, logs, and reports manually before posting them, and do not rely on automatic masking alone.
+
 ## Templates and groups
 
 The Templates page organizes screenshots by the UI they represent. A group bar at the top helps manage multiple samples:
@@ -79,11 +102,17 @@ The group filter and the create, rename, delete, and move actions share the page
 
 ## Updates
 
-Use **About → App update** to check for and download a new version. Only standalone release packages support in-app updates; a source checkout never updates itself.
+When installing from Releases, use the setup whose filename includes `-http-update`. It fetches runtime dependencies and package updates over HTTP and does not require Git on your computer; the original setup installer still uses a Git source. The two installers have different shortcuts and uninstall entries, so install them in separate folders and do not overwrite one with the other. The full ZIP remains a portable archive. Source checkouts never apply these package updates.
+
+Use **About → App update** to check for and download a new version, and choose GitHub or MirrorChyan as the update source. For MirrorChyan downloads, enter your CDK on the About page. Only standalone release packages can download and apply release packages; a source checkout never updates itself.
+
+In a source checkout, **About → App update** exposes the same update-source picker, MirrorChyan CDK validation, and version check as a release package, so developers can switch between GitHub and MirrorChyan and reproduce reported problems. Only inspection and settings are shared: actual source upgrades still use the checkout's Git update flow and never download or apply release-package ZIPs. Source runs store their choice and CDK separately in `configs/dev_update_source.json` without changing release-package settings; the CDK is used only for local validation and downloads, so never commit or share that file.
+
+When GitHub is selected, the About page hides the MirrorChyan CD-KEY field and its Save and Buy buttons; they reappear when you switch back to MirrorChyan. Hiding them does not delete a saved CD-KEY.
 
 When the release provides an incremental patch matching the installed version, the app downloads that patch first and replaces only added or changed files. Files removed by the new version are cleaned up automatically; user configuration and logs are left untouched. If no patch matches, the patch fails verification, or it is not smaller than the full archive, the updater falls back to ranged or full downloads automatically.
 
-If downloads from GitHub are slow, open **GitHub Mirror** and enter either a mirror prefix such as `https://gh-proxy.com/` or a full URL template containing `{url}`. Leave it blank to connect to GitHub directly. The mirror is used only to download update files; checking the version list still contacts `api.github.com`. Use only mirrors you trust.
+If downloads from GitHub are slow, open **GitHub Mirror** and enter either a mirror prefix such as `https://gh-proxy.com/` or a full URL template containing `{url}`. Leave it blank to connect to GitHub directly. The mirror applies only to GitHub downloads, not MirrorChyan. Checking the GitHub version list still contacts `api.github.com`; use only mirrors you trust. Checking a MirrorChyan version needs no CDK and does not use any of its daily downloads. Release notes come from MirrorChyan as returned; its version endpoint without a CDK currently may return only a placeholder.
 
 ## Local data
 

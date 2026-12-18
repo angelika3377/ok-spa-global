@@ -2,7 +2,7 @@ import unittest
 from dataclasses import replace
 
 from src.estate import (CITY, ESC, ESTATE, HOME, INCOME, MENU, EstateAction,
-                        EstateReading, EstateRun, EstateView, delta)
+                        EstateReading, EstateRun, EstateSession, EstateView, delta)
 
 
 def read(page, buttons=None, **values):
@@ -122,6 +122,54 @@ class TestEstateRun(unittest.TestCase):
         self.assertEqual(driver.tick(read(CITY, {"地产": (500, 580)})).target, "地产")
         driver.tick(READY)
         self.assertIsNotNone(driver.tick(READY))
+
+    def test_stable_ready_tolerates_ticking_numbers_but_not_incomplete_frames(self):
+        session = EstateSession()
+        view = READY.view
+        self.assertFalse(session.feed(view, 0.0))
+        ticking = replace(view, amount=(35, 0), balance=(91, 40))
+        self.assertTrue(session.feed(ticking, 1.0))
+
+        partial = replace(view, amount=(None, 0))
+        self.assertFalse(session.feed(partial, 2.0))
+        self.assertFalse(session.feed(replace(view, amount=(36, 0)), 3.0))
+        self.assertTrue(session.feed(replace(view, amount=(37, 0)), 4.0))
+
+        changed_rate = replace(view, rate=(2, 0))
+        self.assertFalse(session.feed(changed_rate, 5.0))
+        self.assertFalse(session.feed(view, 6.0))
+        self.assertTrue(session.feed(ticking, 7.0))
+
+    def test_tick_accepts_ready_income_whose_amount_ticked_up(self):
+        driver = Driver(self, read_only=False)
+        driver.assert_action(driver.stable(read(HOME)), "key", ESC, HOME)
+        driver.assert_action(driver.stable(read(MENU, {"城中动向": (400, 587)})),
+                             "click", "城中动向", MENU)
+        driver.assert_action(driver.stable(read(CITY, {"地产": (500, 580)})),
+                             "click", "地产", CITY)
+
+        self.assertIsNone(driver.tick(READY))
+        newer = replace(READY, view=replace(READY.view, amount=(34, 0), balance=(91, 40)))
+        action = driver.tick(newer)
+        self.assertEqual((action.kind, action.target, action.point), ("click", INCOME, (370, 116)))
+        self.assertEqual(driver.run.before, newer.view)
+
+    def test_incomplete_ready_frame_does_not_end_the_run(self):
+        driver = Driver(self, read_only=False)
+        driver.assert_action(driver.stable(read(HOME)), "key", ESC, HOME)
+        driver.assert_action(driver.stable(read(MENU, {"城中动向": (400, 587)})),
+                             "click", "城中动向", MENU)
+        driver.assert_action(driver.stable(read(CITY, {"地产": (500, 580)})),
+                             "click", "地产", CITY)
+        self.assertIsNone(driver.tick(READY))
+
+        partial = replace(READY, view=replace(READY.view, amount=(None, 0)))
+        self.assertIsNone(driver.tick(partial))
+        self.assertFalse(driver.run.finished)
+        self.assertIsNone(driver.tick(replace(READY, view=replace(READY.view, amount=(35, 0)))))
+        action = driver.tick(replace(READY, view=replace(READY.view, amount=(36, 0))))
+        self.assertEqual((action.kind, action.target), ("click", INCOME))
+        self.assertEqual(driver.run.outcome, None)
 
     def test_skip_on_cooldown_leaves_without_claim_and_returns(self):
         driver = Driver(self, read_only=False)

@@ -13,7 +13,7 @@ Start the task from the open world or main menu and it navigates to the Coffee W
 
 ## Automatic navigation
 
-- When started in the open world, the task opens the main menu, City Trends, and the activity hub as confirmed by the screen, selects Coffee Workshop, fast-travels, and walks up to the counter. It presses `F` to enter only after the entrance prompt is confirmed on two consecutive frames.
+- When started in the open world, the task opens the main menu, City Trends, and the activity hub as confirmed by the screen, selects Coffee Workshop, fast-travels, and walks up to the counter. Walking holds `W` for tiered durations of 0.12, 0.22, and 0.36 seconds: it starts with two short steps, then lengthens by one tier after every two steps while the target stays visible. Every release is followed by fresh recognition, walking stops as soon as the interaction prompt is confirmed, and losing the target or taking another action resets to the shortest tier. It presses `F` to enter only after the entrance prompt is confirmed on two consecutive frames.
 - If the task starts on the Coffee Workshop service screen, it begins directly without sending navigation input or resetting the current service state.
 - Every click or key press checks that the current page and next step match a known transition. Navigation stops and reports the reason if the page is unrecognized, the entrance prompt does not appear, templates are incomplete, the step or time limit is reached, or three `F` presses at the entrance get no response. It does not click blindly.
 - Navigation only reaches the entrance. It never buys or refills stamina and does not change the selected `Mode`.
@@ -35,6 +35,7 @@ In every mode, the task never clicks to buy stamina, refill stamina, or exchange
 - Recognizes the Coffee Workshop menu, customer orders, drink recipes, service progress, settlement, and reward screens.
 - Prepares and delivers drinks according to orders, including heat, milk-foam, and similar minigames that normally require manual input.
 - Claims available rewards after a round and decides whether to continue based on the selected mode.
+- Uses a shorter main-loop poll and shorter step-specific settling pauses for cup selection, preparation, the next round, starting, and reward screens instead of a fixed several-second wait after clicking Start. Within one captured frame each template is matched at most once, and every new capture discards those results, so a hit from the previous frame is never reused as confirmation for the current one. It still stops when a start transition times out, actions keep getting no response, or a screen cannot be confirmed.
 - Releases any keys held by the task, such as Space during a long-press minigame, when execution is paused or stopped, the game window becomes invalid, the input safety check fails, or the picture stops updating.
 
 ## When the task stops

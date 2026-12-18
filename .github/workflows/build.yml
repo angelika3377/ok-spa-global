@@ -6,6 +6,7 @@ on:
       - 'v*'
 
 permissions:
+  actions: write
   contents: write
 
 jobs:
@@ -29,7 +30,7 @@ jobs:
         run: python -m pip install --index-url https://pypi.org/simple/ --no-deps --upgrade -r requirements.txt
 
       - name: Install test tooling
-        run: python -m pip install --index-url https://pypi.org/simple/ --no-deps --upgrade polib==1.2.0
+        run: python -m pip install --index-url https://pypi.org/simple/ --no-deps --upgrade polib==1.2.0 PyYAML==6.0.3
 
       - name: Run unit tests
         run: python run_tests.py
@@ -57,11 +58,17 @@ jobs:
 
       - name: Build with PyAppify Action
         id: build-app
-        uses: ok-oldking/pyappify-action@4e13bc711c069890e776a507e4c6a52cbb36820f
+        uses: ok-oldking/pyappify-action@b5cdc88a19d855e43e60810f1d93e1638f991323
         with:
-          use_git_url: false
+          version: v2.0.1
+          # Keep version discovery working for setup installs and packaged launchers.
+          use_git_url: true
           add_version_name: true
+          build_setup: true
           package_update: true
+
+      - name: Verify Git and HTTP setup packages
+        run: python test_http_setup.py pyappify_dist
 
       - name: Build incremental update packages
         if: startsWith(github.ref, 'refs/tags/')
@@ -83,19 +90,38 @@ jobs:
           # 每条更新公告都必须以下载指引开头；修改说明时不要删除这一段。
           body: |
             > [!IMPORTANT]
-            > **下载指引**：Windows 用户请下载发布页的 **`*-full-*.zip`** 全量包，完整解压到单独文件夹后运行目录内的启动脚本（内嵌 Python 3.12 与依赖，免安装）。
+            > **下载指引**：Windows 用户推荐下载 **`*-setup-*-http-update.exe`**：安装后通过 ZIP 更新，无需 Git 或 pip。也可下载原版 **`*-setup-*.exe`**（使用 Git 和 pip 更新）或 **`*-full-*.zip`** 便携包（完整解压到单独文件夹后运行目录内的启动脚本，内嵌 Python 3.12 与依赖，免安装）。
+            > **HTTP 安装版与原版安装版**请分别安装到独立目录，不要相互覆盖；两者各自使用独立的卸载入口。
             > **`*-update.json`** 仅用于客户端自动更新，请勿手动下载覆盖。
             > **自动更新**：客户端会优先下载与当前版本匹配的 `*-patch-*.zip` 增量补丁包，只替换发生变化的文件；没有匹配补丁或补丁校验失败时会自动回退到按需或全量更新。补丁包仅供客户端使用，请勿手动解压覆盖。
             > 交流 QQ 群：**230128311**
 
             ### ✨ 新功能
 
-            - **日常任务页接入「自动历练」**：新增第七个默认关闭的步骤。选中后可在右侧配置副本分类、具体副本、运行模式、固定轮数、领奖倍率与战斗超时，并与其他步骤一样拖动或用上下按钮调整顺序。页面同时提供「只读预览（不领取）」开关：开启时只执行已开启的城市地产步骤，历练和奖励领取全部跳过；关闭后才会实际执行。已开启历练但尚未选好副本时，页面会明确提示并禁止启动，避免把未配置误当成已完成。
+            - **Mirror 酱更新源**：独立发布包现在同时支持 GitHub Releases 与 Mirror 酱，在「关于 → App update」中即可切换；选择 Mirror 酱下载时填写有效的 CDK。正常发布后，工作流会自动同步推荐给用户的 HTTP 安装版与应用内更新使用的全量包。
+            - **全新 HTTP 安装版**：推荐使用带 `-http-update` 的安装程序，安装后通过 HTTP 获取运行依赖和后续更新，无需另外安装 Git 或配置 pip。原有 Git 安装版和全量便携包继续提供，请将两种安装版安装到独立目录，不要互相覆盖。
+            - **截图隐私遮罩**：自动截图、点击截图、手动截图、MCP 截图和通知外发图片默认遮罩顶部栏、UID／水印与聊天框，可在设置中开关或调整区域；游戏识别仍使用未经修改的实时画面。日志和报告不会自动脱敏，分享前请自行检查。
+            - **更能适应日常使用**：标题栏显示当前是否以管理员身份运行，并提供「以管理员重启」；游戏失去焦点时自动暂停并释放正按住的键鼠，手动暂停则保持暂停，直到你主动恢复。
+            - **日常任务验证等级**：日常页会标明每一步的验证程度。仅有离线证据的步骤（自动历练、开幕签到、邮件一键领取）必须显式开启 `Allow Offline-Verified Actions` 才会实际输入；受阻或未登记证据的步骤始终拒绝执行，只读模式与领取守卫继续生效。
 
             ### 🚀 优化与修复
 
-            - **自动推进剧情兼容更多分辨率**：修复剧情点击坐标换算不正确的问题，在 1920×1080、1280×720 等常见 16:9 分辨率下，跳过、推进和确认按钮会落在正确的实际位置。每次前台剧情点击前还会唤醒游戏自动隐藏的鼠标指针，结束后恢复原指针位置，避免指针静止后首次点击无响应。
-            - **完善剧情跳过与确认**：开启「跳过剧情」后，首次点击跳过会进入至少等待 4 秒并完成必要确认观察的阶段，期间只接受真正的确认按钮，不再重复点击首次跳过。新增识别「剧情梗概」页：只有在标题或「继续观看」上下文明确、右下角出现唯一「跳过剧情」按钮且页面没有支付、购买或消耗等风险文案时才会自动确认，不会误点左侧「继续观看」或顶部提示。
-            - **恢复独立的「自动历练」手动入口**：现可与日常任务页的第七步同时使用，两者各自保存副本与运行配置、互不影响。独立入口没有只读模式，启动后会实际消耗体力并领取奖励；目前仍属实验性功能，请先核对配置并留意运行报告。
-            - **旧版日常配置平滑升级**：升级前保存的六步顺序保持不变，默认关闭的历练作为第一步加入，其他原有步骤的相对顺序不变。原「领取日常奖励」总开关的关闭状态继续只作用于原六步，不会意外开启历练或关闭的奖励步骤；升级后以七个独立开关为准。
+            - **自动历练连续作战**：确认上一轮领奖回执并核对预算后，直接点击结算页的「再来一次」，不再退出到列表或重新寻路。固定完成次数可填 1–99，每场领奖一次计 1 次，双倍领取不会降级为单倍；接近领奖点时按画面反馈分级调整前进时长。该任务目前仍只有离线验证，请先查看配置说明并在开启放行后留意运行报告。
+            - **咖啡工坊响应更快**：缩短轮询与分步稳定等待，同一帧复用匹配结果，新画面立即使缓存失效；自动靠近接待处时按目标是否持续可见分级调整 `W` 的按住时长，提示出现、目标丢失或切换动作时及时停止前进。
+            - **红藤卡牌识别与等待优化**：支持 11／12 张手牌及抬高选牌、选中状态校验，出牌、换页与商店操作改为按画面变化确认，减少机械等待；商店卡牌与拉格由名称和描述交叉确认。自动靠近入口时同样采用分级前进，并保留余额与手牌复核。
+            - **辅助战斗响应更快**：自动化解与自动闪避每 0.04 秒检查一次提示；自动化解改为直接在鼠标当前位置右键，不再先移向提示图标。
+            - **日常任务新增可选 OCR 章节**：「开幕签到」与「邮件一键领取」默认关闭，采用更严格的稳定读数、按钮状态与领取回执确认，尚需显式开启离线验证放行。日常步骤仍可独立开关、拖动排序，只读预览默认开启。
+            - **Windows 抓屏兼容性**：在 Windows 10 2004 及以上系统，若 WinRT 抓屏接口可用，会允许 ok-script 使用 WGC；旧系统或接口不可用时保留原有抓屏与回退路径，实际采用的后端仍由 ok-script 决定。
+
+            [已有 Mirror酱 CDK？前往 Mirror 酱 高速下载](https://mirrorchyan.com/zh/projects?rid=yiboTvT_ok-spa&source=ok-spa-release)
           files: pyappify_dist/*
+
+      - name: Trigger MirrorChyanUploading
+        if: github.repository_owner == 'yiboTvT'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          gh workflow run --repo "$GITHUB_REPOSITORY" mirrorchyan.yml -f tag="$RELEASE_TAG"
+          gh workflow run --repo "$GITHUB_REPOSITORY" mirrorchyan_release_note.yml -f tag="$RELEASE_TAG"

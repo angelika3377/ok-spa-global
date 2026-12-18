@@ -38,7 +38,15 @@ def _write_full(
     *,
     top: str = "ok-spa",
 ) -> dict[str, object]:
-    manifest = {"name": "ok-spa", "version": version, "files": _file_table(files)}
+    manifest = {
+        "format": 1,
+        "app": "ok-spa",
+        "profile": "Global",
+        "platform": "win32",
+        "name": "ok-spa",
+        "version": version,
+        "files": _file_table(files),
+    }
     prefix = "{}/data/apps/ok-spa/".format(top)
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
         for rel, data in sorted(files.items()):
@@ -162,7 +170,9 @@ class IncrementalUpdateTests(unittest.TestCase):
         user_file.write_text('{"keep": true}', encoding="utf-8")
 
         self.assertTrue(
-            package_update._fits_installed(app_dir, self.baseline_manifest, str(patch_path))
+            package_update._fits_installed(
+                app_dir, self.baseline_manifest, str(patch_path), "v2.0.0"
+            )
         )
         package_apply.apply_package(str(app_dir), str(patch_path), LOGGER)
 
@@ -179,7 +189,9 @@ class IncrementalUpdateTests(unittest.TestCase):
         shutil.copytree(app_dir, broken)
         (broken / "src" / "new.py").write_bytes(b"tampered")
         self.assertFalse(
-            package_update._fits_installed(broken, self.baseline_manifest, str(patch_path))
+            package_update._fits_installed(
+                broken, self.baseline_manifest, str(patch_path), "v2.0.0"
+            )
         )
 
     def test_updater_plans_matching_incremental_package_first(self) -> None:
@@ -219,7 +231,9 @@ class IncrementalUpdateTests(unittest.TestCase):
             package_update._download(plan[0][0], str(downloaded), plan[0][1], 10, None, LOGGER)
             self.assertEqual(deltas[0]["sha256"], updates.sha256_file(downloaded))
             self.assertTrue(
-                package_update._fits_installed(app_dir, self.baseline_manifest, str(downloaded))
+                package_update._fits_installed(
+                    app_dir, self.baseline_manifest, str(downloaded), "v2.0.0"
+                )
             )
         finally:
             server.shutdown()

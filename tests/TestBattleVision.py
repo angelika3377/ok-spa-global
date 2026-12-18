@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import cv2
@@ -299,6 +300,23 @@ class TestBattleVision(unittest.TestCase):
         self.assertIsNotNone(find_dodge_prompt(frame))
         self.assertIsNone(find_resolve_prompt(frame))
 
+    def test_smaller_english_shift_keycap_on_other_scenery_is_a_dodge_prompt(self):
+        frame = _read("combat_16x9_dodge_a.png")
+        # Keycap of this 1920x1080 frame, redrawn 3% smaller on new scenery.
+        left, top, right, bottom = 928, 692, 992, 719
+        keycap = cv2.resize(frame[top:bottom, left:right], None, fx=.97, fy=.97,
+                            interpolation=cv2.INTER_AREA)
+        noise = np.random.default_rng(3).integers(0, 255, frame.shape, dtype=np.uint8)
+        frame = cv2.GaussianBlur(noise, (0, 0), 0.4)
+        self.assertIsNone(find_dodge_prompt(frame))
+        frame[top:top + keycap.shape[0], left:left + keycap.shape[1]] = keycap
+        with patch("src.battle_vision._dodge_keycap_templates", return_value=()):
+            self.assertIsNone(find_dodge_prompt(frame))  # The wider templates miss it.
+        found = find_dodge_prompt(frame)
+        self.assertIsNotNone(found)
+        self.assertLess(abs(found.x - left), 4)
+        self.assertIsNone(find_resolve_prompt(frame))
+
     def test_prompts_match_by_icon_when_the_label_text_differs(self):
         # Blur the lower half of the prompt band, where the 化解/闪避 label is.
         label_band = (0.42, 0.665, 0.58, 0.72)
@@ -331,6 +349,27 @@ class TestBattleVision(unittest.TestCase):
         hud = find_combat_hud(dark)
         self.assertIsNotNone(hud)
         self.assertGreater(hud.confidence, 0.85)
+
+    def test_combat_hud_accepts_primary_legend_with_fallback_status_core(self):
+        # Real boss capture reported by the player.  The legend remains at its
+        # primary position, while combat effects replace the lower part of the
+        # player strip.  Requiring both anchors from the same preset scored
+        # only 0.412 (primary) or 0.047 (fallback), so auto-battle waited.
+        frame = _read("combat_16x9_primary_legend_status_core.png")
+        hud = find_combat_hud(frame)
+        self.assertIsNotNone(hud)
+        self.assertGreater(hud.confidence, 0.80)
+        scores = dict(hud.scores)
+        self.assertGreater(scores["legend"], 0.80)
+        self.assertGreater(scores["status"], 0.90)
+        self.assertEqual(hud.preprocess, "normal")
+        self.assertEqual((hud.frame_width, hud.frame_height), (1919, 1079))
+
+        small = cv2.resize(frame, (1280, 720), interpolation=cv2.INTER_AREA)
+        small_hud = find_combat_hud(small)
+        self.assertIsNotNone(small_hud)
+        self.assertGreater(small_hud.confidence, 0.55)
+        self.assertEqual((small_hud.frame_width, small_hud.frame_height), (1280, 720))
 
     def test_combat_hud_survives_720p_downscale_and_legacy_16x10(self):
         for name in (
@@ -406,7 +445,10 @@ class TestBattleVision(unittest.TestCase):
         for name in combat:
             with self.subTest(name=name):
                 original = _read(name).astype(np.float32) / 255.0
-                night = np.power(original, 5.0) * 0.05 * 255.0
+                # The status-core observation already recovers some gamma-5
+                # frames on the normal pass.  Gamma 6 still reaches the limit
+                # of one of the six captures, so keep exercising the LUT path.
+                night = np.power(original, 6.0) * 0.05 * 255.0
                 night = np.clip(night + 0.5, 0, 255).astype(np.uint8)
                 hud = find_combat_hud(night)
                 self.assertIsNotNone(hud)
@@ -632,6 +674,29 @@ class TestBattleVision(unittest.TestCase):
         self.assertIsNone(find_resolve_prompt(valid, region=(-0.1, 0.25, 0.8, 0.8)))
         with self.assertRaises(ValueError):
             find_prompt(valid, "not_a_prompt")
+
+    def test_prompt_local_high_pass_matches_full_frame_filtering(self):
+        import src.battle_vision as battle_vision
+
+        for name in ("auto_resolve_prompt.png", "auto_dodge_prompt.png",
+                     "combat_16x9_resolve_a.png"):
+            canvas = battle_vision._prepare_frame(_read(name))
+            height, width = canvas.shape[:2]
+            for region in (DEFAULT_PROMPT_REGION, (0.0, 0.0, 1.0, 1.0),
+                           (0.0, 0.0, 0.02, 0.03), (0.97, 0.97, 1.0, 1.0)):
+                with self.subTest(name=name, region=region):
+                    bounds = battle_vision._prompt_search_region(canvas.shape, region)
+                    x0, y0, x1, y1 = bounds
+                    gray = cv2.cvtColor(canvas, cv2.COLOR_BGR2GRAY).astype(np.float32)
+                    gray = cv2.GaussianBlur(gray, (0, 0), battle_vision._PROMPT_PREBLUR_SIGMA)
+                    full_pass = gray - cv2.GaussianBlur(
+                        gray, (0, 0), battle_vision._PROMPT_CONTRAST_SIGMA,
+                    )
+                    expected = full_pass[y0:y1, x0:x1]
+                    actual = battle_vision._prompt_search_image(canvas, bounds)
+                    self.assertEqual(actual.shape, expected.shape)
+                    self.assertEqual(actual.shape[:2], (y1 - y0, x1 - x0))
+                    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-4)
 
 
 if __name__ == '__main__':

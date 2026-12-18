@@ -80,3 +80,7 @@ ok-kit-icons/
 
 # Local-only test captures (third-party or personal screenshots)
 tests/fixtures/local/
+
+# Local video production working files
+video_raw/
+video_work/

@@ -23,6 +23,8 @@ __all__ = ["CoffeeEngine", "CoffeeExit"]
 
 _FAST_CUPS = 5
 _FAST_LEVEL = 6
+_POLL_INTERVAL = 0.04
+_START_GRACE = 2.5
 _UID_RE = re.compile(r"(?i)UID\s*[:：]?\s*\d+")
 _MODE_NAMES = {"daily": "日常营业", "fast": "日常速刷", "peak": "峰值营业"}
 
@@ -36,8 +38,32 @@ class CoffeeEngine:
 
     def __init__(self, session):
         self.session = session
+        self._frame = None
+        self._match_cache = {}
 
     # ------------------------------------------------------------------ IO
+    def _screen(self):
+        """Capture a fresh observation and discard recognizer results from the old one."""
+        self._match_cache.clear()
+        self._frame = self.session.screen()
+        return self._frame
+
+    def _match(self, frame, key):
+        """Evaluate each template at most once per captured frame.
+
+        The run loop checks many mutually exclusive controls on the same
+        observation.  A miss is as reusable as a hit within that frame, but
+        must never leak into the next capture: every ``screen`` starts a new
+        cache, including the captures made inside the heat/foam mini-games.
+        """
+        if frame is not self._frame:
+            return vision.match(frame, key)
+        score = self._match_cache.get(key)
+        if score is None:
+            score = vision.match(frame, key)
+            self._match_cache[key] = score
+        return score
+
     def _log(self, *args):
         # Never let an account UID reach the host log, even when split across args.
         msg = _UID_RE.sub("UID:****", " ".join(map(str, args)))
@@ -66,7 +92,7 @@ class CoffeeEngine:
         try:
             self.session.key_down("space")
             while self.session.now() - start < 2.8:
-                a = self.session.screen()
+                a = self._screen()
                 dt = self.session.now() - start
                 if (a[goal + 18 : goal + 27, 1268:1288, 2] > 140).mean() > 0.55:
                     break
@@ -74,8 +100,8 @@ class CoffeeEngine:
             # Also runs when screen(), now(), or the host's stop check fails.
             self.session.key_up("space")
         self._log("控制火候", goal, round(dt, 2))
-        self.session.sleep(0.32)
-        b = self.session.screen()
+        self.session.sleep(0.25)
+        b = self._screen()
         line = np.where((b[280:795, 1270:1286, 1] > 135).mean(axis=1) > 0.65)[0]
         if len(line):
             self._log("火候偏差", int(line[0]) + 280 - goal)
@@ -84,7 +110,7 @@ class CoffeeEngine:
     def _foam(self, a):
         start = self.session.now()
         prev = None
-        while self.session.now() - start < 4 and vision.match(a, "foam") > 0.56:
+        while self.session.now() - start < 4 and self._match(a, "foam") > 0.56:
             bar = a[280:790, 1280:1291]
             bright = (
                 (bar[:, :, 2].mean(1) > 206)
@@ -107,7 +133,7 @@ class CoffeeEngine:
                     self._log("牛奶打发", y, goal)
                     self.session.sleep(0.82)
                     return
-            a = self.session.screen()
+            a = self._screen()
 
     # ------------------------------------------------------------------ loop
     def run(self, mode: str):
@@ -152,8 +178,8 @@ class CoffeeEngine:
             ops += 1
             if ops > 3500:  # 每局重新计数，峰值营业可以一直循环
                 raise CoffeeExit("操作已达上限")
-            s.sleep(0.055)
-            a = s.screen()
+            s.sleep(_POLL_INTERVAL)
+            a = self._screen()
             t = clock()
             if t - last > 28:
                 self._save(a, "peak_state" if peak else "state")
@@ -162,11 +188,11 @@ class CoffeeEngine:
                     if peak
                     else "等待界面超时，已停止"
                 )
-            if vision.match(a, "refill") > 0.8:
+            if self._match(a, "refill") > 0.8:
                 # 「空闲行程补充」：体力不够了。只点取消，绝不补充
                 s.sleep(0.4)
-                a = s.screen()
-                if vision.match(a, "refill") > 0.8:
+                a = self._screen()
+                if self._match(a, "refill") > 0.8:
                     self._save(a, "peak_state" if peak else "state")
                     s.click(788, 763)
                     summary = f"峰值营业完成 {finished} 局，" if peak else ""
@@ -175,12 +201,12 @@ class CoffeeEngine:
                     raise CoffeeExit("体力不足（弹出空闲行程补充，已点取消），已停止。" + summary)
 
             if peak:
-                on_menu = vision.match(a, "peak") > 0.85 and vision.match(a, "peakstart") > 0.85
-                if vision.match(a, "done") > 0.8 and vision.match(a, "rating") > 0.8:
+                on_menu = self._match(a, "peak") > 0.85 and self._match(a, "peakstart") > 0.85
+                if self._match(a, "done") > 0.8 and self._match(a, "rating") > 0.8:
                     # 「营业完成」：显示经营评分，点击空白处继续
                     s.sleep(0.6)
-                    a = s.screen()
-                    if vision.match(a, "done") < 0.8:
+                    a = self._screen()
+                    if self._match(a, "done") < 0.8:
                         continue
                     if stage != "after":
                         finished += 1
@@ -196,7 +222,7 @@ class CoffeeEngine:
                     self._log("已回到峰值营业页面")
                     stage = "menu"
                     continue
-                if stage == "after" and vision.match(a, "daily") > 0.79:
+                if stage == "after" and self._match(a, "daily") > 0.79:
                     # 结算后游戏回到「日常营业」标签，切回峰值营业
                     s.click(422, 124)
                     last = clock()
@@ -205,25 +231,25 @@ class CoffeeEngine:
                 if stage == "menu":
                     if not on_menu:
                         if not rounds and (
-                            vision.match(a, "beans") > 0.78 or vision.match(a, "mix") > 0.78
+                            self._match(a, "beans") > 0.78 or self._match(a, "mix") > 0.78
                         ):
                             rounds, stage, target = 1, "play", 7  # 从对局中间接着跑
                             started = last = clock()
                             continue
-                        if not rounds and vision.match(a, "claim3") > 0.75:
+                        if not rounds and self._match(a, "claim3") > 0.75:
                             rounds, stage, target = 1, "after", 7  # 从领奖页接着跑
                             continue
                         if not rounds:
                             raise CoffeeExit("请打开峰值营业页面后再启动")
                         continue  # 刚退出结算，等回到峰值营业页面
                     s.sleep(0.6)
-                    a = s.screen()
+                    a = self._screen()
                     if not (
-                        vision.match(a, "peak") > 0.85 and vision.match(a, "peakstart") > 0.85
+                        self._match(a, "peak") > 0.85 and self._match(a, "peakstart") > 0.85
                     ):
                         continue
                     # 仅核对开局页截图特征，不能据此推断领奖页的宝箱单价。
-                    if vision.match(a, "two") < 0.9:
+                    if self._match(a, "two") < 0.9:
                         self._save(a, "peak_state")
                         raise CoffeeExit(
                             f"峰值营业开局界面与模板不符，已停止。共完成 {finished} 局，领奖 {claims} 次"
@@ -235,7 +261,6 @@ class CoffeeEngine:
                     stage = "play"
                     ops = 0
                     started = last = clock()
-                    s.sleep(3)
                     continue
                 if on_menu and stage == "play":
                     if clock() - started > 6:
@@ -246,18 +271,18 @@ class CoffeeEngine:
                     continue
                 if (
                     stage in ("play", "after")
-                    and (vision.match(a, "failed") > 0.84 or vision.match(a, "again") > 0.78)
-                    and vision.match(a, "claim3") <= 0.75
+                    and (self._match(a, "failed") > 0.84 or self._match(a, "again") > 0.78)
+                    and self._match(a, "claim3") <= 0.75
                 ):
                     # 结算页但没有领取按钮：失败就退出重开，否则说明奖励已领不了
                     s.sleep(1.2)
-                    a = s.screen()
-                    if vision.match(a, "claim3") > 0.75:
+                    a = self._screen()
+                    if self._match(a, "claim3") > 0.75:
                         continue
                     self._save(a, "peak_state")
                     if (
-                        vision.match(a, "failed") > 0.84
-                        and vision.match(a, "exit") > 0.8
+                        self._match(a, "failed") > 0.84
+                        and self._match(a, "exit") > 0.8
                         and fails < 2
                     ):
                         fails += 1
@@ -266,16 +291,21 @@ class CoffeeEngine:
                         stage = "menu"
                         planned.clear()
                         last = clock()
-                        s.sleep(1.8)
+                        s.sleep(0.8)
                         continue
                     raise CoffeeExit(
                         f"结算页没有可领取的奖励，已停止，共完成 {finished} 局，领奖 {claims} 次"
                     )
 
-            if not peak and vision.match(a, "daily") > 0.79:
+            if not peak and self._match(a, "daily") > 0.79:
                 if stage == "play" and fast and quitting:
                     raise CoffeeExit(f"退出后没有领奖页，已停止。共领奖 {claims} 次")
                 if stage == "play":
+                    # The start/replay click often shows the old list for a
+                    # frame or two. Poll through that transition instead of
+                    # blindly sleeping; a genuinely stuck list still aborts.
+                    if started and clock() - started <= _START_GRACE:
+                        continue
                     self._save(a, "state")
                     if fast:
                         raise CoffeeExit(
@@ -287,9 +317,9 @@ class CoffeeEngine:
                     continue
                 if target is None:
                     s.sleep(0.65)
-                    a = s.screen()
+                    a = self._screen()
                     ls = vision.levels(a)
-                    if vision.match(a, "daily") < 0.79 or not ls:
+                    if self._match(a, "daily") < 0.79 or not ls:
                         continue
                     self._log("关卡星数", ls)
                     self._save(a, "state")
@@ -314,7 +344,7 @@ class CoffeeEngine:
                     s.sleep(0.85)
                     continue
                 if (
-                    vision.match(a, "start") > 0.78
+                    self._match(a, "start") > 0.78
                     and len(ls) > target
                     and (fast or ls[target] == 0)
                 ):
@@ -330,16 +360,15 @@ class CoffeeEngine:
                     s.click(1666, 933)
                     stage = "play"
                     cups, quitting, quits, quit_at, ending = 0, False, 0, 0.0, False
-                    last = clock()
-                    s.sleep(2)
+                    started = last = clock()
                 continue
 
             if (
                 not peak
                 and stage == "play"
-                and vision.match(a, "failed") > 0.84
-                and (not fast or vision.match(a, "claim3") <= 0.75)
-                and vision.match(a, "again") > 0.84
+                and self._match(a, "failed") > 0.84
+                and (not fast or self._match(a, "claim3") <= 0.75)
+                and self._match(a, "again") > 0.84
             ):
                 if retries >= 2:
                     raise CoffeeExit("重试次数达到上限")
@@ -357,12 +386,12 @@ class CoffeeEngine:
             if (
                 (fast or peak)
                 and stage in ("play", "after")
-                and vision.match(a, "claim3") > 0.75
+                and self._match(a, "claim3") > 0.75
             ):
                 # 领奖页：跳过并退出 / 重新挑战 / 领取奖励（速刷消耗 20；峰值营业按页面当前选择领取）
                 s.sleep(0.6)
-                a = s.screen()
-                if vision.match(a, "claim3") <= 0.75:
+                a = self._screen()
+                if self._match(a, "claim3") <= 0.75:
                     continue
                 self._save(a, "reward")
                 r = a[925:952, 1332:1362].astype(int)
@@ -376,18 +405,18 @@ class CoffeeEngine:
                 s.click(1298, 988)
                 stage = "claim"
                 claim_at = last = clock()
-                s.sleep(1.5)
+                s.sleep(0.75)
                 continue
 
             if (
                 (fast or peak)
                 and stage in ("play", "after")
-                and vision.match(a, "claim") > 0.75
+                and self._match(a, "claim") > 0.75
             ):
                 self._save(a, "reward")
                 raise CoffeeExit("无法核对该领奖页的行程消耗，已停止，请手动确认")
 
-            if (fast or peak) and stage == "claim" and vision.match(a, "claim3") > 0.75:
+            if (fast or peak) and stage == "claim" and self._match(a, "claim3") > 0.75:
                 if clock() - claim_at > 5:
                     self._save(a, "state")
                     raise CoffeeExit(f"领取奖励没有反应，可能体力不足，已停止。共领奖 {claims} 次")
@@ -396,15 +425,15 @@ class CoffeeEngine:
             if (
                 (fast or peak)
                 and stage == "claim"
-                and vision.match(a, "exit") > 0.8
-                and vision.match(a, "again") > 0.78
+                and self._match(a, "exit") > 0.8
+                and self._match(a, "again") > 0.78
             ):
                 s.sleep(0.45)
-                a = s.screen()
+                a = self._screen()
                 if (
-                    vision.match(a, "exit") < 0.8
-                    or vision.match(a, "again") < 0.78
-                    or vision.match(a, "claim3") > 0.75
+                    self._match(a, "exit") < 0.8
+                    or self._match(a, "again") < 0.78
+                    or self._match(a, "claim3") > 0.75
                 ):
                     continue
                 self._save(a, "received")
@@ -424,18 +453,18 @@ class CoffeeEngine:
                 cups, quitting, quits, quit_at, ending = 0, False, 0, 0.0, False
                 planned.clear()
                 last = clock()
-                s.sleep(2)
+                s.sleep(0.6)
                 continue
 
             if (
                 not (fast or peak)
                 and stage == "play"
-                and vision.match(a, "claim") > 0.75
-                and vision.match(a, "cost") > 0.72
+                and self._match(a, "claim") > 0.75
+                and self._match(a, "cost") > 0.72
             ):
                 s.sleep(0.85)
-                a = s.screen()
-                if vision.match(a, "claim") < 0.75 or vision.match(a, "cost") < 0.72:
+                a = self._screen()
+                if self._match(a, "claim") < 0.75 or self._match(a, "cost") < 0.72:
                     continue
                 planned.clear()
                 self._log("领取第", target + 1, "关奖励")
@@ -443,40 +472,40 @@ class CoffeeEngine:
                 s.click(1205, 990)
                 claimed.add(target)
                 stage = "claim"
-                s.sleep(1)
+                s.sleep(0.6)
                 last = clock()
                 continue
 
             if (
                 not (fast or peak)
                 and stage == "claim"
-                and vision.match(a, "exit") > 0.8
-                and vision.match(a, "again") > 0.78
+                and self._match(a, "exit") > 0.8
+                and self._match(a, "again") > 0.78
             ):
                 s.sleep(0.45)
-                a = s.screen()
-                if vision.match(a, "exit") < 0.8 or vision.match(a, "again") < 0.78:
+                a = self._screen()
+                if self._match(a, "exit") < 0.8 or self._match(a, "again") < 0.78:
                     continue
                 self._save(a, "received")
                 self._log("已领取，退出结算")
                 s.click(705, 990)
                 target = None
                 stage = "menu"
-                s.sleep(1.8)
+                s.sleep(0.7)
                 last = clock()
                 continue
 
             if stage != "play":
                 continue
-            if vision.match(a, "reset") > 0.84:
+            if self._match(a, "reset") > 0.84:
                 s.click(1135, 640)
                 planned.clear()
-                s.sleep(0.7)
+                s.sleep(0.3)
                 continue
             if quitting:
                 # 速刷：按 Esc 暂停，点「退出经营」，「结束经营」框点确认，结算后照常领奖
                 now = clock()
-                if vision.match(a, "endrun") > 0.8:
+                if self._match(a, "endrun") > 0.8:
                     self._log("速刷：确认结束经营")
                     s.click(1131, 640)
                     ending = True
@@ -485,7 +514,7 @@ class CoffeeEngine:
                     continue
                 if ending:
                     continue  # 结束动画，等结算页
-                if vision.match(a, "paused") > 0.75:
+                if self._match(a, "paused") > 0.75:
                     self._save(a, "fast_quit")
                     self._log("速刷：点击退出经营")
                     s.click(191, 985)
@@ -502,11 +531,11 @@ class CoffeeEngine:
                     quit_at = now
                 continue
 
-            step = 0 if vision.match(a, "beans") > 0.78 else 1 if vision.match(a, "mix") > 0.78 else -1
+            step = 0 if self._match(a, "beans") > 0.78 else 1 if self._match(a, "mix") > 0.78 else -1
             if step < 0:
-                if vision.match(a, "heat") > 0.75:
+                if self._match(a, "heat") > 0.75:
                     self._heat(a)
-                elif vision.match(a, "foam") > 0.69:
+                elif self._match(a, "foam") > 0.69:
                     self._foam(a)
                 continue
             if fast and cups >= _FAST_CUPS:
@@ -529,8 +558,8 @@ class CoffeeEngine:
                 s.click(
                     (
                         611
-                        if vision.match(a, "redo4") > 0.68
-                        else 479 if vision.match(a, "redo") > 0.68 else 347
+                        if self._match(a, "redo4") > 0.68
+                        else 479 if self._match(a, "redo") > 0.68 else 347
                     ),
                     967,
                 )
@@ -551,9 +580,9 @@ class CoffeeEngine:
                 park = getattr(s, "park_cursor", None)
                 if callable(park):
                     park()
-                s.sleep(0.115)
+                s.sleep(0.095)
                 continue
-            if vision.match(a, "next") > 0.68 and a[976:1000, 1650:1720, 1].max() > 195:
+            if self._match(a, "next") > 0.68 and a[976:1000, 1650:1720, 1].max() > 195:
                 clicks = 0
                 self._log("下一步", step, items)
                 s.click(1610, 988)
@@ -562,4 +591,4 @@ class CoffeeEngine:
                 planned.clear()
                 reset = 0
                 last = clock()
-                s.sleep(0.36 if not step else (0.44 if target >= 4 else 1.5))
+                s.sleep(0.3 if not step else (0.36 if target >= 4 else 1.5))

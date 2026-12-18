@@ -56,6 +56,7 @@ class TrainingBill:
 class TrainingReceipt:
     points: int
     runs: int
+    doubled: bool = False
 
 
 @dataclass(frozen=True)
@@ -225,7 +226,7 @@ class TrainingReader(RewardsReader):
         if self.scene(img) != "result":
             return None
         g = gray(img)
-        runs = 2 if self.tpl.visible(g, "x2", .72, (300, 256, 972, 504)) else 1
+        doubled = self.tpl.visible(g, "x2", .72, (300, 256, 972, 504))
         try:
             rows = self.words(img, 286, 551, 940, 698, .75, 2.5)
         except RuntimeError:
@@ -239,4 +240,6 @@ class TrainingReader(RewardsReader):
                    and (match := re.fullmatch(r"消耗:?(30|60|120)", number(text)))]
         if len(amounts) != 1:
             return None
-        return TrainingReceipt(amounts[0], runs)
+        # A doubled claim is one completed battle/run; the x2 badge only
+        # changes its price and rewards, never the run count.
+        return TrainingReceipt(amounts[0], 1, doubled)

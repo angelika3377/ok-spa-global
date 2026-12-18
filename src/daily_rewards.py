@@ -29,6 +29,7 @@ from src.daily_rewards_reader import (GAUNTLET_CATEGORY, HEIGHT, PASS, WIDTH, Re
                                       gray, normalize_frame)
 from src.estate import HOME
 from src import gauntlet
+from src.runtime_clock import active_monotonic, wait_while_paused
 
 DEFAULT_DAILY_GUARD_PATH = Path("configs/daily-guard.json")
 
@@ -64,8 +65,12 @@ class TaskRewardsSession:
         self._paused = 0.0
 
     def active_time(self):
-        """Monotonic time without the periods when the game was not in front."""
-        return time.monotonic() - self._paused
+        """Monotonic time without the periods when the game was not in front.
+
+        ok-spa's focus pause freezes ``active_monotonic`` by itself; only the
+        waits it did not cover are subtracted here.
+        """
+        return active_monotonic(self.task) - self._paused
 
     def _resumed(self, seconds):
         self._paused += seconds
@@ -76,9 +81,9 @@ class TaskRewardsSession:
         # returns None because its own 6 s limit passed meanwhile. Ask again.
         retried = False
         while True:
-            started = time.monotonic()
+            started = active_monotonic(self.task)
             frame = self.task.next_frame()
-            spent = time.monotonic() - started
+            spent = active_monotonic(self.task) - started
             if spent > 8:
                 self._resumed(spent)
             elif frame is None and not retried:
@@ -141,9 +146,9 @@ class TaskRewardsSession:
         self.task.scroll_relative(x / WIDTH, y / HEIGHT, count)
 
     def sleep(self, seconds):
-        started = time.monotonic()
+        started = active_monotonic(self.task)
         self.task.sleep(seconds)
-        extra = time.monotonic() - started - seconds
+        extra = active_monotonic(self.task) - started - seconds
         if extra > 1:
             self._resumed(extra)
 
@@ -151,6 +156,10 @@ class TaskRewardsSession:
         return bool(self.task.exit_is_set())
 
     def foreground(self):
+        # A focus pause is temporary.  Do not turn it into a terminal claim
+        # error: wait until the controller resumes (or the task is stopped).
+        if not wait_while_paused(self.task):
+            return False
         return bool(self.task._is_foreground())
 
     def input_ready(self, *, owned_controls=()):
@@ -230,7 +239,7 @@ class DailyRewardsRunner:
     SECTION_LABELS = {"roam": "城中漫游", "pass": "侦探行令", "plan": "阶段计划"}
 
     def __init__(self, session, reader=None, stability_timeout=7.0, poll=0.13, sections=None,
-                 gateway=None, report_unselected=True):
+                 gateway=None, report_unselected=True, clock=None):
         self.session = session
         self.reader = reader if reader is not None else RewardsReader(
             task=getattr(session, "task", None))
@@ -270,6 +279,8 @@ class DailyRewardsRunner:
         self._active_claim = None
         #: Last captured frame at full resolution, for the small reward crest.
         self._raw = None
+        if clock is not None:
+            self._clock = clock
 
     # ---- primitives -------------------------------------------------
     def _note(self, text):
@@ -307,7 +318,9 @@ class DailyRewardsRunner:
     def _clock(self):
         """Time used for timeouts; it stands still while the game is not in front."""
         active = getattr(type(self.session), "active_time", None)
-        return active(self.session) if active is not None else time.monotonic()
+        if active is not None:
+            return active(self.session)
+        return active_monotonic(getattr(self.session, "task", None))
 
     def _held(self):
         """Why input must wait for the player to release a key or button, or ""."""

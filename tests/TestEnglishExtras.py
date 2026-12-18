@@ -106,7 +106,7 @@ class TestEnglishExtrasRunner(unittest.TestCase):
             runner._active_claim = {"section": "mail", "label": label}
             runner.reader.scene.return_value = ""
             runner.reader.mail.return_value = MailSnapshot("ready", (253, 655), label)
-            with patch("src.daily_extras.monotonic", side_effect=range(99)):
+            with patch("src.daily_rewards.DailyRewardsRunner._clock", side_effect=range(99)):
                 if blocked:
                     with self.assertRaises(RewardsError):
                         runner._finish_mail()
@@ -117,7 +117,7 @@ class TestEnglishExtrasRunner(unittest.TestCase):
 
     def test_unreadable_day_never_clicks_and_keeps_the_screen(self):
         runner = self.runner()
-        with patch("src.daily_extras.monotonic", side_effect=range(99)):
+        with patch("src.daily_rewards.DailyRewardsRunner._clock", side_effect=range(99)):
             with self.assertRaises(RewardsError):
                 runner._confirmed_extra(lambda image: SignInSnapshot("unknown"), "unclear")
         runner.session.save_frame.assert_called_once()

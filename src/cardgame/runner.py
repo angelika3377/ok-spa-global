@@ -81,6 +81,23 @@ _STOP_WORDS = (
 _PERMANENT_WORDS = ("模板缺失", "最小化", "尺寸变化", "分辨率", "无法独占", "session locked")
 _TRANSIENT_WORDS = ("切换", "焦点", "前台", "activate", "foreground", "被占用", "遮挡", "focus", "激活")
 _FOCUS_GIVE_UP = "游戏一直无法切到前台（窗口被遮挡、最小化或键鼠被占用）"
+_UNSURE_READS = 8
+_UNSURE_POLL = 0.35
+
+# 画面的稳定与动画等待留有余量，但避免每一步都用肉眼可见的长停顿。
+_HAND_SETTLE = 0.32
+_SELECT_SETTLE = 0.14
+_SELECT_CONFIRM = 0.09
+_SELECT_CLICK_SETTLE = 0.06
+# 出牌/弃牌不再盲等：看到次数已扣减才返回；超时则安全停下，绝不重按。
+_PLAY_SETTLE = 2.4
+_DISCARD_SETTLE = 0.9
+_ACTION_POLL = 0.12
+_CLICK_POLL = 0.12
+_BALANCE_READ_DELAY = 0.3
+_BALANCE_POLL_DELAYS = (0.25, 0.3, 0.35, 0.45, 0.55, 0.7, 0.9, 1.0)
+_SHOP_CLICK_SETTLE = 0.35
+_UNKNOWN_PAGE_POLL = 0.28
 
 
 def _text(lines):
@@ -269,6 +286,10 @@ class CardGameRunner:
         self.character_path = os.path.join(self.state_dir, "character.json")
 
         self._last_frame = None
+        # One already-observed OCR result may be consumed by the next _look(),
+        # so an adaptive wait does not pay for the same frame twice.
+        self._next_lines = None
+        self._last_lines = []
         self._click_count = 0
         self._transient_failures = 0
         self.st = self._load_state()
@@ -369,6 +390,8 @@ class CardGameRunner:
             or frame.dtype != np.uint8
         ):
             raise CardGameExit("游戏最小化或尺寸变化（需要 1920x1080 BGR uint8 画面）")
+        # A fresh capture invalidates any one-shot OCR result not yet consumed.
+        self._next_lines = None
         self._last_frame = frame
         return frame
 
@@ -387,8 +410,15 @@ class CardGameRunner:
         return out
 
     def _look(self):
+        if self._next_lines is not None:
+            lines = self._next_lines
+            self._next_lines = None
+            self._last_lines = lines
+            return lines
         frame = self._screen()
-        return self._read_lines_from_frame(frame)
+        lines = self._read_lines_from_frame(frame)
+        self._last_lines = lines
+        return lines
 
     def _ocr_image(self, image):
         """OCR an in-memory Pillow image in the frozen BGR-array protocol."""
@@ -448,6 +478,15 @@ class CardGameRunner:
                 return int(digits)
         return self._read_num((342, 38, 420, 88), grab=False)
 
+    def _stable_money(self):
+        """Money read twice a short pause apart; only equal in-range reads are a balance."""
+        a = self._money()
+        self._sleep(_BALANCE_READ_DELAY)
+        b = self._money()
+        if a == b and a is not None and 0 <= a <= 150:
+            return a
+        return None
+
     def _verify_target(self, first, previous=None, full=None):
         value = target_guard.confirmed_target(
             first, lambda: self._read_num(OPP_BOX, grab=True), previous, full, self._log
@@ -459,7 +498,10 @@ class CardGameRunner:
     def _settled_balance(self, expected):
         """Wait for the purchase animation to show the expected balance."""
         balance = self._money()
-        for delay in (0.9, 0.8, 0.8, 1.0, 1.0):
+        # Poll sooner, but keep the original ~4.5 s worst-case observation
+        # window: a static longer sleep can miss a fast UI and is slower than
+        # necessary, while shortening the deadline would weaken verification.
+        for delay in _BALANCE_POLL_DELAYS:
             if balance == expected:
                 return balance
             self._sleep(delay)
@@ -498,25 +540,46 @@ class CardGameRunner:
             if not stable or (sig == prev and hand):
                 return frame, hand
             prev = sig
-            self._sleep(0.6)
+            self._sleep(_HAND_SETTLE)
         return frame, hand
 
-    def _select(self, idx):
-        """Select exactly the 1-based card positions in ``idx`` before acting."""
+    def _select(self, idx, before=None):
+        """Select exactly the 1-based card positions in ``idx`` before acting.
+
+        ``before`` is the confirmed pre-selection hand.  With it, raised cards
+        are verified against that known layout (raised-corner crop and the
+        lower-edge strip) instead of trusting the reader's own flags; without
+        it the reader's flags are used as before.
+        """
         desired = set(idx)
-        got = set()
-        for attempt in range(4):
-            self._sleep(0.36)
-            _, hand = self._hand(stable=False)
+        tpls = None
+        if before is not None:
+            try:
+                tpls = recog.templates()
+            except SystemExit as exc:
+                raise CardGameExit(str(exc) or "卡牌模板缺失，请重新安装") from exc
+
+        def scan():
+            frame, hand = self._hand(stable=False)
+            if before is not None:
+                return hand, recog.checked_selection(frame, hand, before, tpls=tpls)
 
             def raised(cards):
                 return {i + 1 for i, card in enumerate(cards) if card.get("selected")}
 
-            got = raised(hand)
+            return hand, raised(hand)
+
+        got = None
+        for attempt in range(4):
+            self._sleep(_SELECT_SETTLE)
+            hand, got = scan()
+            if got is None:
+                continue
             if attempt or got:
-                self._sleep(0.22)
-                _, other = self._hand(stable=False)
-                if len(other) != len(hand) or raised(other) != got:
+                self._sleep(_SELECT_CONFIRM)
+                other, confirmed = scan()
+                if len(other) != len(hand) or confirmed != got:
+                    got = None
                     continue
             if got == desired:
                 return
@@ -524,9 +587,14 @@ class CardGameRunner:
                 break
             for i in sorted(got ^ desired):
                 card = hand[i - 1]
+                if before is not None and i not in got:
+                    # A false top may place the observed click point above the card.
+                    card = before[i - 1]
                 # A raised card's centre moved up by about 60px.
-                self._click(card["x"], card["y"] - (60 if card.get("selected") else 0))
-                self._sleep(0.13)
+                self._click(card["x"], card["y"] - (60 if i in got else 0))
+                self._sleep(_SELECT_CLICK_SETTLE)
+        if got is None:
+            raise CardGameExit("选牌后牌面或位置无法确认，未出牌")
         raise CardGameExit(f"选中不符: 想要 {sorted(idx)} 实际 {sorted(got)}，未出牌")
 
     # --------------------------------------------------------------- game text
@@ -574,6 +642,66 @@ class CardGameRunner:
         return any(tuple(row[1:4]) == (name, x, y) for row in rows)
 
     # ------------------------------------------------------------------ pilot
+    def _settle_action(self, action):
+        """Wait until OCR acknowledges the clicked action, never for a full animation.
+
+        An unchanged old frame still showing the same remaining plays/discards is
+        not an acknowledgement.  Timing out raises instead of returning to the
+        strategy loop, which could otherwise click PLAY/DISCARD a second time.
+        """
+        st = self.st
+        key, target = ("plays", st.get("plays")) if action == "play" else ("discards", st.get("disc"))
+        timeout = _PLAY_SETTLE if action == "play" else _DISCARD_SETTLE
+        deadline = self.session.now() + timeout
+        self._sleep(_ACTION_POLL)
+        while True:
+            lines = self._look()
+            text = _text(lines)
+            status, _ = self._status(lines)
+            acknowledged = status.get(key, "") == str(target)
+            # A clearly different, named page (victory/shop/next round/summary)
+            # also acknowledges the action.  Missing one OCR label is NOT
+            # evidence of a transition: transient OCR noise must not return an
+            # old hand to the strategy loop where it could be clicked again.
+            page_changed = any(
+                marker in text
+                for marker in ("胜利奖励", "桌边服务", "回合开始", "竞秘失败", "领取奖励", "结算")
+            )
+            if acknowledged or page_changed:
+                self._next_lines = lines
+                return
+            if self.session.now() >= deadline:
+                raise CardGameExit("出牌结果未确认" if action == "play" else "弃牌结果未确认")
+            self._sleep(_ACTION_POLL)
+
+    def _wait_markers_gone(self, markers, timeout):
+        """Wait for two frames that no longer contain any of ``markers``."""
+        deadline = self.session.now() + timeout
+        missing = 0
+        while True:
+            self._sleep(_CLICK_POLL)
+            lines = self._look()
+            text = _text(lines)
+            if not any(marker in text for marker in markers):
+                missing += 1
+                if missing >= 2:
+                    self._next_lines = lines
+                    return True
+            else:
+                missing = 0
+            if self.session.now() >= deadline:
+                return False
+
+    def _table_click(self, x, y, markers, timeout):
+        """Click a table control, then poll for its page marker to disappear.
+
+        The original delay is retained as the worst-case timeout.  If a label
+        remains readable, the full timeout still elapses just as before; only
+        an observed transition shortens the pause.
+        """
+        self._click(x, y, 0.2)
+        self._wait_markers_gone(markers, timeout)
+
     def _pilot_hand(self, ls, status):
         """Port of pilot.hand: play or discard one confirmed hand."""
         st = self.st
@@ -596,12 +724,12 @@ class CardGameRunner:
             st.pop("selecting", None)
             self._save_state()
             return None
-        _, hand = self._hand()
+        frame, hand = self._hand()
         expected = hand_size(ls)
         if not confident(hand, expected):
             st["unsure"] = st.get("unsure", 0) + 1
-            if st["unsure"] < 8:
-                self._sleep(0.8)
+            if st["unsure"] < _UNSURE_READS:
+                self._sleep(_UNSURE_POLL)
                 return None
             self._log(
                 "手牌识别",
@@ -609,9 +737,17 @@ class CardGameRunner:
                 "界面张数",
                 expected,
                 "低置信位置",
-                [(i, card["rank_conf"], float(card["suit_conf"])) for i, card in enumerate(hand, 1)
+                [(i, card.get("card"), card["rank_conf"], float(card["suit_conf"])) for i, card in enumerate(hand, 1)
                  if card["rank_conf"] < 0.8 or card["suit_conf"] < 0.6],
+                "全部牌",
+                [f"{card.get('card')} {card['rank_conf']}/{card['suit_conf']}" for card in hand],
             )
+            self._save_debug(frame, "hand_unsure")
+            # This error ends the current reading streak.  The campaign loop will
+            # retry this failed round, and that retry deserves the full budget of
+            # fresh reads; carrying 8 forward made every following poll fail
+            # immediately and exhausted max_errors in a few seconds.
+            st["unsure"] = 0
             raise CardGameExit("手牌不确定")
         st["unsure"] = 0
         if any(card.get("selected") for card in hand):
@@ -673,7 +809,7 @@ class CardGameRunner:
             raise CardGameExit("手牌变化")
         st["selecting"] = True
         self._save_state()
-        self._select(idx)
+        self._select(idx, before=again)
         st.pop("selecting", None)
         if action == "play":
             self._click(*PLAY_BTN, 0.2)
@@ -692,47 +828,57 @@ class CardGameRunner:
         st.setdefault("seen", []).extend(cards[i - 1] for i in idx)
         st["last_discards"] = st["disc"]
         self._save_state()
-        self._sleep(2.6 if action == "play" else 1.0)
+        self._settle_action(action)
         return None
 
     def _shop(self, ls):
         st = self.st
+        rerolls = 0
         for turn in range(7):
             ls = self._look()
             t = _text(ls)
             if "桌边服务" not in t or "下一回合" not in t or "领取" in t or "确认" in t:
                 return False
-            money = self._money()
-            count = re.search(r"知情者([0-9])/([0-9])", t)
-            if count and int(count[1]) == len(st.get("knowers", [])) + 1 and st.get("pending"):
+            count = re.search(r"知情者(\d+)/(\d+)", t)
+            if not count:
+                # Without the knower count a purchase cannot be accounted for.
+                self._log("知情者数量未确认，跳过交易")
+                return True
+            n, slots = int(count[1]), int(count[2])
+            if not 1 <= slots <= 9 or n > slots:
+                self._log("知情者数量不符，跳过交易", count[0])
+                return True
+            knowers = st.setdefault("knowers", [])
+            if n == len(knowers) + 1 and st.get("pending"):
                 # Bought, but the script stopped before recording it.
-                st.setdefault("knowers", []).append(st["pending"])
+                knowers.append(st["pending"])
                 self._log("补记知情者", st["pending"].get("name"))
                 st["pending"] = None
-            while count and int(count[1]) > len(st.get("knowers", [])):
+            while n > len(knowers):
                 # Unknown extra knower: placeholder keeps play going.
-                st.setdefault("knowers", []).append(dict(id="named", name="未知知情者"))
+                knowers.append(dict(id="named", name="未知知情者"))
                 self._log("补记未知知情者")
-            if count and int(count[1]) < len(st.get("knowers", [])):
-                st["knowers"] = st["knowers"][:int(count[1])]
+            if n < len(knowers):
+                st["knowers"] = knowers[:n]
                 self._log("知情者按屏幕修正", count[1])
-            if count and int(count[1]) != len(st.get("knowers", [])):
-                self._log("知情者数量不符", t)
-                return False
-            if count:
-                st["slots"] = int(count[2])
+            if n != len(st.get("knowers", [])):
+                self._log("知情者数量不符，跳过交易", count[0])
+                return True
+            st["slots"] = slots
             self._save_state()
+
+            money = self._stable_money()
+            if money is None:
+                self._sleep(0.8)
+                money = self._stable_money()  # label sometimes unreadable right after a purchase
+            if money is None and turn > 0:
+                return True  # already shopped this round: move on
+            if money is None:
+                self._log("停止，钱读不到", money)
+                return False
 
             rows = market.select_lagers(st, market.offers(st, ls))
             self._log("商店", money, [l["t"] for l in ls if min(abs(l.get("cy", 1e9) - 309), abs(l.get("cy", 1e9) - 531)) < 10], [(row[0], row[1]) for row in rows])
-            if money is None:
-                self._sleep(0.8)
-                money = self._money()  # label sometimes unreadable right after a purchase
-            if money is None and turn > 0:
-                return True  # already shopped this round: move on
-            if money is None or money > 150:
-                self._log("停止，钱读不到", money)
-                return False
             for w, n, x, y, rec in rows:
                 local = self._price((x, y))
                 full = displayed_price(ls, x, y)
@@ -745,18 +891,20 @@ class CardGameRunner:
                     continue
                 if cost > money or not 1 <= cost <= 18 or (money - cost < 5 and w < 10):
                     continue
-                if rec and not count:
-                    continue
                 verify = self._look()
                 if not self._offer_present(market.offers(st, verify), n, x, y) or "下一回合" not in _text(verify):
                     return False
                 verified_full = displayed_price(verify, x, y)
-                if verified_full not in (None, cost):
-                    self._log("价格不一致，跳过", n, cost, verified_full)
+                verified_local = self._price((x, y))
+                if (verified_full not in (None, cost) or verified_local not in (99, cost)
+                        or cost not in (verified_full, verified_local)):
+                    self._log("价格不一致，跳过", n, cost, verified_full, verified_local)
                     continue
                 st["pending"] = rec
                 self._save_state()  # remembered in case stopped before purchase is recorded
-                self._click(x, y, 1.25)
+                # The click itself only needs to land; balance polling below
+                # confirms the purchase before any state or money is trusted.
+                self._click(x, y, _SHOP_CLICK_SETTLE)
                 after = self._settled_balance(money - cost)
                 if after != money - cost:
                     self._log("交易待核实", money, n, cost, after)
@@ -774,13 +922,20 @@ class CardGameRunner:
                 break
             else:
                 if money >= 23 and turn < 3 and any(
-                    str(line.get("t", "")).strip() == "更换" and abs(line.get("cx", 1e9) - 748) < 25
+                    str(line.get("t", "")).strip() == "更换"
+                    and abs(line.get("cx", 1e9) - 748) < 25
+                    and abs(line.get("cy", 1e9) - 967) < 25
                     for line in ls
                 ):
-                    self._click(*SHOP_REROLL, 1.55)
-                    if self._money() == money:
+                    expected = money - 4 - rerolls
+                    self._click(*SHOP_REROLL, _SHOP_CLICK_SETTLE)
+                    # Each reroll costs one more than the previous: 4, 5, 6.
+                    # Wait adaptively for the deduction, then still require a
+                    # second equal read before treating the reroll as settled.
+                    if self._settled_balance(expected) != expected or self._stable_money() != expected:
                         self._log("更换未确认")
                         return False
+                    rerolls += 1
                     continue
                 return self._next_round_btn(ls)
         return False
@@ -811,33 +966,86 @@ class CardGameRunner:
             if "桌边服务" in t and "下一回合" in t:
                 if not self._shop(ls):
                     return "idle"
-                self._click(*SHOP_NEXT, 1.3)
+                self._table_click(*SHOP_NEXT, ("下一回合", "桌边服务"), 1.3)
             elif "回合开始" in t and "对手得分" in t:
                 match = re.search(r"回合(\d+/\d+)", t)
                 if match:
                     st["banner"] = match[1]
-                self._click(960, 300, 0.9)
+                self._table_click(960, 300, ("回合开始",), 0.9)
             elif "剩余出牌次数" in t or ("胜利奖励" in t and "秘密线索" in t):
                 for knower in st.get("knowers", []):
                     if knower.get("name") == "苦修" and st.get("disc", 0) >= 3:
                         knower["mult"] = round(knower.get("mult", 1) + 0.3, 2)
                 self._save_state()
                 self._log("胜利", st.get("cur_round"))
-                self._click(960, 250, 1.0)  # clue/victory page: skip at once
+                # clue/victory page: skip at once, then wait until the reward
+                # heading is really gone instead of always sleeping a full second
+                self._table_click(960, 250, ("胜利奖励", "秘密线索"), 1.0)
             elif ("出牌" in t or "弃牌" in t) and ("对方" in t or "火漆" in t) and "回合" in t:
                 status, _ = self._status(ls)
                 self._pilot_hand(ls, status)
             else:
-                self._sleep(0.55)
+                self._sleep(_UNKNOWN_PAGE_POLL)
                 continue
             idle = self.session.now()
         self._log("停止，无法确认界面", t[:300])
         return "idle"
 
     # --------------------------------------------------------------- campaign
+    @staticmethod
+    def _control_at(lines, x, y, text=None):
+        """Find the OCR control nearest a click point (optionally by label)."""
+        candidates = []
+        for item in lines:
+            label = _text([item])
+            cx, cy = item.get("cx", 1e9), item.get("cy", -1e9)
+            if abs(cx - x) > 120 or abs(cy - y) > 70:
+                continue
+            if text is not None and label != text:
+                continue
+            candidates.append((abs(cx - x) + abs(cy - y), cx, cy, label))
+        return min(candidates, key=lambda value: value[0]) if candidates else None
+
+    def _wait_control_gone(self, before, x, y, timeout):
+        """Wait for two frames confirming the clicked control is really gone."""
+        grep = self._control_at(before, x, y)
+        if not grep:
+            # Never turn an unreadable button into an instant retry.
+            self._sleep(timeout)
+            return False
+        baseline_labels = {_text([item]) for item in before}
+        label = grep[3]
+        deadline = self.session.now() + timeout
+        missing = 0
+        while True:
+            self._sleep(_CLICK_POLL)
+            lines = self._look()
+            if not self._control_at(lines, x, y, label):
+                missing += 1
+                # A missing OCR box alone is not proof that the click worked.
+                # Require two such frames *and* some new page text as positive
+                # evidence; a blank loading frame or a dropped label keeps the
+                # original full timeout instead of inviting a duplicate click.
+                current_labels = (_text([item]) for item in lines)
+                new_text = any(text and text not in baseline_labels for text in current_labels)
+                if missing >= 2 and new_text:
+                    # The next outer loop can classify this already-observed
+                    # page without immediately taking a duplicate screenshot.
+                    self._next_lines = lines
+                    return True
+            else:
+                missing = 0
+            if self.session.now() >= deadline:
+                return False
+
     def _campaign_click(self, x, y, wait=4):
+        before = self._last_lines
         self._click(x, y, 0.0)
-        self._sleep(wait * 0.55)  # upstream campaign.click: no readback delay, short pause
+        # Keep the original timeout budget.  On a normal transition two
+        # consecutive frames without the old control return much sooner;
+        # loading pages, slow transitions and unreadable labels still get the
+        # full conservative wait.
+        self._wait_control_gone(before, x, y, wait * 0.55)
 
     @staticmethod
     def _stamina(ls):
@@ -986,7 +1194,7 @@ class CardGameRunner:
                         # The pilot spins internally on unknown pages; when it
                         # returns without a click, pause briefly so the idle
                         # deadline (rather than a hot loop) bounds retries.
-                        self._sleep(0.55)
+                        self._sleep(_UNKNOWN_PAGE_POLL)
                     if kicks >= 120:
                         raise _Stop("长时间无可操作按钮，已停止")
                     continue

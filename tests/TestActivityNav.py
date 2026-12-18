@@ -45,9 +45,9 @@ class FakeSession:
 class TestActivityTemplates(unittest.TestCase):
     def test_all_navigation_templates_are_loaded(self):
         templates = activity_nav.load_templates()
-        # 51 navigation templates plus 124 training/combat templates copied from
+        # 51 navigation templates plus 125 training/combat templates copied from
         # the same ok-sp 1920x1080 calibration set.
-        self.assertEqual(len(templates), 175)
+        self.assertEqual(len(templates), 176)
         self.assertEqual(activity_nav.missing_templates("coffee"), [])
         self.assertEqual(activity_nav.missing_templates("vine"), [])
 
@@ -219,12 +219,29 @@ class TestActivityObserve(unittest.TestCase):
             "activity_coffee_art": (200, 540),
         }
         hit = lambda key, *args, **kwargs: points.get(key)
+        # A clickable card is bright. A dark card is already pressed or masked.
+        frame[515:565, 175:225] = 180
         self.assertEqual(
             activity_nav.observe("coffee", frame, hit),
             ("coffee", (200, 540)),
         )
+        frame[515:565, 175:225] = 0
+        self.assertIsNone(activity_nav.observe("coffee", frame, hit))
+        frame[515:565, 175:225] = 180
         points["activity_coffee_art"] = (260, 540)
         self.assertIsNone(activity_nav.observe("coffee", frame, hit))
+
+    def test_coffee_and_redvine_cards_are_clickable_on_real_activity_selection_screen(self):
+        frame = cv2.imread("tests/images/activity_hub_16x9.png", cv2.IMREAD_COLOR)
+        self.assertIsNotNone(frame)
+        self.assertEqual(frame.shape[:2], (1080, 1920))
+        hit = activity_nav.make_hit(frame)
+        for mode in ("coffee", "vine"):
+            with self.subTest(mode=mode):
+                self.assertEqual(
+                    activity_nav.observe(mode, frame, hit),
+                    (mode, hit("activity_" + mode + "_art", *activity_nav.CARD_ART[mode])),
+                )
 
 
 class TestActivityNavigate(unittest.TestCase):
@@ -255,6 +272,19 @@ class TestActivityNavigate(unittest.TestCase):
             return None
 
         self.assertTrue(activity_nav.ensure_ready("coffee", session, observe_fn=observe))
+        self.assertEqual(session.actions, [("press", "f")])
+        self.assertEqual(calls, [False, True, True, True])
+
+    def test_coffee_default_observer_also_confirms_entrance(self):
+        session = FakeSession()
+        calls = []
+
+        def observe(mode, frame, hit, local_only=False):
+            calls.append(local_only)
+            return ("ready", None) if len(calls) <= 3 else None
+
+        with patch.object(activity_nav, "observe", side_effect=observe):
+            self.assertTrue(activity_nav.ensure_ready("coffee", session))
         self.assertEqual(session.actions, [("press", "f")])
         self.assertEqual(calls, [False, True, True, True])
 
@@ -338,6 +368,47 @@ class TestActivityNavigate(unittest.TestCase):
         self.assertEqual(reason, "未找到活动交互提示，已停止前进")
         self.assertEqual(sum(1 for action in session.actions if action == ("down", "w")), 8)
         self.assertEqual(session.actions[-1], ("up", "w"))
+
+    def test_walk_holds_grow_while_target_remains_visible_and_reset_after_loss(self):
+        session = FakeSession()
+        holds = []
+        held_at = {}
+
+        def key_down(key):
+            session.actions.append(("down", key))
+            if key == "w":
+                held_at[key] = session.time
+
+        def key_up(key):
+            session.actions.append(("up", key))
+            if key == "w":
+                holds.append(round(session.time - held_at[key], 6))
+
+        session.key_down = key_down
+        session.key_up = key_up
+        lost_once = {"value": False}
+
+        def observe(mode, frame, local_only=False):
+            if (not lost_once["value"]
+                    and sum(action == ("down", "w") for action in session.actions) == 5):
+                lost_once["value"] = True
+                return None
+            return ("approach", "w")
+
+        reason = activity_nav.navigate(
+            "coffee", ("approach", "w"), session, observe_fn=observe
+        )
+        self.assertEqual(reason, "未找到活动交互提示，已停止前进")
+        self.assertEqual(holds, [0.12, 0.12, 0.22, 0.22, 0.36, 0.12, 0.12, 0.22])
+        self.assertEqual(session.actions[-1], ("up", "w"))
+
+    def test_walk_hold_ladder_is_bounded_at_the_longest_tier(self):
+        self.assertEqual(activity_nav.WALK_HOLD_TIERS, (0.12, 0.22, 0.36))
+        self.assertEqual(activity_nav.walk_hold_seconds(-1), 0.12)
+        self.assertEqual(
+            [activity_nav.walk_hold_seconds(step) for step in range(8)],
+            [0.12, 0.12, 0.22, 0.22, 0.36, 0.36, 0.36, 0.36],
+        )
 
     def test_navigation_rejects_target_outside_known_button_area(self):
         session = FakeSession()

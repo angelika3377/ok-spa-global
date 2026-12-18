@@ -4,9 +4,14 @@ This page shows you how to install ok-spa on Windows and run your first task saf
 
 ## Download and install
 
-1. Open [ok-spa Releases](https://github.com/yiboTvT/ok-spa/releases/latest) and download the latest Windows package.
-2. Choose either the installer (`setup`) or the full archive (`full`). Both include the Python runtime and dependencies needed to run the app, so no separate development environment is required.
-3. For the installer, follow the setup wizard. For the full archive, extract it completely to a folder where you have write permission. Do not run it directly from the archive preview.
+1. Download the latest Windows release from [GitHub Releases](https://github.com/yiboTvT/ok-spa/releases/latest), choosing the package that suits you:
+    - **Recommended installer** (filename includes `-http-update`): fetches runtime dependencies and future updates over HTTP; no Git or local Python setup is required.
+    - **Original installer**: uses a Git source and requires Git and pip on your machine.
+    - **Portable package** (full archive): extract it completely to a writable folder before launching, and do not run it directly from the archive preview.
+2. The two installers have separate shortcuts and uninstall entries: install them in separate folders and do not overwrite one with the other. Every release package provides the Python runtime and dependencies appropriate to its install method.
+3. [Already have a MirrorChyan CDK? Download from MirrorChyan](https://mirrorchyan.com/zh/projects?rid=yiboTvT_ok-spa&source=ok-spa-release).
+
+Standalone release packages can choose GitHub Releases or MirrorChyan as their update source on the About page; MirrorChyan downloads require a valid CDK. A source checkout does not apply packaged self-updates. See [Settings and Configuration](configuration.md) for update details.
 
 ## First run
 
@@ -24,11 +29,11 @@ This page shows you how to install ok-spa on Windows and run your first task saf
 | Stop and clear the queue | `Ctrl+Alt+F8` | Stops the current task and clears any one-time tasks waiting to run |
 | Stop the current task | Stop button on the Tasks page | Stops only the task that is currently running |
 
-When a task is paused or stopped, it releases any keyboard keys or mouse buttons it was holding. Use Stop to end a run; switching away from or minimizing the game is not a substitute.
+When a task is paused or stopped, it immediately releases any keyboard keys or mouse buttons it was holding. In the default foreground mode, switching to another window or minimizing the game pauses the task automatically and returning to the game resumes it; the pause does not count against task waits or recognition timeouts. A manual pause stays paused when you return and requires `F9` or the resume control. Use Stop to end a run; switching away from or minimizing the game is not a substitute.
 
 ## Keeping runs stable
 
-- **Keep the game window displayed normally and in the foreground.** Tasks use real foreground mouse and keyboard input by default. Switching to another window interrupts actions that need foreground focus; minimizing or fully covering the game may also stop frame updates and end a task early.
+- **Keep the game window displayed normally and in the foreground.** Tasks use real foreground mouse and keyboard input by default. Switching away pauses them and returning resumes them, but minimizing or fully covering the game may still stop frame updates so the task cannot recover.
 - **Do not use the mouse or keyboard at the same time.** The task sends input while it runs, so manual input will interfere with it. Run only one one-time task at a time.
 - **Use a normal Windows desktop session.** Running the app or game in a low-privilege process, sandbox, or session without an interactive desktop can prevent screen capture or input.
 - **Start with low-risk features.** Use read-only preview or settings that do not claim rewards first. Once you have confirmed the readings are correct, decide whether to enable claims, travel-pass spending, or other actions.

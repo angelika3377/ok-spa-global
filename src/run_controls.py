@@ -10,6 +10,9 @@ def stop_tasks(executor, controller):
     # An exclusive owner (e.g. MCP) manages its own run and cancellation.
     if executor is None or executor.exclusive_owner is not None or executor.exit_event.is_set():
         return
+    focus_controller = getattr(executor, "_focus_pause_controller", None)
+    if focus_controller is not None:
+        focus_controller.cancel_auto_resume()
     if controller.starting:
         controller.cancel_start()
     # executor.stop() shuts down the entire application. Pause scheduling instead.

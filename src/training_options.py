@@ -37,9 +37,10 @@ CATEGORY_HELP = (
 )
 DUNGEON_HELP = (
     "Choose the dungeon to clear automatically in this category. The task selects this "
-    "card in the game's training list, takes the highest unlocked difficulty and uses "
-    "the stamina budget below for single or doubled rewards. It never buys stamina or "
-    "changes your team."
+    "card in the game's training list and takes the highest unlocked difficulty. Use "
+    "Training Mode below to run until stamina is insufficient or for a fixed number of "
+    "completed runs, and Training Claim Multiplier to choose single or doubled rewards. "
+    "It never buys stamina or changes your team."
 )
 
 

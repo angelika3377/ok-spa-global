@@ -8,9 +8,13 @@ has.  The OpenCV colour conversions use the BGR constants accordingly.
 
 Ranks: ``TM_CCOEFF_NORMED`` template matching against the thresholded glyph
 templates in ``assets/cardgame/templates`` (relative to the repository root).
-Suits: colour of the centre icon: gold=M moon, red=R rose, blue=S snow,
-green=F feather.  Card ids are ``<rank><suit>`` (e.g. ``AM``, ``TS``).
+A low-confidence binary match is retried against the original grayscale
+corner, so dim or anti-aliased strokes above the binary threshold can still be
+read instead of becoming an uncertain hand.  Suits: colour of the centre icon:
+gold=M moon, red=R rose, blue=S snow, green=F feather.  Card ids are
+``<rank><suit>`` (e.g. ``AM``, ``TS``).
 """
+import functools
 import os
 
 import cv2
@@ -106,6 +110,14 @@ def glyph(a, l, t):
     return (g < 110).astype(np.uint8) * 255
 
 
+def _glyph_gray(a, l, t):
+    """Return the 40x36 grayscale rank corner, or ``None`` if it is cut off."""
+    c = a[t + 6:t + 46, l + 6:l + 42]
+    if c.shape[:2] != GLYPH:
+        return None
+    return cv2.cvtColor(c, cv2.COLOR_BGR2GRAY)
+
+
 def suit(a, l, t):
     """Return ``(suit_letter, confidence)`` from the coloured centre icon (``'?'`` if absent)."""
     reg = a[t + 50:t + 135, l + 12:l + 98]
@@ -120,16 +132,17 @@ def suit(a, l, t):
     return k, round(votes[k] / max(1, m.sum()), 2)
 
 
-def templates():
-    """Load and validate the shipped rank glyph templates, keyed by rank in RANKS."""
+@functools.lru_cache(maxsize=4)
+def _templates_at(folder):
+    """Load one template folder once; failed validation is never cached."""
     out = {}
-    names = os.listdir(TPL) if os.path.isdir(TPL) else []
+    names = os.listdir(folder) if os.path.isdir(folder) else []
     for f in names:
         if f.endswith(".png"):
             # cv2.imread returns None for non-ASCII paths on Windows (e.g. a folder
             # named 桌面), which later fails matchTemplate with (-215) !_templ.empty();
             # decode from bytes instead.
-            buf = np.fromfile(os.path.join(TPL, f), np.uint8)
+            buf = np.fromfile(os.path.join(folder, f), np.uint8)
             t = cv2.imdecode(buf, cv2.IMREAD_GRAYSCALE) if buf.size else None  # imdecode raises on 0 bytes
             # A one-colour template has no features and TM_CCOEFF_NORMED scores it 1.0 against anything.
             if t is not None and t.shape == GLYPH and t.min() < t.max():
@@ -137,8 +150,18 @@ def templates():
     # A missing rank is never reported as '?': its cards match the nearest other rank with high confidence.
     missing = [r for r in RANKS if r not in out]
     if missing:
-        raise SystemExit(f'模板缺失：缺少点数 {" ".join(missing)} 的可用模板（{TPL}），请重新下载安装')
+        raise SystemExit(f'模板缺失：缺少点数 {" ".join(missing)} 的可用模板（{folder}），请重新下载安装')
     return out
+
+
+def templates():
+    """Load and validate the shipped rank glyph templates, keyed by rank in RANKS.
+
+    The PNGs do not change during a run.  Caching by folder avoids decoding and
+    validating all rank templates for every hand/selection scan; a missing or
+    invalid template raises before anything is cached.
+    """
+    return _templates_at(os.path.abspath(TPL))
 
 
 _RANK_RETRY_BELOW = 0.68
@@ -146,7 +169,7 @@ _RANK_SCALES = (0.95, 1.0, 1.05)
 
 
 def _rank_dog(gray):
-    """Local structural signal for a dim glyph (kept import-free for hygiene)."""
+    """Local structural signal for a thresholded glyph (kept import-free for hygiene)."""
     base = cv2.GaussianBlur(gray.astype(np.float32), (0, 0), 1.0)
     return base - cv2.GaussianBlur(base, (0, 0), 4.0)
 
@@ -171,23 +194,104 @@ def _rank_robust_score(g, dog_g, template):
     return max(0.0, best)
 
 
-def rank(gl, tpls):
-    """Return ``(rank, confidence)``.  Confidence is lifted to 0.85 when the winner is clearly ahead."""
+_RANK_GRAY_MIN_STD = 1.0
+_RANK_GRAY_ACCEPT = 0.80
+_RANK_MARGIN = 0.15
+
+
+def _rank_gray_scores(gray, tpls):
+    """Score the unthresholded corner, where dim strokes still carry their shape.
+
+    ``TM_CCOEFF_NORMED`` ignores a positive brightness scale/offset, so the
+    same shipped templates work on low-contrast glyphs that ``glyph()`` turns
+    into a blank (or badly eroded) binary image.  A featureless or noise-only
+    corner has no usable glyph shape: reject constants explicitly and require
+    a clear winner before these scores are allowed to replace the binary one.
+    """
+    if not isinstance(gray, np.ndarray) or gray.shape != GLYPH:
+        return None
+    dark = 255.0 - gray.astype(np.float32)
+    if float(dark.std()) < _RANK_GRAY_MIN_STD:
+        return None
+    g = cv2.copyMakeBorder(dark, 4, 4, 4, 4, cv2.BORDER_CONSTANT)
+    out = {}
+    for r, lst in tpls.items():
+        best = 0.0
+        for template in lst:
+            for scale in _RANK_SCALES:
+                if scale == 1.0:
+                    t = template.astype(np.float32)
+                else:
+                    t = cv2.resize(template, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA).astype(np.float32)
+                if t.shape[0] > g.shape[0] or t.shape[1] > g.shape[1]:
+                    continue
+                raw = cv2.matchTemplate(g, t, cv2.TM_CCOEFF_NORMED)
+                best = max(best, float(np.nan_to_num(raw, nan=0.0, posinf=0.0, neginf=0.0).max()))
+        out[r] = best
+    return out
+
+
+def rank(gl, tpls, gray=None):
+    """Return ``(rank, confidence)``.  Confidence is lifted to 0.85 when the winner is clearly ahead.
+
+    ``gray`` is the optional unthresholded corner.  When the binary match is
+    uncertain, a clear grayscale winner is merged in before the final margin
+    check; without ``gray`` the historical binary-only behaviour is kept.
+    """
     g = cv2.copyMakeBorder(gl, 4, 4, 4, 4, cv2.BORDER_CONSTANT)
     sc = {r: max(float(cv2.matchTemplate(g, t, cv2.TM_CCOEFF_NORMED).max()) for t in lst) for r, lst in tpls.items()}
     if sc and max(sc.values()) < _RANK_RETRY_BELOW:
-        # Ordinary matching handles normal frames; dim or slightly rescaled
-        # glyphs retry with a grayscale high-pass constraint at nearby scales.
+        # Ordinary matching handles normal frames; a thresholded glyph with
+        # slightly different stroke thickness retries the binary shape with a
+        # high-pass constraint at nearby scales.
         dog_g = _rank_dog(g)
         sc = {r: max(_rank_robust_score(g, dog_g, t) for t in lst) for r, lst in tpls.items()}
+    if sc and max(sc.values()) < _RANK_GRAY_ACCEPT and gray is not None:
+        # Dim/anti-aliased strokes can be erased by the fixed 110 threshold.
+        # The grayscale corner keeps them, so use it only as a fallback and
+        # only when it identifies one rank clearly; otherwise the original
+        # low-confidence result is returned and the runner keeps its safety stop.
+        gray_sc = _rank_gray_scores(gray, tpls)
+        if gray_sc:
+            gs = sorted(gray_sc.items(), key=lambda kv: -kv[1])
+            gbest, gscore = gs[0]
+            gsecond = gs[1][1] if len(gs) > 1 else 0.0
+            if gscore >= _RANK_GRAY_ACCEPT and gscore - gsecond >= _RANK_MARGIN:
+                sc = {r: max(score, gray_sc.get(r, 0.0)) for r, score in sc.items()}
     if not sc:
         return "?", 0.0
     top = sorted(sc.items(), key=lambda kv: -kv[1])
     best, score = top[0]
     second = top[1][1] if len(top) > 1 else 0
-    if score >= 0.65 and score - second >= 0.15:
+    if score >= 0.65 and score - second >= _RANK_MARGIN:
         score = max(score, 0.85)
     return best, round(score, 2)
+
+
+def _check_raised(a, band, layout, at):
+    """Reject false tops on bright scenery only when the normal row is unambiguous."""
+    if len(layout) < 5:
+        return layout
+    base = max(t for _, t in layout)
+    if all(base - t <= 15 for _, t in layout):
+        return layout
+    row = sorted(t for _, t in layout)[len(layout) // 2]
+    if base - row > 3 or sum(abs(t - row) <= 3 for _, t in layout) * 2 <= len(layout):
+        return layout
+
+    def white_top(l, t):
+        y = t - 650
+        return (band[y:y + 40, l + 8:l + 83] > 200).mean()
+
+    checked = []
+    for l, t in layout:
+        # A real raised card still has a white top and a readable corner.
+        if (row - t > 15 and at(l, t)[1] < .8 and white_top(l, t) < .5
+                and white_top(l, row) >= .7 and at(l, row)[1] >= .8
+                and suit(a, l, row)[1] >= .6):
+            t = row
+        checked.append((l, t))
+    return checked
 
 
 def read_hand(a):
@@ -210,7 +314,7 @@ def read_hand(a):
     def at(l, t):
         if (l, t) not in ranks:
             g = glyph(a, l, t)
-            ranks[l, t] = rank(g, tpls) if g.shape == GLYPH else ("?", 0)
+            ranks[l, t] = rank(g, tpls, _glyph_gray(a, l, t)) if g.shape == GLYPH else ("?", 0)
         return ranks[l, t]
 
     # Nine and ten cards occupy the same tray.  During a deal the width rule
@@ -224,12 +328,30 @@ def read_hand(a):
 
         if quality(ten) > quality(cs):
             cs = ten
+        # Extra hand slots narrow the same tray. Only change spacing on a
+        # flat hand with every new corner independently legible.
+        if min(at(*p)[1] for p in cs) < .8:
+            for count in (11, 12):
+                candidate = _layout(band, count)
+                if (all(803 <= y <= 814 for _, y in candidate)
+                        and all(at(*p)[1] >= .8 for p in candidate)
+                        and all(suit(a, *p)[1] >= .6 for p in candidate)):
+                    cs = candidate
+                    break
+            else:
+                # At the wrong spacing even a raised card may be missed.
+                # Retain the last confirmed layout only if it shows movement.
+                if LAST_N[0] in (11, 12):
+                    candidate = _layout(band, LAST_N[0])
+                    if any(y < 790 for _, y in candidate):
+                        cs = candidate
+    cs = _check_raised(a, band, cs, at)
     base = max(t for l, t in cs) if cs else 0
     raised = any(base - t > 15 for l, t in cs)
     if not raised:
         LAST_N[0] = len(cs)
     elif LAST_N[0] and LAST_N[0] != len(cs):
-        cs = _layout(band, LAST_N[0])
+        cs = _check_raised(a, band, _layout(band, LAST_N[0]), at)
         base = max(t for l, t in cs) if cs else 0
     for l, t in cs:
         r, rs = at(l, t)
@@ -239,3 +361,127 @@ def read_hand(a):
         res.append(dict(card=r + s, rank_conf=rs, suit_conf=ss, x=l + CW // 2, y=t + 90,
                         selected=bool(base - t > 15)))
     return res
+
+
+def edge_selection(a, before):
+    """Which confirmed cards are raised, from the strip just above each card's lower edge.
+
+    The strip (old y + 56..64, x - 10..x + 20) is the part of card i its
+    right neighbour never covers: a card in place shows white there, a raised
+    card shows the table.  Anything in between (still moving) returns None.
+    """
+    out = set()
+    for i, old in enumerate(before, 1):
+        if old["selected"]:
+            return None
+        band = a[old["y"] + 56:old["y"] + 64, old["x"] - 10:old["x"] + 20]
+        if band.shape[:2] != (8, 30):
+            return None
+        white = np.all(band > 200, axis=2).mean()
+        if white < .1:
+            out.add(i)
+        elif white < .6:
+            return None
+    return out
+
+
+def checked_selection(a, current, before, *, tpls=None):
+    """Corner check, falling back to the lower-edge check when the layout was lost."""
+    got = _checked_selection(a, current, before, tpls=tpls)
+    if got is LOST:
+        return edge_selection(a, before)
+    if (got is None and before and len(before) >= 2
+            and before[1]["x"] - before[0]["x"] < 100
+            and len(current) == len(before) and a.shape[:2] == GLYPH_FRAME):
+        # Tight hand: a raised card's corner can be covered by the next
+        # raised card.  Accept only when the reader's flags and every
+        # card's lower edge agree.
+        edge = edge_selection(a, before)
+        if edge is not None and edge == {i for i, c in enumerate(current, 1) if c["selected"]}:
+            return edge
+    return got
+
+
+LOST = object()  # _checked_selection: the reader lost the hand layout
+
+
+def _checked_selection(a, current, before, *, tpls=None):
+    """Verify vertical movement against the confirmed hand, never the desired move.
+
+    Returns None on an ambiguous frame: the caller must rescan without clicking.
+    """
+    if not before or a.shape[:2] != GLYPH_FRAME:
+        return None
+    if len(current) != len(before):
+        return LOST
+    if any(abs(o["x"] - n["x"]) > 12 for o, n in zip(before, current)) and not any(o["selected"] for o in before):
+        return LOST
+    if tpls is None:
+        tpls = templates()
+    selected = set()
+    for i, (old, now) in enumerate(zip(before, current), 1):
+        if old["selected"] or abs(old["x"] - now["x"]) > 12:
+            return None
+        normal = old["y"] - 90
+        top = now["y"] - 90
+        expected = old["card"]
+        left = now["x"] - CW // 2
+
+        def matches(y):
+            # Raised cards expand slightly, shifting the left corner a few pixels.
+            original_left = old["x"] - CW // 2
+            xs = (left, original_left, left - 5, left + 5)
+            if y < normal - 15:
+                # The raised card grows around its original centre (110 -> 126).
+                xs += (original_left - 8,)
+            for x in dict.fromkeys(xs):
+                if x == left and y == top:
+                    r, score = now["card"][0], now["rank_conf"]
+                else:
+                    g = glyph(a, x, y)
+                    if g.shape != GLYPH:
+                        continue
+                    r, score = rank(g, tpls, _glyph_gray(a, x, y))
+                if (score < .8 or r != expected[0]) and y < normal - 15:
+                    # Raised cards are about 1.14x larger in the 1080p capture.
+                    corner = a[y:y + 55, x:x + 52]
+                    if corner.shape[:2] == (55, 52):
+                        scaled = cv2.resize(corner, (46, 48))
+                        g = glyph(scaled, 0, 0)
+                        r, score = rank(g, tpls, _glyph_gray(scaled, 0, 0))
+                if score >= .8 and r == expected[0]:
+                    # Overlap can obscure the suit.  A clear contradiction is unsafe.
+                    if y == top:
+                        s, confidence = now["card"][-1], now["suit_conf"]
+                    else:
+                        s, confidence = suit(a, left, y)
+                    return confidence < .6 or s == expected[1]
+            return False
+
+        if abs(normal - top) <= 15:
+            if not matches(top):
+                # An unreadable corner on an unmoved card need not block the
+                # whole hand.  Confirm its exposed edge and suit instead.
+                if (abs(normal - top) > 3 or now["rank_conf"] >= .8
+                        or now["suit_conf"] < .6 or now["card"][-1] != expected[1]):
+                    return None
+                x = old["x"]
+                band = a[normal - 48:normal + 35, x - 10:x + 18]
+                if band.shape[:2] != (83, 28):
+                    return None
+                white = np.all(band > 200, axis=2)
+                if white[:40].mean() > .25 or white[48:].mean() < .70:
+                    return None
+            continue
+        if top > normal:
+            return None
+        up, down = matches(top), matches(normal)
+        # A lit action button can sit above the raised card.  Verify the
+        # expected corner at the actual raised row, never the button itself.
+        if not up and normal - top > 90:
+            up = matches(normal - 67)
+        if up == down:
+            return None
+        if up:
+            selected.add(i)
+    return selected

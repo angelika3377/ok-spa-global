@@ -6,7 +6,7 @@ from src.battle_vision import (
     find_resolve_prompt,
     prompt_region_from_config,
 )
-from src.combat_input import combat_input
+from src.combat_input import combat_input, supports_stationary_click
 from src.diagnostic_log import record_diagnostic
 from src.task_diagnostics import describe_box, record_poll
 from src.tasks.GameTriggerTask import GameTriggerTask
@@ -29,7 +29,9 @@ class AutoResolveTask(ForegroundGuard, GameTriggerTask):
             "and the held light attack is chained back after the right-click."
         )
         self.trigger_branch = "Combat Assist"
-        self.trigger_interval = 0.12
+        # Prompts can be visible only briefly: poll at 25 Hz; the old 0.12 s
+        # interval added up to ~120 ms of avoidable detection lag.
+        self.trigger_interval = 0.04
         self._last_click_at = 0.0
         self.default_config.update({
             "_enabled": True,
@@ -129,7 +131,14 @@ class AutoResolveTask(ForegroundGuard, GameTriggerTask):
             )
             return False
         with combat_input.prompt_response():
-            self.right_click(match.center_x, match.center_y, after_sleep=0.05)
+            if supports_stationary_click(getattr(self.executor, "interaction", None)):
+                # Pynput/PyDirect accept (-1, -1) as "click at the current
+                # cursor".  Moving onto the hint icon costs ok-script another
+                # 20 ms sleep before the press and yanks the cursor away from
+                # where Auto Battle is holding its attack.
+                self.right_click(-1, -1, after_sleep=0.05)
+            else:
+                self.right_click(match.center_x, match.center_y, after_sleep=0.05)
             self._last_click_at = time.monotonic()
             self.info_set("Last Prompt", "化解")
             self.log_info("Resolve prompt icon detected; right-clicked to counter.", notify=True)

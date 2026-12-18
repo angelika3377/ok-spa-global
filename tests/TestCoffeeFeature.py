@@ -231,6 +231,34 @@ def patch_vision(session):
     )
 
 
+class TestCoffeeFrameCache(unittest.TestCase):
+    def test_each_key_is_matched_once_per_capture_including_misses(self):
+        session = RuleSession("unknown", rules={"daily": 0.91})
+        engine = CoffeeEngine(session)
+        calls = []
+
+        def fake_match(frame, key):
+            calls.append((id(frame), key))
+            return session.rules.get(key, 0.0)
+
+        with patch.object(vision, "match", side_effect=fake_match):
+            first = engine._screen()
+            self.assertEqual(engine._match(first, "daily"), 0.91)
+            self.assertEqual(engine._match(first, "daily"), 0.91)
+            # Negative results are reusable for this frame too.
+            self.assertEqual(engine._match(first, "heat"), 0.0)
+            self.assertEqual(engine._match(first, "heat"), 0.0)
+            self.assertEqual([key for _, key in calls], ["daily", "heat"])
+
+            replacement = make_frame(red_cost=True)
+            session.frame = replacement
+            second = engine._screen()
+            self.assertIsNot(first, second)
+            self.assertEqual(engine._match(second, "daily"), 0.91)
+            self.assertEqual(engine._match(second, "heat"), 0.0)
+        self.assertEqual([key for _, key in calls], ["daily", "heat", "daily", "heat"])
+
+
 class RuleSession(SessionBase):
     """A session stuck on one screen, with fixed recognizer results."""
 
@@ -254,6 +282,15 @@ class RuleSession(SessionBase):
 
     def levels(self, a):
         return list(self.level_values)
+
+
+class ClickClockRuleSession(RuleSession):
+    """Record when a level-start button is clicked so timeout bounds are exact."""
+
+    def click(self, x, y):
+        if (x, y) in ((1666, 933), (1645, 940)):
+            self.start_click_at = self.clock
+        super().click(x, y)
 
 
 class FastSession(SessionBase):
@@ -353,12 +390,12 @@ class FastSession(SessionBase):
 
     def park_cursor(self):
         # Optional protocol hook: must run immediately after the tile click and
-        # before the 0.115 s wait, without moving the fake clock.
+        # before the tile-settle wait, without moving the fake clock.
         self.park_calls += 1
         self.events.append(("park", self.clicks[-1], self.clock))
 
     def sleep(self, seconds):
-        if seconds == 0.115:
+        if seconds == 0.095:
             self.events.append(("sleep", seconds, self.clock))
         super().sleep(seconds)
 
@@ -525,7 +562,7 @@ class TestCoffeeEngine(unittest.TestCase):
         self.assertEqual(session.clicks, [(788, 763)])
         self.assertEqual(session.saves, [("refill", "state")])
         self.assertEqual(session.screen_calls, 2)
-        self.assertEqual(session.sleeps[:2], [0.055, 0.4])
+        self.assertEqual(session.sleeps[:2], [0.04, 0.4])
         self.assertIn("开始，模式： 日常营业", session.logs)
 
     def test_daily_full_stars_returns_success_message(self):
@@ -538,7 +575,7 @@ class TestCoffeeEngine(unittest.TestCase):
         self.assertEqual(session.saves, [("list", "state")])
         self.assertEqual(session.clicks, [])
         self.assertEqual(session.screen_calls, 2)
-        self.assertEqual(session.sleeps, [0.055, 0.65])
+        self.assertEqual(session.sleeps, [0.04, 0.65])
 
     def test_daily_no_candidates_returns_stop_message(self):
         # Not all levels are three-star, but none is still untouched (z == 0).
@@ -549,7 +586,40 @@ class TestCoffeeEngine(unittest.TestCase):
         self.assertEqual(session.logs[-1], "无可继续的未通关关卡，已停止")
         self.assertEqual(session.clicks, [])
         self.assertEqual(session.saves, [("list", "state")])
-        self.assertEqual(session.sleeps, [0.055, 0.65])
+        self.assertEqual(session.sleeps, [0.04, 0.65])
+
+    def test_daily_start_transition_polls_then_still_aborts_when_list_sticks(self):
+        session = ClickClockRuleSession(
+            "list", {"daily": 0.99, "start": 0.99}, [1] * 6 + [0]
+        )
+        session.frame = make_frame(bright_edge=True)
+        with patch_vision(session), self.assertRaises(CoffeeExit) as caught:
+            CoffeeEngine(session).run("Daily")
+        self.assertEqual(str(caught.exception), "返回列表，未确认领奖")
+        self.assertEqual(session.saves, [("list", "state"), ("list", "state")])
+        # The start page may linger briefly, but a daily run must not spin or
+        # wait forever on it: the old immediate abort is still enforced.
+        elapsed = session.clock - session.start_click_at
+        self.assertGreater(elapsed, 2.5)
+        self.assertLessEqual(elapsed, 2.6)
+        self.assertNotIn(2.0, session.sleeps)
+
+    def test_peak_start_transition_still_aborts_when_menu_sticks(self):
+        session = ClickClockRuleSession(
+            "peak",
+            {"peak": 0.99, "peakstart": 0.99, "two": 0.99},
+        )
+        with patch_vision(session), self.assertRaises(CoffeeExit) as caught:
+            CoffeeEngine(session).run("Peak")
+        self.assertEqual(
+            str(caught.exception),
+            "点了开始仍停在峰值营业页面，可能资源不足，已停止，共完成 0 局，领奖 0 次",
+        )
+        self.assertEqual(session.saves, [("peak", "peak_state")])
+        elapsed = session.clock - session.start_click_at
+        self.assertGreater(elapsed, 6.0)
+        self.assertLessEqual(elapsed, 6.1)
+        self.assertNotIn(3.0, session.sleeps)
 
     def test_fast_mode_full_clear_claim_and_rechallenge(self):
         session = FastSession()
@@ -598,12 +668,12 @@ class TestCoffeeEngine(unittest.TestCase):
             self.assertIn(expected, session.logs)
         self.assertEqual(session.logs.count("下一步 0 [0, 3]"), 5)
         self.assertEqual(session.logs.count("下一步 1 [1, 4]"), 5)
-        # step 0 waits 0.36 s, step 1 on target 6 waits 0.44 s; selection waits 0.115 s.
+        # step 0 waits 0.3 s, step 1 on target 6 waits 0.36 s; selection waits 0.095 s.
+        self.assertEqual(session.sleeps.count(0.3), 5)
         self.assertEqual(session.sleeps.count(0.36), 5)
-        self.assertEqual(session.sleeps.count(0.44), 5)
-        self.assertEqual(session.sleeps.count(0.115), 20)
-        self.assertLess(max(session.sleeps), 3.01)
-        # Optional cursor parking: click tile -> park (same instant) -> 0.115 s wait.
+        self.assertEqual(session.sleeps.count(0.095), 20)
+        self.assertLess(max(session.sleeps), 1.6)
+        # Optional cursor parking: click tile -> park (same instant) -> settle wait.
         self.assertEqual(session.park_calls, 20)
         tile_events = [
             i
@@ -616,7 +686,7 @@ class TestCoffeeEngine(unittest.TestCase):
             self.assertEqual(park[0], "park")
             self.assertEqual(park[1], click[1])
             self.assertEqual(park[2], click[2])
-            self.assertEqual(wait, ("sleep", 0.115, click[2]))
+            self.assertEqual(wait, ("sleep", 0.095, click[2]))
 
     def test_fast_mode_red_cost_number_stops_before_claim_click(self):
         session = FastSession(red_cost=True)
@@ -756,7 +826,7 @@ class TestCoffeeMiniGames(unittest.TestCase):
         self.assertEqual(session.keys_up, ["space"])
         self.assertEqual(session.logs[0], "控制火候 319 0.0")
         self.assertEqual(session.logs[1], "火候偏差 81")
-        self.assertEqual(session.sleeps, [0.32, 1.53])
+        self.assertEqual(session.sleeps, [0.25, 1.53])
         self.assertEqual(session.screen_calls, 2)
 
     def test_heat_releases_space_when_screen_raises(self):

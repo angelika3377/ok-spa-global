@@ -63,6 +63,31 @@ class TestInputGuard(unittest.TestCase):
         self.assertIsInstance(held_user_controls(), tuple)
 
 
+class TestStationaryClickSupport(unittest.TestCase):
+    def test_only_real_foreground_backends_click_at_the_current_cursor(self):
+        from src.combat_input import supports_stationary_click
+
+        pynput = type("PynputInteraction", (), {
+            "__module__": "ok.device.interaction_methods.pynput",
+        })
+        pydirect = type("PyDirectInteraction", (), {
+            "__module__": "ok.device.interaction_methods.pydirect",
+        })
+
+        class DerivedPynput(pynput):
+            pass
+
+        self.assertTrue(supports_stationary_click(pynput()))
+        self.assertTrue(supports_stationary_click(pydirect()))
+        self.assertTrue(supports_stationary_click(DerivedPynput()))
+        post_message = type("PostMessageInteraction", (), {
+            "__module__": "ok.device.interaction_methods.post_message",
+        })
+        self.assertFalse(supports_stationary_click(None))
+        self.assertFalse(supports_stationary_click(Mock()))
+        self.assertFalse(supports_stationary_click(post_message()))
+
+
 class _Window:
     hwnd = 0x1234
 
@@ -154,9 +179,9 @@ class TestForegroundGuardWiring(unittest.TestCase):
         flow = TrainingFlow(task, SimpleNamespace(foreground=Mock(side_effect=AssertionError), sleep=Mock()),
                             "实战锻炼", Mock())
         flow._turn("right_small")
-        self.assertEqual(interaction.events, [("move", 960, 540), ("move", 1260, 540)])
+        self.assertEqual(interaction.events, [("move", 960, 540), ("move", 1560, 540)])
         flow._turn("left")
-        self.assertEqual(interaction.events[-1], ("move", 60, 540))
+        self.assertEqual(interaction.events[-2:], [("move", 1808, 540), ("move", 8, 540)])
 
 
 class PostMessageInteraction:
