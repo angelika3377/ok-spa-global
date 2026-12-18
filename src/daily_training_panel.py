@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QFormLayout, QWidget
 
 from ok.ui.qt.kit import ComboBox, Label, NumberBox
 from src import training_options
+from src.task_ui_i18n import display_text
 
 
 def _tr(zh: str, en: str) -> str:
@@ -50,7 +51,8 @@ class DailyTrainingOptions(QWidget):
         self.category_combo = ComboBox(parent=self)
         self.category_combo.setObjectName("trainingDungeonCategory")
         self.category_combo.setAccessibleName(_tr("历练副本分类", "Training dungeon category"))
-        self.category_combo.addItems(list(training_options.TRAINING_DUNGEON_CATEGORIES))
+        for value in training_options.TRAINING_DUNGEON_CATEGORIES:
+            self.category_combo.addItem(display_text(value), value)
         self.category_combo.currentIndexChanged.connect(self._on_category_changed)
         form.addRow(_tr("副本分类", "Category"), self.category_combo)
 
@@ -116,15 +118,16 @@ class DailyTrainingOptions(QWidget):
                                   training_options.NOT_SELECTED)
             if category not in training_options.TRAINING_DUNGEON_CATEGORIES:
                 category = training_options.NOT_SELECTED
-            self.category_combo.setCurrentIndex(max(0, self.category_combo.findText(category)))
+            self.category_combo.setCurrentIndex(max(0, self.category_combo.findData(category)))
 
             supported = category in training_options.SUPPORTED_CATEGORIES
             dungeons = ((training_options.CHOOSE, *training_options.dungeons_in(category))
                         if supported else (training_options.CHOOSE,))
             self.dungeon_combo.clear()
-            self.dungeon_combo.addItems(list(dungeons))
+            for value in dungeons:
+                self.dungeon_combo.addItem(display_text(value), value)
             selected_dungeon = config.get(category, training_options.CHOOSE) if supported else training_options.CHOOSE
-            dungeon_index = self.dungeon_combo.findText(str(selected_dungeon))
+            dungeon_index = self.dungeon_combo.findData(str(selected_dungeon))
             self.dungeon_combo.setCurrentIndex(max(0, dungeon_index))
 
             mode = config.get("Training Mode", "Until Stamina Runs Out")
@@ -161,12 +164,12 @@ class DailyTrainingOptions(QWidget):
 
     def _on_category_changed(self, _index: int) -> None:
         self._commit(training_options.TRAINING_DUNGEON_CATEGORY,
-                     str(self.category_combo.currentText()))
+                     str(self.category_combo.currentData()))
 
     def _on_dungeon_changed(self, _index: int) -> None:
-        category = self.category_combo.currentText()
+        category = self.category_combo.currentData()
         if category in training_options.SUPPORTED_CATEGORIES:
-            self._commit(category, str(self.dungeon_combo.currentText()))
+            self._commit(category, str(self.dungeon_combo.currentData()))
 
     def _on_mode_changed(self, _index: int) -> None:
         value = self.mode_combo.currentData()
