@@ -1,5 +1,8 @@
 import math
+import re
 import time
+
+import numpy as np
 
 from ok import Logger
 from src.combat_input import combat_input
@@ -29,6 +32,16 @@ END_OBSERVATION_SEARCH_X = 0.70
 END_OBSERVATION_SEARCH_Y = 0.80
 # 点击后若界面尚未关闭，至少等待这么久再重试，避免连点。
 END_OBSERVATION_REARM_SECONDS = 5.0
+# The game draws the same button elsewhere, for example to buy in a shop, and it
+# scores as high as the English End Observation button.  Only its label tells
+# them apart, so an unknown or unreadable label is never clicked.
+END_OBSERVATION_LABEL = re.compile(
+    r"观察|observ|\b(?:end|finish|conclude|stop|leave|exit)\b", re.IGNORECASE)
+UNSAFE_BUTTON_LABEL = re.compile(
+    r"继续|购买|支付|兑换|充值|消耗|解锁|确定|确认"
+    r"|continue|buy|purchas|pay|exchang|redeem|top.?up|spend|unlock|sell|trade|confirm",
+    re.IGNORECASE)
+END_OBSERVATION_OCR_THRESHOLD = 0.6
 
 # 寻找线索时右下角会显示缩放/移动镜头提示；即使界面标题没识别到，也据此确认仍在寻找线索。
 SEARCH_PROMPT_TEMPLATE = "寻找线索操作提示"
@@ -173,6 +186,27 @@ class AutoCollectCluesTask(ForegroundGuard, GameTriggerTask):
                 )
             )
         return deduplicate_clue_boxes(candidates, frame_width, frame_height)
+
+    def _button_text(self, frame, box):
+        """Read the label of a matched button; empty when it cannot be read."""
+        left, top = max(0, int(box.x)), max(0, int(box.y))
+        crop = frame[top:int(box.y + box.height), left:int(box.x + box.width)]
+        if crop.size == 0:
+            return ""
+        words = self.ocr(
+            frame=np.ascontiguousarray(crop), threshold=END_OBSERVATION_OCR_THRESHOLD) or []
+        words = sorted(words, key=lambda word: word.x)
+        return " ".join(str(word.name or "") for word in words).strip()
+
+    def _is_end_observation(self, frame, box):
+        text = self._button_text(frame, box)
+        accepted = bool(END_OBSERVATION_LABEL.search(text)) and not UNSAFE_BUTTON_LABEL.search(text)
+        if not accepted:
+            record_poll(
+                self, "end_button_rejected", interval=1.0,
+                text=text, box=describe_box(box),
+            )
+        return accepted
 
     def _was_recently_clicked(self, box, frame_width, frame_height):
         center_x, center_y = _center(box)
@@ -336,6 +370,8 @@ class AutoCollectCluesTask(ForegroundGuard, GameTriggerTask):
                 to_x=1,
                 to_y=1,
             )
+            if end_box and not self._is_end_observation(frame, end_box):
+                end_box = None
             if end_box:
                 break
         if not end_box:

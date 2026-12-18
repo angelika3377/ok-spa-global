@@ -3,6 +3,7 @@ from pathlib import Path
 from unittest.mock import Mock, call, patch
 
 import cv2
+import numpy as np
 from ok import Box
 from ok.core.translation import get_translations
 from ok.feature.FeatureSet import FeatureSet
@@ -116,7 +117,42 @@ class TestAutoCollectCluesTask(unittest.TestCase):
             )
         )
         task.find_feature = Mock(return_value=[])
+        task._button_text = Mock(return_value="End Observation")
         return task
+
+    def test_same_looking_button_is_clicked_only_with_an_end_label(self):
+        labels = {
+            "End Observation": True, "EndObservation": True, "结束观察": True, "Finish": True,
+            "Buy": False, "Purchase": False, "Exchange": False, "购买": False, "Confirm": False,
+            "Continue Observation": False, "继续观察": False, "Sender": False, "Recommend": False,
+            "": False, "1,200": False,
+        }
+        for label, clicked in labels.items():
+            for single in (True, False):
+                with self.subTest(label=label, single=single):
+                    task = self.make_task()
+                    task._test_interface_box = None
+                    button = Box(1562, 947, 321, 59, confidence=0.83, name="button")
+                    if single:
+                        task._test_end_box = button
+                    else:
+                        task._test_two_button_end_box = button
+                    task._button_text.return_value = label
+                    self.assertEqual(bool(task.run()), clicked)
+                    self.assertEqual(task.click_box.called, clicked)
+                    task.send_key.assert_not_called()
+
+    def test_button_text_reads_only_the_button(self):
+        task = self.make_task()
+        del task._button_text
+        task.ocr = Mock(return_value=[Mock(x=90), Mock(x=5)])
+        task.ocr.return_value[0].name, task.ocr.return_value[1].name = "Observation", "End"
+        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        text = task._button_text(frame, Box(1562, 947, 321, 59, confidence=0.83))
+        self.assertEqual(text, "End Observation")
+        self.assertEqual(task.ocr.call_args.kwargs["frame"].shape, (59, 321, 3))
+        task.ocr.return_value = []
+        self.assertEqual(task._button_text(frame, Box(1562, 947, 321, 59, confidence=0.83)), "")
 
     def set_candidates(self, task, candidates_by_template):
         task.find_feature = Mock(
