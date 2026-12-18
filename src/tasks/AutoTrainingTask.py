@@ -42,8 +42,10 @@ class AutoTrainingTask(AutoDailyTask):
             "历练, selects the matching category tab and dungeon card, travels to the entrance, "
             "chooses the highest unlocked difficulty, fights and claims the planned reward. "
             "Weekly bosses with a separate party flow are not supported. Choose a fixed number "
-            "of completed rounds or spend down to the last affordable bill; each charge and "
-            "receipt is verified before continuing. It never buys stamina or changes your team. "
+            "of completed battles, or keep running while you have enough stamina for the next "
+            "battle; a doubled claim still counts as one run. Each charge and receipt is "
+            "verified before continuing. "
+            "It never buys stamina or changes your team. "
             "Foreground, Simplified Chinese UI and 16:9 only."
         )
         keys = (*training_options.SELECTION_KEYS, "Training Mode", "Training Runs",

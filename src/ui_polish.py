@@ -598,6 +598,7 @@ def _task_detail_class():
 
         def __init__(self, parent=None):
             super().__init__(parent)
+            self.task_settings = None
             tile_cls, _ = _task_icon_tile_class()
             self.task_icon_tile = tile_cls(None, TASK_HEADER_TILE_SIZE, self)
             self.task_icon_tile.hide()
@@ -613,21 +614,42 @@ def _task_detail_class():
                 tile.setVisible(has_task)
 
         def show_task(self, task, is_trigger: bool) -> None:
+            old_settings = getattr(self, "task_settings", None)
+            if old_settings is not None:
+                old_settings.setParent(None)
+                old_settings.deleteLater()
+            self.task_settings = None
             super().show_task(task, is_trigger)
             if self.form is not None:
                 for widget in self.form.config_widgets:
                     widget.value_changed.connect(self._sync_reset_action)
+            if task is not None:
+                from src.task_settings_panel import create_task_settings_panel
+
+                task_settings = create_task_settings_panel(task, self.form_scroll)
+                if task_settings is not None:
+                    self.task_settings = task_settings
+                    self.form_scroll.setWidget(task_settings)
+                    task_settings.value_changed.connect(self._sync_reset_action)
+                    summary = getattr(task_settings, "summary", "")
+                    if summary:
+                        self.description_label.setText(summary)
+                        self.description_label.show()
+                    # setWidget owns and deletes the old generic ConfigForm.
+                    # Do not leave a dangling reference for the no-task state.
+                    self.form = None
             self._sync_reset_action()
             self.task_icon_tile.set_task(task, is_trigger)
 
         def _sync_reset_action(self, *_args) -> None:
             task = self.task
+            editor = self.task_settings if self.task_settings is not None else self.form
             self.reset_button.setVisible(
                 task is not None
                 and self.tabs.current_key() == "settings"
                 and bool(task.default_config)
-                and self.form is not None
-                and not self.form.is_empty
+                and editor is not None
+                and not editor.is_empty
                 and config_has_changes(task.config, task.default_config)
             )
 
@@ -659,7 +681,11 @@ def _task_detail_class():
             )
             if not confirmed:
                 return
-            super().reset_config()
+            if self.task_settings is not None:
+                self.task.config.reset_to_default()
+                self.task_settings.update_config()
+            else:
+                super().reset_config()
             self._sync_reset_action()
 
     PolishedTaskDetail.__name__ = "TaskDetail"
@@ -1005,8 +1031,11 @@ def install_ui_polish():
     are harmless.
     """
     from src.app_ui_i18n import install_app_ui_i18n
+    from src.window_material import install_default_window_material, install_native_acrylic
 
+    install_default_window_material()
     install_app_ui_i18n()
+    install_native_acrylic()
     tile_cls, _ = _task_icon_tile_class()
     row_cls, _ = _task_row_class()
     detail_cls, _ = _task_detail_class()

@@ -19,10 +19,12 @@ class Globals(QObject):
         install_task_focus(og.app.start_controller)
 
     def on_show_main_window(self, window):
+        from src.admin_mode_ui import install_admin_mode
         from src.app_icon import apply_icon
         from src.run_controls import StopHotkey
 
         apply_icon(window)
+        install_admin_mode(window)
         if not hasattr(self, 'connection_timer'):
             from ok import og
             from src.connection import ConnectionMonitor
@@ -39,6 +41,15 @@ class Globals(QObject):
             self.auto_start_timer = QTimer(self)
             self.auto_start_timer.timeout.connect(self.auto_start.tick)
             self.auto_start_timer.start(1000)
+        if not hasattr(self, 'focus_pause_timer'):
+            from ok import og
+            from src.focus_pause import FocusPauseController
+
+            if og.executor is not None:
+                self.focus_pause = FocusPauseController(og.executor, og.app.start_controller)
+                self.focus_pause_timer = QTimer(self)
+                self.focus_pause_timer.timeout.connect(self.focus_pause.tick)
+                self.focus_pause_timer.start(100)
         if not hasattr(self, 'stop_hotkey'):
             self.stop_hotkey = StopHotkey()
             if not self.stop_hotkey.install():

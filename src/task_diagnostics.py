@@ -15,6 +15,7 @@ import time
 from ok import TriggerTask
 
 from src.diagnostic_log import record_diagnostic
+from src.held_inputs import mark_held, mark_released
 
 
 def _number(value):
@@ -210,6 +211,7 @@ class TaskDiagnosticsMixin:
     def mouse_down(self, *args, **kwargs):
         base = super().mouse_down
         arguments = _bind_arguments(base, args, kwargs)
+        button = str(arguments.get("key") or "left")
         started = time.perf_counter()
         try:
             result = base(*args, **kwargs)
@@ -218,16 +220,17 @@ class TaskDiagnosticsMixin:
                 self,
                 "input_error",
                 action="mouse_down",
-                button=str(arguments.get("key", "left")),
+                button=button,
                 error_type=type(exc).__name__,
                 error=str(exc),
             )
             raise
+        mark_held(self, "mouse", button)
         record_diagnostic(
             self,
             "input",
             action="mouse_down",
-            button=str(arguments.get("key", "left")),
+            button=button,
             x=_rounded(arguments.get("x", -1)),
             y=_rounded(arguments.get("y", -1)),
             duration_ms=_elapsed_ms(started),
@@ -237,6 +240,7 @@ class TaskDiagnosticsMixin:
     def mouse_up(self, *args, **kwargs):
         base = super().mouse_up
         arguments = _bind_arguments(base, args, kwargs)
+        button = str(arguments.get("key") or "left")
         started = time.perf_counter()
         try:
             result = base(*args, **kwargs)
@@ -245,16 +249,17 @@ class TaskDiagnosticsMixin:
                 self,
                 "input_error",
                 action="mouse_up",
-                button=str(arguments.get("key", "left")),
+                button=button,
                 error_type=type(exc).__name__,
                 error=str(exc),
             )
             raise
+        mark_released(self, "mouse", button)
         record_diagnostic(
             self,
             "input",
             action="mouse_up",
-            button=str(arguments.get("key", "left")),
+            button=button,
             duration_ms=_elapsed_ms(started),
         )
         return result
@@ -290,6 +295,7 @@ class TaskDiagnosticsMixin:
     def send_key_down(self, *args, **kwargs):
         base = super().send_key_down
         arguments = _bind_arguments(base, args, kwargs)
+        key = arguments.get("key")
         started = time.perf_counter()
         try:
             result = base(*args, **kwargs)
@@ -298,16 +304,18 @@ class TaskDiagnosticsMixin:
                 self,
                 "input_error",
                 action="send_key_down",
-                key=str(arguments.get("key")),
+                key=str(key),
                 error_type=type(exc).__name__,
                 error=str(exc),
             )
             raise
+        if key is not None:
+            mark_held(self, "key", key)
         record_diagnostic(
             self,
             "input",
             action="send_key_down",
-            key=str(arguments.get("key")),
+            key=str(key),
             duration_ms=_elapsed_ms(started),
         )
         return result
@@ -315,6 +323,7 @@ class TaskDiagnosticsMixin:
     def send_key_up(self, *args, **kwargs):
         base = super().send_key_up
         arguments = _bind_arguments(base, args, kwargs)
+        key = arguments.get("key")
         started = time.perf_counter()
         try:
             result = base(*args, **kwargs)
@@ -323,16 +332,18 @@ class TaskDiagnosticsMixin:
                 self,
                 "input_error",
                 action="send_key_up",
-                key=str(arguments.get("key")),
+                key=str(key),
                 error_type=type(exc).__name__,
                 error=str(exc),
             )
             raise
+        if key is not None:
+            mark_released(self, "key", key)
         record_diagnostic(
             self,
             "input",
             action="send_key_up",
-            key=str(arguments.get("key")),
+            key=str(key),
             duration_ms=_elapsed_ms(started),
         )
         return result

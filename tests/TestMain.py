@@ -126,6 +126,10 @@ class TestOkSpaTasks(TaskTestCase):
 
     # ---- AutoResolveTask (trigger task) ----
 
+    def test_prompt_tasks_poll_at_twenty_five_hertz(self):
+        self.assertEqual(self.auto_task.trigger_interval, 0.04)
+        self.assertEqual(self.dodge_task.trigger_interval, 0.04)
+
     def test_auto_resolve_is_enabled_trigger_and_registered(self):
         self.assertIsInstance(self.auto_task, TriggerTask)
         self.assertGreater(self.auto_task.trigger_interval, 0)
@@ -177,6 +181,15 @@ class TestOkSpaTasks(TaskTestCase):
         self.assertGreater(y, 0)
         self.assertLess(y, 1)
         self.assertEqual(self.auto_task.info_get("Last Prompt"), "化解")
+
+    def test_auto_resolve_foreground_backend_clicks_at_current_cursor(self):
+        self.set_image(RESOLVE_IMAGE)
+        with patch.object(self.auto_task, "_is_foreground", return_value=True), \
+                patch("src.tasks.AutoResolveTask.supports_stationary_click",
+                      return_value=True), \
+                patch.object(self.auto_task, "right_click") as right_click:
+            self.assertTrue(self.auto_task.run())
+        right_click.assert_called_once_with(-1, -1, after_sleep=0.05)
 
     def test_auto_resolve_does_nothing_on_plain_frame(self):
         self.set_image(IMAGE)

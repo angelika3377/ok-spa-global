@@ -8,11 +8,14 @@ the calibrated 1920x1080 vision code live in ``engine.py`` and ``vision.py``.
 from __future__ import annotations
 
 import re
+import threading
 import time
 
 import cv2
 
 from .engine import CoffeeExit
+from src.held_inputs import _raw_release, mark_released, register_pause_listener
+from src.runtime_clock import active_monotonic, wait_while_paused
 
 REF_WIDTH = 1920
 REF_HEIGHT = 1080
@@ -46,12 +49,66 @@ class CoffeeSession:
 
     def __init__(self, task):
         self.task = task
+        # Logical holds survive a focus/manual pause.  The pause controller
+        # releases the real key at once; after resuming we press it again
+        # before the engine's next frame, because the engine still believes
+        # its long-lived key (for example the heat control) is down.
+        self._hold_lock = threading.RLock()
+        self._down_keys = {}
+        self._physical_down = set()
+        self._pause_unregister = register_pause_listener(task, self._on_pause_release)
+        # The engine's original session interface uses no-argument methods.
+        # Keep the class's static helpers for callers outside a running task,
+        # while a real instance uses task timing that freezes on focus pause.
+        self.sleep = self._active_sleep
+        self.now = self._active_now
+
+    def _on_pause_release(self):
+        """The controller has just released our physical keys via its backend."""
+        with self._hold_lock:
+            interaction = getattr(getattr(self.task, "executor", None), "interaction", None)
+            for name in list(self._physical_down):
+                # Also covers a key_down that raced the controller's snapshot.
+                try:
+                    _raw_release(interaction, "key", self._down_keys.get(name, name))
+                except Exception:
+                    pass
+                mark_released(self.task, "key", self._down_keys.get(name, name))
+            self._physical_down.clear()
+
+    def close(self):
+        """Stop listening once this run's session is no longer used."""
+        unregister = getattr(self, "_pause_unregister", None)
+        if unregister is not None:
+            unregister()
+            self._pause_unregister = None
+
+    def _active_sleep(self, seconds):
+        sleep = getattr(self.task, "sleep", None)
+        if callable(sleep):
+            sleep(max(0.0, float(seconds)))
+        else:
+            time.sleep(max(0.0, float(seconds)))
+
+    def _active_now(self):
+        return active_monotonic(self.task)
 
     def _ensure_running(self):
+        if not wait_while_paused(self.task):
+            raise CoffeeExit("任务已停止")
         if self.task.exit_is_set():
             raise CoffeeExit("任务已停止")
         if not self.task._is_foreground():
             raise CoffeeExit("游戏失去焦点或任务已暂停，已停止")
+        self._restore_physical()
+
+    def _restore_physical(self):
+        """Re-press logical holds which a pause released on our behalf."""
+        with self._hold_lock:
+            for normalized, name in list(self._down_keys.items()):
+                if normalized not in self._physical_down:
+                    self.task.send_key_down(name)
+                    self._physical_down.add(normalized)
 
     def screen(self):
         self._ensure_running()
@@ -88,10 +145,20 @@ class CoffeeSession:
 
     def key_down(self, name):
         self._ensure_running()
-        self.task.send_key_down(name)
+        with self._hold_lock:
+            self.task.send_key_down(name)
+            normalized = str(name).strip().lower()
+            self._down_keys[normalized] = name
+            self._physical_down.add(normalized)
 
     def key_up(self, name):
-        self.task.send_key_up(name)
+        with self._hold_lock:
+            normalized = str(name).strip().lower()
+            try:
+                self.task.send_key_up(name)
+            finally:
+                self._down_keys.pop(normalized, None)
+                self._physical_down.discard(normalized)
 
     def press(self, name):
         self._ensure_running()

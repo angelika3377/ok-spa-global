@@ -10,6 +10,7 @@ class TrainingBudgetError(RuntimeError):
 class TrainingCharge:
     points: int
     runs: int
+    doubled: bool = False
 
 
 class TrainingBudget:
@@ -58,17 +59,23 @@ class TrainingBudget:
         remaining = None if self.mode == "until_empty" else self.limit_runs - self.confirmed_runs
         if remaining is not None and remaining <= 0:
             return None
-        by_stamina = available // self.unit
+        double_cost = self.unit * 2
         if self.multiplier == "auto":
-            # Prefer doubled rewards for pairs; a fixed odd tail automatically uses 1x.
-            runs = 2 if by_stamina >= 2 and (remaining is None or remaining >= 2) else (
-                1 if by_stamina >= 1 and (remaining is None or remaining >= 1) else 0)
+            # A doubled claim is still one battle and one completed run.  Use
+            # it whenever the current balance can pay the doubled bill; an
+            # unaffordable doubled bill falls back to a single one.
+            doubled = available >= double_cost
+            points = double_cost if doubled else self.unit
+        elif self.multiplier == "2x":
+            # Explicit 2x never falls back to a single bill.
+            doubled = True
+            points = double_cost
         else:
-            wanted = 2 if self.multiplier == "2x" else 1
-            runs = wanted if by_stamina >= wanted and (remaining is None or remaining >= wanted) else 0
-        if not runs:
+            doubled = False
+            points = self.unit
+        if available < points:
             return None
-        return TrainingCharge(self.unit * runs, runs)
+        return TrainingCharge(points, 1, doubled)
 
     def can_afford_next(self, available):
         """Whether another bill is allowed and payable at this balance."""
@@ -80,7 +87,8 @@ class TrainingBudget:
         """Accept only the exact planned stamina cost and number of runs."""
         if self.pending is None:
             raise TrainingBudgetError("No training charge is awaiting verification")
-        if (receipt.points, receipt.runs) != (self.pending.points, self.pending.runs):
+        if ((receipt.points, receipt.runs, receipt.doubled)
+                != (self.pending.points, self.pending.runs, self.pending.doubled)):
             raise TrainingBudgetError("Training receipt does not match the planned charge")
         self.confirmed_runs += receipt.runs
         self.confirmed_points += receipt.points

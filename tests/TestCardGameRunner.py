@@ -256,7 +256,8 @@ class CampaignSafetyTests(RunnerTestBase):
         self.assertEqual(self.s.clicks, [(706.0, 989.0, 0.0)])
         self.assertIn("跳过领奖", self.s.texts())
         self.assertNotIn((840.0, 760.0, 0.0), self.s.clicks)
-        self.assertEqual(self.s.sleeps, [2.2])  # wait=4 -> 4 * 0.55
+        # A page that never changes gets the full conservative timeout.
+        self.assertEqual(self.s.sleeps, [0.12] * 19)
 
     def test_rewards_true_claims_once_then_single_returns_after_settlement(self):
         after_claim = page([L("重新挑战", 700, 900), L("退出", 900, 900)])
@@ -266,7 +267,8 @@ class CampaignSafetyTests(RunnerTestBase):
         r = self.new_runner(rewards=True, mode="single")
         self.assertEqual(r.run(), "single_done")
         self.assertEqual(self.s.clicks, [(840.0, 760.0, 0.0)])
-        self.assertEqual(self.s.sleeps, [2.75])  # wait=5 -> 2.75
+        # Twice seeing the clicked control gone is enough to proceed.
+        self.assertEqual(self.s.sleeps, [0.12, 0.12])
         self.assertIn("尝试领取奖励", self.s.texts())
         self.assertEqual(self.s.unexpected, [])
 
@@ -315,8 +317,9 @@ class CampaignSafetyTests(RunnerTestBase):
         self.assertEqual(self.s.unexpected, [])
         self.assertTrue(any("取消补充，不购买" in log for log in self.s.logs))
         self.assertFalse(any((x, y) == (700.0, 900.0) for x, y, _ in self.s.clicks))
-        # claimed (2.75) + cancel (1.1) + skip (2.2)
-        self.assertEqual(self.s.sleeps, [2.75, 1.1, 2.2])
+        # Both the reward popup and its cancel transition are observed before
+        # the old timeout budget, so no blind animation delay is needed.
+        self.assertEqual(self.s.sleeps, [0.12] * 6)
 
     def test_refill_popup_without_cancel_stops_and_clicks_nothing(self):
         for words in (
@@ -420,7 +423,7 @@ class ExceptionAndRetryTests(RunnerTestBase):
         r = self.new_runner(mode="single")
         self.assertEqual(r.run(), "single_done")
         self.assertEqual(self.s.clicks, [(706.0, 989.0, 0.0)])
-        self.assertEqual(self.s.sleeps, [1.5, 1.5, 2.2])
+        self.assertEqual(self.s.sleeps, [1.5, 1.5] + [0.12] * 19)
         self.assertTrue(any("重试" in log for log in self.s.logs))
 
     def test_transient_focus_errors_stop_after_limit(self):
@@ -560,9 +563,12 @@ class CharacterSwitchTests(RunnerTestBase):
         self.assertIs(r.st["no_face"], True)
         self.assertEqual(r.st["levels"], {})
         self.assertEqual(r.st["knowers"], [])
-        self.assertEqual(len(self.s.sleeps), 2)
-        self.assertAlmostEqual(self.s.sleeps[0], 2.75)  # challenge wait=5
-        self.assertAlmostEqual(self.s.sleeps[1], 3.3)   # start wait=6
+        # The start button's OCR centre is farther from the fixed click point
+        # than the local hit radius, so that click conservatively uses the full
+        # wait budget instead of guessing that the control disappeared.
+        self.assertAlmostEqual(self.s.sleeps[0], 0.12)
+        self.assertAlmostEqual(self.s.sleeps[1], 0.12)
+        self.assertAlmostEqual(self.s.sleeps[2], 3.3)
         with open(r.state_path, encoding="utf-8") as f:
             self.assertIs(json.load(f)["no_face"], True)
 
@@ -614,21 +620,46 @@ class PilotInvariantTests(RunnerTestBase):
         r = self.new_runner(mode="pilot", pilot_idle_timeout=2.0)
         self.assertEqual(r.run(), "idle")
         self.assertEqual(self.s.clicks, [])
-        self.assertEqual(self.s.sleeps, [0.55, 0.55, 0.55, 0.55])
+        self.assertEqual(self.s.sleeps, [0.28] * 8)  # faster polls, same 2 s idle deadline
         self.assertIn("停止，无法确认界面", self.s.texts())
 
     def test_pilot_rejects_unstable_short_hand_after_eight_reads(self):
         r = self._hand_runner(mode="pilot")
         short = hand_cards(4)
         with mock.patch.object(r, "_hand", return_value=(self.s.frame, short)):
+            for _episode in range(2):
+                for _ in range(7):
+                    r._pilot_hand([], {"round": "1/5"})
+                    self.assertEqual(r.st["unsure"], _ + 1)
+                with self.assertRaisesRegex(CardGameExit, "手牌不确定"):
+                    r._pilot_hand([], {"round": "1/5"})
+                # The failed read ends its own streak; the retry gets all eight
+                # reads again instead of failing on its very first poll.
+                self.assertEqual(r.st["unsure"], 0)
+        self.assertEqual(self.s.sleeps, [0.35] * 14)
+        self.assertEqual(self.s.clicks, [])
+        self.assertEqual(self.s.saves, [("hand_unsure", self.s.frame.shape)] * 2)
+
+    def test_uncertain_hand_logs_card_and_confidences_then_saves_frame(self):
+        r = self._hand_runner(mode="pilot")
+        bad = hand_cards(5)
+        bad[3]["card"] = "9R"
+        bad[3]["rank_conf"] = 0.23
+        bad[3]["suit_conf"] = 1.0
+        with mock.patch.object(r, "_hand", return_value=(self.s.frame, bad)):
             for _ in range(7):
                 r._pilot_hand([], {"round": "1/5"})
-                self.assertEqual(r.st["unsure"], _ + 1)
+                self.assertIsNone(r.st.get("selecting"))
             with self.assertRaisesRegex(CardGameExit, "手牌不确定"):
                 r._pilot_hand([], {"round": "1/5"})
-        self.assertEqual(self.s.sleeps, [0.8] * 7)
+        text = self.s.texts()
+        self.assertIn("手牌识别", text)
+        self.assertIn("低置信位置", text)
+        self.assertIn("(4, '9R', 0.23, 1.0)", text)
+        self.assertIn("全部牌", text)
+        self.assertIn("9R 0.23/1.0", text)
+        self.assertEqual(self.s.saves, [("hand_unsure", self.s.frame.shape)])
         self.assertEqual(self.s.clicks, [])
-        self.assertEqual(r.st["unsure"], 8)
 
     def test_target_is_re_read_and_never_synthesized(self):
         r = self._hand_runner()
@@ -691,7 +722,7 @@ class PilotInvariantTests(RunnerTestBase):
         with mock.patch.object(r, "_hand", return_value=(self.s.frame, cards)):
             r._select([1, 3])
         self.assertEqual(self.s.clicks, [])
-        self.assertEqual(self.s.sleeps, [0.36, 0.22])
+        self.assertEqual(self.s.sleeps, [0.14, 0.09])
 
     def test_selection_mismatch_never_clicks_play_or_discard(self):
         r = self._hand_runner()
@@ -716,17 +747,17 @@ class PilotInvariantTests(RunnerTestBase):
         r.st["played"] = {"同族": 2}
         row = (8, "同心拉格", 857, 476, None)
         with mock.patch.object(runner.market, "offers", return_value=[row]), \
-             mock.patch.object(r, "_money", side_effect=[100, 93]), \
+             mock.patch.object(r, "_money", side_effect=[100, 100, 93]), \
              mock.patch.object(r, "_price", return_value=7) as price:
             self.assertEqual(r.run(), "idle")
         price.assert_called_with((857, 476))
-        self.assertEqual(self.s.clicks, [(857.0, 476.0, 1.25)])
+        self.assertEqual(self.s.clicks, [(857.0, 476.0, 0.35)])
         self.assertEqual(self.s.unexpected, [])
         base = advise.BASE["同族"]
         self.assertEqual(r.st["levels"]["同族"], [base[0] + 15, base[1] + 3])
         self.assertEqual(r.st["owned"], ["同心拉格"])
         self.assertIsNone(r.st["pending"])
-        self.assertEqual(self.s.sleeps, [])  # `_money` was the fake; the only sleep is in click's delay
+        self.assertEqual(self.s.sleeps, [0.3])  # the stable balance read; click delay is in the fake click
         with open(r.state_path, encoding="utf-8") as f:
             stored = json.load(f)
         self.assertEqual(stored["owned"], ["同心拉格"])
@@ -742,14 +773,14 @@ class PilotInvariantTests(RunnerTestBase):
         r.st["played"] = {"同族": 2}
         row = (8, "同心拉格", 857, 476, None)
         with mock.patch.object(runner.market, "offers", return_value=[row]), \
-             mock.patch.object(r, "_money", side_effect=[100] + [None] * 6), \
+             mock.patch.object(r, "_money", side_effect=[100, 100] + [None] * 9), \
              mock.patch.object(r, "_price", return_value=7):
             self.assertEqual(r.run(), "idle")
-        self.assertEqual(self.s.clicks, [(857.0, 476.0, 1.25)])
+        self.assertEqual(self.s.clicks, [(857.0, 476.0, 0.35)])
         self.assertEqual(r.st["levels"], {})
         self.assertEqual(r.st["owned"], [])
         self.assertIsNone(r.st["pending"])
-        self.assertEqual(self.s.sleeps, [0.9, 0.8, 0.8, 1.0, 1.0])
+        self.assertEqual(self.s.sleeps, [0.3, 0.25, 0.3, 0.35, 0.45, 0.55, 0.7, 0.9, 1.0])
         self.assertIn("交易待核实", self.s.texts())
 
     def test_pilot_shop_successful_next_round_clicks_fixed_button(self):
@@ -763,11 +794,13 @@ class PilotInvariantTests(RunnerTestBase):
         r = self.new_runner(mode="pilot", pilot_idle_timeout=5.0)
         with mock.patch.object(r, "_money", return_value=100):
             self.assertEqual(r.run(), "idle")
-        self.assertEqual(self.s.clicks, [(1203.0, 967.0, 1.3)])
+        self.assertEqual(self.s.clicks, [(1203.0, 967.0, 0.2)])
         self.assertEqual(self.s.unexpected, [])
         self.assertEqual(len(r.st["knowers"]), 1)  # unknown extra knower placeholder
         self.assertEqual(r.st["slots"], 6)
-        self.assertEqual(self.s.sleeps, [])
+        # Balance stability (.3 s), then two frames confirm the shop controls
+        # disappeared; the former blind 1.3 s animation pause is no longer paid.
+        self.assertEqual(self.s.sleeps, [0.3, 0.12, 0.12])
 
 
 class OcrAdapterTests(RunnerTestBase):
@@ -881,11 +914,14 @@ class HandAndActionGuardTests(RunnerTestBase):
             r._pilot_hand([L("6/12", 965, 1005)], {"round": "1/5"})
         choose.assert_not_called()
         self.assertEqual(r.st["unsure"], 1)
-        self.assertEqual(self.s.sleeps, [0.8])
+        self.assertEqual(self.s.sleeps, [0.35])
         self.assertEqual(self.s.clicks, [])
 
     def test_target_suspect_is_recovered_only_by_independent_majority(self):
         r = self._runner()
+        self.s.current["on_click"] = lambda fake, x, y: fake.set_page([
+            L("胜利奖励", 960, 300), L("秘密线索", 960, 400),
+        ])
         cards = hand_cards(5)
         best = {"牌型": "同族", "分数": 50}
         with mock.patch.object(r, "_hand", return_value=(self.s.frame, cards)), \
@@ -901,7 +937,7 @@ class HandAndActionGuardTests(RunnerTestBase):
         )
         self.assertEqual(r.st["verified_round"], "1/5")
         self.assertEqual(r.st["verified_target"], 500)
-        select.assert_called_once_with([1])
+        select.assert_called_once_with([1], before=cards)
         self.assertEqual(self.s.clicks, [(float(PLAY_BTN[0]), float(PLAY_BTN[1]), 0.2)])
         self.assertIn("目标复读", self.s.texts())
 
@@ -960,10 +996,10 @@ class ShopVerificationTests(RunnerTestBase):
         r = self.new_runner(mode="pilot", pilot_idle_timeout=5.0)
         r.st["played"] = {"同族": 2}
         with mock.patch.object(runner.market, "offers", return_value=[self.ROW]), \
-             mock.patch.object(r, "_money", side_effect=[100, 93]), \
+             mock.patch.object(r, "_money", side_effect=[100, 100, 93]), \
              mock.patch.object(r, "_price", return_value=99):
             self.assertEqual(r.run(), "idle")
-        self.assertEqual(self.s.clicks, [(857.0, 476.0, 1.25)])
+        self.assertEqual(self.s.clicks, [(857.0, 476.0, 0.35)])
         self.assertEqual(r.st["owned"], ["同心拉格"])
         self.assertEqual(r.st["levels"]["同族"], [advise.BASE["同族"][0] + 15, advise.BASE["同族"][1] + 3])
         self.assertEqual(self.s.unexpected, [])
@@ -999,19 +1035,130 @@ class ShopVerificationTests(RunnerTestBase):
         self.assertEqual(r.st["owned"], [])
         self.assertIn("价格不一致，跳过", self.s.texts())
 
+    def test_confirmation_page_requires_both_price_reads_to_agree(self):
+        shop = self._shop_page(L("7", 835, 476))
+        confirmation = self._shop_page(L("7", 835, 476))
+        r = self.new_runner(mode="pilot", pilot_idle_timeout=5.0)
+        r.st["played"] = {"同族": 2}
+        with mock.patch.object(r, "_look", side_effect=[shop["lines"], confirmation["lines"]]), \
+             mock.patch.object(runner.market, "offers", return_value=[self.ROW]), \
+             mock.patch.object(r, "_money", return_value=100), \
+             mock.patch.object(r, "_price", side_effect=[7, 8]), \
+             mock.patch.object(r, "_next_round_btn", return_value=False):
+            self.assertFalse(r._shop(shop["lines"]))
+        self.assertEqual(self.s.clicks, [])
+        self.assertEqual(r.st["owned"], [])
+        self.assertIn("价格不一致，跳过", self.s.texts())
+
+        # An unreadable confirmation-side price with no displayed backup is
+        # not enough to pay either.
+        r = self.new_runner(mode="pilot", pilot_idle_timeout=5.0)
+        r.st["played"] = {"同族": 2}
+        confirmation = self._shop_page()
+        with mock.patch.object(r, "_look", side_effect=[shop["lines"], confirmation["lines"]]), \
+             mock.patch.object(runner.market, "offers", return_value=[self.ROW]), \
+             mock.patch.object(r, "_money", return_value=100), \
+             mock.patch.object(r, "_price", side_effect=[7, 99]), \
+             mock.patch.object(r, "_next_round_btn", return_value=False):
+            self.assertFalse(r._shop(shop["lines"]))
+        self.assertEqual(self.s.clicks, [])
+        self.assertIn("价格不一致，跳过", self.s.texts())
+
+    def test_missing_or_impossible_knower_counts_skip_trading(self):
+        no_count = page([L("桌边服务", 900, 120), L("下一回合", 1203, 967)])
+        r = self.new_runner(mode="pilot", pilot_idle_timeout=5.0)
+        with mock.patch.object(r, "_look", return_value=no_count["lines"]), \
+             mock.patch.object(r, "_money") as money, \
+             mock.patch.object(r, "_next_round_btn") as next_btn:
+            self.assertTrue(r._shop(no_count["lines"]))
+        money.assert_not_called()
+        next_btn.assert_not_called()
+        self.assertEqual(self.s.clicks, [])
+        self.assertIn("知情者数量未确认，跳过交易", self.s.texts())
+
+        for count in ("知情者0/12", "知情者7/6"):
+            with self.subTest(count=count):
+                lines = page([
+                    L("桌边服务", 900, 120), L("下一回合", 1203, 967), L(count, 300, 300),
+                ])
+                r = self.new_runner(mode="pilot", pilot_idle_timeout=5.0)
+                slots = r.st["slots"]
+                with mock.patch.object(r, "_look", return_value=lines["lines"]), \
+                     mock.patch.object(r, "_money") as money, \
+                     mock.patch.object(r, "_next_round_btn") as next_btn:
+                    self.assertTrue(r._shop(lines["lines"]))
+                money.assert_not_called()
+                next_btn.assert_not_called()
+                self.assertEqual(r.st["slots"], slots)
+                self.assertEqual(r.st.get("knowers"), [])
+                self.assertEqual(self.s.clicks, [])
+                self.assertIn("知情者数量不符，跳过交易", self.s.texts())
+
+    def test_stable_money_requires_two_identical_in_range_reads(self):
+        r = self.new_runner(mode="pilot")
+        with mock.patch.object(r, "_money", side_effect=[100, 100]):
+            self.assertEqual(r._stable_money(), 100)
+        for reads in ([100, 93], [None, None], [151, 151], [-1, -1]):
+            with self.subTest(reads=reads):
+                with mock.patch.object(r, "_money", side_effect=reads):
+                    self.assertIsNone(r._stable_money())
+        self.assertEqual(self.s.sleeps, [0.3] * 5)
+
+    def test_shop_with_unstable_balance_stops_before_any_trade(self):
+        shop = self._shop_page()
+        r = self.new_runner(mode="pilot", pilot_idle_timeout=5.0)
+        r.st["played"] = {"同族": 2}
+        with mock.patch.object(r, "_look", return_value=shop["lines"]), \
+             mock.patch.object(r, "_money", side_effect=[100, 90, None, None]), \
+             mock.patch.object(runner.market, "offers") as offers:
+            self.assertFalse(r._shop(shop["lines"]))
+        offers.assert_not_called()
+        self.assertEqual(self.s.clicks, [])
+        self.assertEqual(self.s.sleeps, [0.3, 0.8, 0.3])
+        self.assertIn("停止，钱读不到", self.s.texts())
+
+    def test_reroll_must_match_expected_balance_and_cost_increments(self):
+        change = self._shop_page(L("更换", 748, 967))
+        settled = self._shop_page()
+        r = self.new_runner(mode="pilot", pilot_idle_timeout=5.0)
+        r.st["played"] = {"同族": 2}
+        with mock.patch.object(r, "_look", side_effect=[change["lines"], change["lines"], settled["lines"]]), \
+             mock.patch.object(runner.market, "offers", return_value=[]), \
+             mock.patch.object(
+                 r, "_money",
+                 side_effect=[100, 100, 96, 96, 96, 96, 96, 91, 91, 91, 91, 91],
+             ), \
+             mock.patch.object(r, "_next_round_btn", return_value=True) as next_btn:
+            self.assertTrue(r._shop(change["lines"]))
+        next_btn.assert_called_once_with(settled["lines"])
+        self.assertEqual(self.s.clicks, [(748.0, 967.0, 0.35), (748.0, 967.0, 0.35)])
+        self.assertEqual(self.s.sleeps, [0.3] * 5)
+        self.assertNotIn("更换未确认", self.s.texts())
+
+        r = self.new_runner(mode="pilot", pilot_idle_timeout=5.0)
+        before = list(self.s.clicks)
+        with mock.patch.object(r, "_look", return_value=change["lines"]), \
+             mock.patch.object(runner.market, "offers", return_value=[]), \
+             mock.patch.object(r, "_money", side_effect=[100, 100] + [93] * 9), \
+             mock.patch.object(r, "_next_round_btn", return_value=True) as next_btn:
+            self.assertFalse(r._shop(change["lines"]))
+        next_btn.assert_not_called()
+        self.assertEqual(self.s.clicks, before + [(748.0, 967.0, 0.35)])
+        self.assertIn("更换未确认", self.s.texts())
+
     def test_settled_balance_waits_through_animation_until_expected(self):
         r = self.new_runner(mode="pilot")
         with mock.patch.object(r, "_money", side_effect=[None, None, None, 26]) as read:
             self.assertEqual(r._settled_balance(26), 26)
         self.assertEqual(read.call_count, 4)
-        self.assertEqual(self.s.sleeps, [0.9, 0.8, 0.8])
+        self.assertEqual(self.s.sleeps, [0.25, 0.3, 0.35])
 
     def test_settled_balance_never_infers_missing_money_from_offer_disappearance(self):
         r = self.new_runner(mode="pilot")
-        with mock.patch.object(r, "_money", side_effect=[None] * 6) as read:
+        with mock.patch.object(r, "_money", side_effect=[None] * 9) as read:
             self.assertIsNone(r._settled_balance(26))
-        self.assertEqual(read.call_count, 6)
-        self.assertEqual(self.s.sleeps, [0.9, 0.8, 0.8, 1.0, 1.0])
+        self.assertEqual(read.call_count, 9)
+        self.assertEqual(self.s.sleeps, [0.25, 0.3, 0.35, 0.45, 0.55, 0.7, 0.9, 1.0])
         self.assertEqual(self.s.clicks, [])
 
 
@@ -1069,6 +1216,127 @@ class RecognitionAndValidationHelperTests(unittest.TestCase):
                 self.assertEqual(runner.displayed_price([line], 857, 476), expected)
         ambiguous = [L("7", 835, 476), L("8|购买", 860, 476)]
         self.assertIsNone(runner.displayed_price(ambiguous, 857, 476))
+
+
+class AdaptiveWaitTests(RunnerTestBase):
+    def test_action_returns_as_soon_as_ocr_acknowledges_and_reuses_the_read(self):
+        for action, old_status, new_status in (
+            ("play", L("出牌1", 1400, 250), L("出牌0", 1400, 250)),
+            ("discard", L("弃牌2", 400, 250), L("弃牌1", 400, 250)),
+        ):
+            with self.subTest(action=action):
+                self.s = FakeSession(state_dir=self.tmp)
+                r = self.new_runner(mode="pilot")
+                acknowledged = page([L("回合1/5", 900, 150), new_status])
+                old_page = page([
+                    L("回合1/5", 900, 150), old_status,
+                    L("出牌", 1400, 300), L("弃牌", 400, 300),
+                ])
+                old_page["on_click"] = lambda fake, x, y: fake.set_page(acknowledged)
+                self.s.set_page(old_page)
+                # _settle_action runs after the local remaining count is
+                # decremented, so only the new count is an acknowledgement.
+                r.st.update(plays=0 if action == "play" else 1, disc=1 if action == "discard" else 2)
+                self.s.sleeps.clear()
+                r._click(*PLAY_BTN, 0.2)
+
+                r._settle_action(action)
+
+                self.assertEqual(self.s.sleeps, [0.12])
+                self.assertEqual(self.s.screen_calls, 1)
+                # The acknowledged frame is handed to the strategy loop once;
+                # it is not thrown away and immediately captured again.
+                self.assertEqual(r._look(), acknowledged["lines"])
+                self.assertEqual(self.s.screen_calls, 1)
+                r._look()
+                self.assertEqual(self.s.screen_calls, 2)
+
+    def test_missing_button_ocr_is_not_an_action_acknowledgement(self):
+        r = self.new_runner(mode="pilot")
+        r.st.update(plays=0, disc=2)
+        self.s.set_page([
+            L("回合1/5", 900, 150), L("出牌1", 1400, 250),
+            L("对方", 1700, 300), L("回合", 500, 150),
+        ])
+        with self.assertRaisesRegex(CardGameExit, "出牌结果未确认"):
+            r._settle_action("play")
+        self.assertEqual(self.s.clicks, [])
+        self.assertEqual(self.s.sleeps, [0.12] * 20)
+        self.assertIsNone(r._next_lines)
+        self.assertAlmostEqual(self.s.clock, 2.4)
+
+    def test_campaign_click_requires_two_consecutive_confirmations(self):
+        r = self.new_runner(mode="campaign")
+        old_page = page([L("挑战", 1600, 900)])
+        self.s.set_page(old_page)
+        r._look()
+        new_lines = [L("加载中", 960, 500)]
+        answers = [new_lines, old_page["lines"], new_lines, new_lines]
+        self.s.ocr_handler = lambda frame: answers.pop(0)
+        self.s.sleeps.clear()
+
+        r._campaign_click(1600, 900, wait=5)
+
+        self.assertEqual(self.s.sleeps, [0.12] * 4)
+        self.assertEqual(self.s.clicks, [(1600.0, 900.0, 0.0)])
+        self.assertEqual(r._look(), new_lines)
+
+    def test_campaign_click_with_unreadable_baseline_keeps_full_wait(self):
+        r = self.new_runner(mode="campaign")
+        self.s.set_page([L("跳过", 706, 989)])
+        r._look()
+        self.s.sleeps.clear()
+
+        r._campaign_click(800, 900, wait=4)
+
+        self.assertEqual(self.s.sleeps, [2.2])
+        self.assertEqual(self.s.clicks, [(800.0, 900.0, 0.0)])
+
+    def test_campaign_click_does_not_trust_a_missing_label_alone(self):
+        r = self.new_runner(mode="campaign")
+        waiting = page([L("挑战", 1600, 900), L("红藤尽头", 900, 120)])
+        still_same_page = page([L("红藤尽头", 900, 120)])
+        waiting["on_click"] = lambda fake, x, y: fake.set_page(still_same_page)
+        self.s.set_page(waiting)
+        r._look()
+        self.s.sleeps.clear()
+
+        r._campaign_click(1600, 900, wait=2)
+
+        # No new page text appeared: an OCR-dropped button could still be the
+        # old screen, so keep polling for the original 1.1 s timeout window.
+        self.assertEqual(self.s.sleeps, [0.12] * 10)
+        self.assertEqual(self.s.clicks, [(1600.0, 900.0, 0.0)])
+        self.assertIsNone(r._next_lines)
+
+    def test_table_click_waits_for_two_frames_without_its_marker(self):
+        r = self.new_runner(mode="pilot")
+        waiting = page([L("回合开始", 960, 300)])
+        ready = page([L("准备出牌", 960, 300)])
+        waiting["on_click"] = lambda fake, x, y: fake.set_page(ready)
+        self.s.set_page(waiting)
+        r._look()
+        self.s.sleeps.clear()
+
+        r._table_click(960, 300, ("回合开始",), 0.9)
+
+        self.assertEqual(self.s.clicks, [(960.0, 300.0, 0.2)])
+        self.assertEqual(self.s.sleeps, [0.12, 0.12])
+        self.assertEqual(r._look(), ready["lines"])
+        self.assertEqual(self.s.screen_calls, 3)
+
+    def test_table_click_keeps_full_timeout_when_marker_stays_visible(self):
+        r = self.new_runner(mode="pilot")
+        self.s.set_page(page([L("回合开始", 960, 300)]))
+        self.s.sleeps.clear()
+
+        r._table_click(960, 300, ("回合开始",), 0.9)
+
+        # .12 s × 8 polls = .96 s: it never retries the click early while the
+        # game still visibly reports the old page.
+        self.assertEqual(self.s.clicks, [(960.0, 300.0, 0.2)])
+        self.assertEqual(self.s.sleeps, [0.12] * 8)
+        self.assertIsNone(r._next_lines)
 
 
 if __name__ == "__main__":

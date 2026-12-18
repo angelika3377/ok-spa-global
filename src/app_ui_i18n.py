@@ -37,6 +37,14 @@ _CONFIG_CARD_ZH = {
     "Reset Config": "恢复默认",
 }
 
+_LINKS_BAR_ZH = {
+    "Download": "下载",
+    "FAQ": "常见问题",
+    "Share": "分享链接",
+    "Sponsor": "赞助",
+    "Share Link copied to clipboard": "分享链接已复制到剪贴板",
+}
+
 _APP_ZH = {
     # Option names, group headings and descriptions.
     "App Config": "应用设置",
@@ -55,8 +63,12 @@ _APP_ZH = {
     "Other": "其他",
     # Notification provider headings added by src.ui_polish.
     "System Tray": "系统托盘",
+    "Bark": "Bark 推送",
+    "Discord": "Discord 推送",
+    "Telegram": "Telegram 推送",
     "WeCom": "企业微信",
     "QQ Bot": "QQ 机器人",
+    "PushPlus": "PushPlus 推送",
     "SMTP Email": "SMTP 邮件",
     "Desktop Clients (Unstable)": "桌面客户端（不稳定）",
     "Choose where notifications are delivered. Notifications always appear in the app; enable any additional providers you want to receive them.": (
@@ -74,6 +86,23 @@ _APP_ZH = {
     "Manual Update": "手动更新",
     "Automatic Update(Release Only)": "自动更新（仅正式版）",
     "Automatic Update (Pre-release)": "自动更新（含预发布版）",
+    # Screenshot privacy: project-owned option shown inside ok-script's page.
+    "Screenshot Privacy": "截图隐私",
+    "Mosaic private areas in screenshots saved by ok-script and images sent by notifications. Game recognition still uses the original image. Template captures, logs, and reports are not masked; do not share unmasked template-capture images.": (
+        "为 ok-script 保存的截图和通知发送的图片中的隐私区域打马赛克。游戏识别仍使用原始画面，不受影响。模板采集、日志和报告不会打码，请勿公开未打码的模板采集图片。"
+    ),
+    "Masks private areas in auto-saved, click, manual, and MCP screenshots and in images sent by notifications. Game recognition still uses the original image. Template captures, logs, and reports are not masked; do not share unmasked template-capture images.": (
+        "开启后，保存的自动截图、点击截图、手动截图、MCP 截图以及通知外发的图片会先对隐私区域做马赛克。游戏识别仍使用原始画面，不受影响；模板采集、日志和报告不会打码，请勿公开未打码的模板采集图片。"
+    ),
+    "Choose regions to mosaic: the top bar (nickname / currency), UID / watermark in the lower-right corner, chat panel in the lower-left corner, and minimap in the upper-left corner. The top bar, UID, and chat panel are masked by default; the minimap is not.": (
+        "选择要打码的区域：顶部栏（昵称/货币）、右下角 UID/水印、左下角聊天框、左上角小地图。默认遮罩顶部栏、UID 和聊天框；小地图默认不遮。"
+    ),
+    "Mask Private Info in Screenshots": "在截图中遮挡隐私信息",
+    "Screenshot Privacy Regions": "截图隐私遮挡区域",
+    "Top bar (nickname / currency)": "顶部栏（昵称/货币）",
+    "UID / watermark": "UID / 水印",
+    "Chat panel": "聊天框",
+    "Minimap": "小地图",
     # Basic options: groups and fields.
     "Auto Start Game When App Starts": "启动应用时自动启动游戏",
     "Exit App when Game Exits": "游戏退出时同时退出应用",
@@ -97,6 +126,11 @@ _APP_ZH = {
     "Enable Blur": "启用模糊",
     "Blur Algorithm": "模糊算法",
     "Blur Interval": "模糊间隔",
+    "Resize Game Window To": "调整游戏窗口为",
+    "Only When Unsupported": "仅在不受支持时",
+    "Size the game window is resized to and kept at after the game starts. The --resize command line argument overrides it": (
+        "游戏启动后将窗口调整为并保持为该尺寸；--resize 命令行参数会覆盖此设置"
+    ),
     "Blur Game UID etc to enhance OLED life": "模糊游戏 UID 等内容，延长 OLED 屏幕寿命",
     "Method used to obscure configured areas": "遮挡已配置区域的方式",
     "Seconds between processed overlay updates": "遮罩处理更新的间隔秒数",
@@ -192,6 +226,7 @@ _APP_ZH = {
 _TEXT_BY_CONTEXT = {
     "SettingTab": _SETTING_TAB_ZH,
     "ConfigCard": _CONFIG_CARD_ZH,
+    "LinksBar": _LINKS_BAR_ZH,
     "app": _APP_ZH,
 }
 

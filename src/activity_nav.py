@@ -56,6 +56,22 @@ ROUTE_AREAS = {
     "vine": {"travel": (1420, 936, 1818, 1031)},
 }
 MAX_STEPS = {"coffee": 8, "vine": 12}
+# Forward walking uses short probes first so a nearby interaction prompt is not
+# overshot.  While the same approach target stays visible, the W hold grows
+# after every two completed steps; losing sight of it (or any other action)
+# resets the ladder.  Recognition still happens between holds and stops the
+# walk as soon as the prompt or ready page appears.
+WALK_HOLD_TIERS = (0.12, 0.22, 0.36)
+_WALK_STEPS_PER_TIER = 2
+
+
+def walk_hold_seconds(completed_steps):
+    """Return the W hold for a target already followed for completed_steps."""
+    tier = min(
+        len(WALK_HOLD_TIERS) - 1,
+        max(0, int(completed_steps)) // _WALK_STEPS_PER_TIER,
+    )
+    return WALK_HOLD_TIERS[tier]
 
 _COMMON_TEMPLATES = (
     "hud_h", "hud_j", "hud_esc", "hud_alt", "hud_tab", "menu_anchor",
@@ -332,8 +348,8 @@ def observe(mode, frame, hit, local_only=False):
     # The card art darkens first after a click while the label can still match.
     x, y = art
     if (frame[y - 75:y + 75, x - 75:x + 75, :3].min(axis=2) > 126).sum() >= 500:
-        return None
-    return mode, art
+        return mode, art
+    return None
 
 
 def _hold_key(session, guard, clock, key, seconds):
@@ -372,6 +388,7 @@ def navigate(mode, first, session, guard=None, clock=None, observe_fn=None):
 
     following = _FOLLOWING
     last, previous, moved = None, first, 0
+    walk_streak = 0
     start = clock()
     local_states = (mode, "course", "travel", "approach", "near", "interact", "talk", "join")
     while True:
@@ -387,11 +404,13 @@ def navigate(mode, first, session, guard=None, clock=None, observe_fn=None):
             return f"{name}后未确认下一步，已停止导航"
         if not current:
             previous = None
+            walk_streak = 0
             continue
         if current[0] == "ready":
             return None
         if last and current[0] not in following[last]:
             previous = None
+            walk_streak = 0
             continue
         key, target = current
         if current != previous:
@@ -403,8 +422,9 @@ def navigate(mode, first, session, guard=None, clock=None, observe_fn=None):
         elif key in ("approach", "near") and target == "w":
             if moved >= MAX_STEPS[mode]:
                 return "未找到活动交互提示，已停止前进"
-            _hold_key(session, guard, clock, "w", 0.12)
+            _hold_key(session, guard, clock, "w", walk_hold_seconds(walk_streak))
             moved += 1
+            walk_streak += 1
         elif key in ("interact", "talk", "join") and target == "f":
             _hold_key(session, guard, clock, "f", 0.06)
         else:
@@ -425,6 +445,8 @@ def navigate(mode, first, session, guard=None, clock=None, observe_fn=None):
                 session.log(f"活动导航：{label}")
             except Exception:
                 pass
+        if not (key in ("approach", "near") and target == "w"):
+            walk_streak = 0
         last, previous, start = key, None, clock()
 
 
@@ -443,11 +465,11 @@ def ensure_ready(mode, session, guard=None, clock=None, observe_fn=None):
         raise ValueError("mode must be 'coffee' or 'vine'")
     guard = guard or getattr(session, "_ensure_running", lambda: None)
     clock = clock or session.now
-    frame = session.screen()
     if observe_fn is None:
-        first = observe(mode, frame, make_hit(frame))
-    else:
-        first = observe_fn(mode, frame, local_only=False)
+        def observe_fn(mode, frame, local_only=False):
+            return observe(mode, frame, make_hit(frame), local_only=local_only)
+    frame = session.screen()
+    first = observe_fn(mode, frame, local_only=False)
     if not first:
         return False
     performed = False
@@ -496,10 +518,12 @@ __all__ = [
     "CARDS",
     "LABELS",
     "REQUIRED_TEMPLATES",
+    "WALK_HOLD_TIERS",
     "ensure_ready",
     "load_templates",
     "make_hit",
     "missing_templates",
     "navigate",
     "observe",
+    "walk_hold_seconds",
 ]

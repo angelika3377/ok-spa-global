@@ -847,6 +847,9 @@ class TestDailyTasksPage(unittest.TestCase):
                 assert task.config['Training Runs'] == 5
                 assert task.config['Training Claim Multiplier'] == '2x'
                 assert task.config['Training Combat Timeout (s)'] == 180.0
+                assert '偶数' not in panel.note.text()
+                assert '消耗体力' in panel.note.text()
+                assert '只读预览不执行历练' in panel.note.text()
 
                 # Read-only preview gates the real run but keeps the training
                 # choices untouched for the next non-preview run.
@@ -858,6 +861,15 @@ class TestDailyTasksPage(unittest.TestCase):
                 page.read_only_checkbox.click()
                 app.processEvents()
                 assert task.config['Read Only (No Claim)'] is False
+                # Fixed odd/even targets are both valid with 2x: one doubled
+                # claim is still one battle and one completed run.
+                assert page.run_button.isEnabled()
+                assert '偶数' not in page.run_button.toolTip()
+                panel.runs_input.setValue(1)
+                app.processEvents()
+                assert task.config['Training Runs'] == 1
+                assert page.run_button.isEnabled()
+                assert '偶数' not in panel.note.text()
 
                 # Run/Stop use the framework drivers; busy state locks the plan.
                 started = []

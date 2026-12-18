@@ -1,14 +1,22 @@
-"""Conservative OCR readings for optional daily sign-in and mail pages.
+"""Conservative readings for optional daily sign-in and mail pages.
 
-Unlike the reward-page reader in :mod:`src.daily_rewards_reader`, this module
-does not depend on upstream-private layout templates.  It reads visible
-Simplified Chinese labels from one already-normalized 1280x720 frame and only
-offers a click target when the page and its single actionable control are
-unambiguous.  The runner still captures fresh frames and requires agreement
-before sending any input.
+Sign-in keeps its visible-label OCR.  The mailbox has no reliable OCR label on
+its Esc-menu envelope shortcut, and its greyed-out "领取全部" is still read by
+OCR as actionable.  Mailbox navigation and button state therefore use small
+grayscale crops calibrated against real 1920x1080 frames.  A template must be
+the unique sufficiently strong match in its expected region; additionally the
+claim-all tone has to agree with the matched state and with a bright per-mail
+indicator remaining after all-mail claims.  Otherwise the reading is unknown
+and no input is authorized.  The runner still captures fresh frames and asks
+for stable agreement before clicking.
 """
 import re
 from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+
+import cv2
+import numpy as np
 
 from src.daily_rewards_reader import HEIGHT, RewardsReader, WIDTH, gray
 
@@ -16,9 +24,6 @@ SIGNIN_TITLE = "开幕签到"
 SIGNIN_EVENT_TAB = "十四日推演"
 SIGNIN_STATES = ("待领取", "已领取", "待签到")
 SIGNIN_ACTIONS = ("领取", "立即领取")
-MAIL_TITLE = "邮件"
-MAIL_ACTIONS = ("领取全部", "一键领取")
-MAIL_DONE = ("已领取", "已领取全部")
 
 # English City Events pages: title word, its area and the footer of each day card.
 ENGLISH_SIGNIN = {
@@ -35,6 +40,144 @@ ENGLISH_ENVELOPE = (943, 218)
 
 def _letters(text):
     return re.sub("[^a-z]", "", text.casefold())
+
+_TEMPLATE_DIR = Path(__file__).resolve().parent.parent / "assets" / "daily" / "templates"
+_MAIL_TEMPLATES = {
+    "mail_anchor": "sp_auto_mail_anchor_1920x1080_107_46.png",
+    "mail_footer": "sp_auto_mail_footer_1920x1080_114_962.png",
+    "all_text": "sp_auto_all_text_1920x1080_333_966.png",
+    "all_off": "sp_auto_all_off_1920x1080_333_966.png",
+    "all_dim": "sp_auto_all_dim_1920x1080_337_967.png",
+    "single_on": "sp_auto_single_on_1920x1080_1658_968.png",
+}
+
+# Single envelope shortcut in the top bar of the Esc menu: 1920x1080 crop.
+MAIL_ENTRY_TEMPLATE = (
+    Path(__file__).resolve().parent.parent
+    / "assets" / "daily" / "mail_entry_1920x1080.png"
+)
+MAIL_ENTRY_THRESHOLD = .86
+MAIL_ENTRY_BOX = (.7109, .2639, .7735, .3403)  # x1, y1, x2, y2 as frame fractions
+
+
+@lru_cache(maxsize=8)
+def _mail_entry_template(width, height):
+    raw = cv2.imread(str(MAIL_ENTRY_TEMPLATE), cv2.IMREAD_GRAYSCALE)
+    if raw is None or raw.size == 0 or width <= 0 or height <= 0:
+        return None
+    tw = max(1, round(raw.shape[1] * width / 1920))
+    th = max(1, round(raw.shape[0] * height / 1080))
+    if (tw, th) == (raw.shape[1], raw.shape[0]):
+        return np.ascontiguousarray(raw)
+    return cv2.resize(raw, (tw, th), interpolation=cv2.INTER_AREA)
+
+
+@lru_cache(maxsize=64)
+def _template(key, width, height):
+    raw = cv2.imread(str(_TEMPLATE_DIR / _MAIL_TEMPLATES[key]), cv2.IMREAD_GRAYSCALE)
+    if raw is None or raw.size == 0 or min(raw.shape) < 4 or width <= 0 or height <= 0:
+        return None
+    tw = max(1, round(raw.shape[1] * width / 1920))
+    th = max(1, round(raw.shape[0] * height / 1080))
+    if (tw, th) == (raw.shape[1], raw.shape[0]):
+        return np.ascontiguousarray(raw)
+    template = cv2.resize(raw, (tw, th), interpolation=cv2.INTER_AREA)
+    return template if min(template.shape) >= 4 else None
+
+
+def _region(values, width, height):
+    """Convert a canonical 1920x1080 region to clipped frame pixels."""
+    x1, y1, x2, y2 = values
+    return (max(0, round(x1 * width / 1920)), max(0, round(y1 * height / 1080)),
+            min(width, round(x2 * width / 1920)), min(height, round(y2 * height / 1080)))
+
+
+def template_point(image, key, region, threshold):
+    """Return a unique template centre inside ``region``, otherwise ``None``.
+
+    A second non-overlapping peak above the same threshold makes the reading
+    ambiguous and therefore unusable for either a click or a state decision.
+    """
+    if image is None or getattr(image, "ndim", 0) not in (2, 3):
+        return None
+    height, width = image.shape[:2]
+    template = _template(key, width, height)
+    if template is None:
+        return None
+    th, tw = template.shape
+    x1, y1, x2, y2 = _region(region, width, height)
+    roi = gray(image)[y1:y2, x1:x2]
+    if roi.shape[0] < th or roi.shape[1] < tw:
+        return None
+    scores = cv2.matchTemplate(roi, template, cv2.TM_CCOEFF_NORMED)
+    scores = np.nan_to_num(scores, nan=-1.0, posinf=-1.0, neginf=-1.0)
+    covered = np.zeros(scores.shape, dtype=bool)
+    peak = None
+    for flat in np.argsort(scores.ravel())[::-1]:
+        if float(scores.flat[flat]) < threshold:
+            break
+        y, x = np.unravel_index(int(flat), scores.shape)
+        if covered[y, x]:
+            continue
+        if peak is not None:
+            return None
+        peak = (x, y)
+        covered[
+            max(0, y - th // 2):min(scores.shape[0], y + th // 2 + 1),
+            max(0, x - tw // 2):min(scores.shape[1], x + tw // 2 + 1),
+        ] = True
+    if peak is None:
+        return None
+    x, y = peak
+    return (round(x1 + x + tw / 2), round(y1 + y + th / 2))
+
+
+def _hit(image, key, region, threshold):
+    return template_point(image, key, region, threshold) is not None
+
+
+def mail_entry_point(image):
+    """Return the envelope shortcut centre in the Esc menu, or ``None``.
+
+    The template is matched in grayscale over a narrow top-bar region. A
+    missing asset, a weak peak, a ROI too small for the template, or a second
+    non-overlapping peak above the same threshold all fail closed.
+    """
+    if image is None or getattr(image, "ndim", 0) not in (2, 3):
+        return None
+    height, width = image.shape[:2]
+    template = _mail_entry_template(width, height)
+    if template is None:
+        return None
+    th, tw = template.shape
+    x1 = max(0, round(width * MAIL_ENTRY_BOX[0]))
+    y1 = max(0, round(height * MAIL_ENTRY_BOX[1]))
+    x2 = min(width, round(width * MAIL_ENTRY_BOX[2]))
+    y2 = min(height, round(height * MAIL_ENTRY_BOX[3]))
+    roi = gray(image)[y1:y2, x1:x2]
+    if roi.shape[0] < th or roi.shape[1] < tw:
+        return None
+    scores = cv2.matchTemplate(roi, template, cv2.TM_CCOEFF_NORMED)
+    scores = np.nan_to_num(scores, nan=-1.0, posinf=-1.0, neginf=-1.0)
+    covered = np.zeros(scores.shape, dtype=bool)
+    peak = None
+    for flat in np.argsort(scores.ravel())[::-1]:
+        if float(scores.flat[flat]) < MAIL_ENTRY_THRESHOLD:
+            break
+        y, x = np.unravel_index(int(flat), scores.shape)
+        if covered[y, x]:
+            continue
+        if peak is not None:
+            return None
+        peak = (x, y)
+        covered[
+            max(0, y - th // 2):min(scores.shape[0], y + th // 2 + 1),
+            max(0, x - tw // 2):min(scores.shape[1], x + tw // 2 + 1),
+        ] = True
+    if peak is None:
+        return None
+    x, y = peak
+    return (round(x1 + x + tw / 2), round(y1 + y + th / 2))
 
 
 @dataclass(frozen=True)
@@ -57,7 +200,7 @@ class MailSnapshot:
 
 
 class DailyExtrasReader(RewardsReader):
-    """OCR-only extra page reader, sharing frame/receipt helpers with rewards."""
+    """Read sign-in by OCR and the mailbox by calibrated visual evidence."""
 
     #: Which English City Events page ``signin`` and ``signin_tab`` look for.
     signin_page = "opening"
@@ -144,24 +287,32 @@ class DailyExtrasReader(RewardsReader):
         return SignInSnapshot("ready", point=actions[0], ready_x=ready_x, states=states_key)
 
     def mail(self, image):
-        """Return a mailbox snapshot, or ``None`` when this is not the mailbox."""
-        rows = self.full_rows(image)
+        """Read the English mailbox by OCR, the Chinese one from calibrated templates."""
+        rows = self.full_rows(image) if self.task is not None else []
         if any(_letters(text) == "mail" and 60 <= x <= 110 and 30 <= y <= 56
                for text, x, y in rows) and any(
                    _letters(text) == "deleteread" and y > 630 for text, x, y in rows):
             return self._english_mail(image)
-        title = [(x, y) for text, x, y in rows if text == MAIL_TITLE and 20 <= y <= 170]
-        if not title:
+        if not _hit(image, "mail_anchor", (48, 22, 222, 115), .88):
             return None
-        actions = [(text, x, y) for text, x, y in rows if text in MAIL_ACTIONS]
-        if len(actions) > 1:
+        if not _hit(image, "mail_footer", (79, 939, 251, 1026), .85):
+            return None
+        ready = template_point(image, "all_text", (286, 942, 476, 1025), .87)
+        dim = template_point(image, "all_off", (286, 942, 476, 1025), .83)
+        dim = dim or template_point(image, "all_dim", (291, 941, 461, 1024), .85)
+        height, width = image.shape[:2]
+        x1, y1, x2, y2 = _region((298, 965, 326, 999), width, height)
+        if x2 <= x1 or y2 <= y1:
             return MailSnapshot("unknown")
-        if len(actions) == 1:
-            label, x, y = actions[0]
-            return MailSnapshot("ready", point=(x, y), label=label)
-        if any(text in MAIL_DONE for text, _, _ in rows):
+        luminance = float(image[y1:y2, x1:x2, :3].mean())
+        if ready is not None and dim is None and luminance > 160:
+            return MailSnapshot("ready", point=ready, label="领取全部")
+        if ready is None and dim is not None and luminance < 92:
+            # A per-message claim control can remain bright after all-read only.
+            if _hit(image, "single_on", (1540, 938, 1840, 1027), .87):
+                return MailSnapshot("unknown")
             return MailSnapshot("done")
-        return MailSnapshot("idle")
+        return MailSnapshot("unknown")
 
     def menu_entry(self, image, kind):
         """Locate an unambiguous monthly-events or mailbox entry in the Esc menu."""
@@ -184,11 +335,7 @@ class DailyExtrasReader(RewardsReader):
                 if text in labels and 90 <= x <= 470 and 310 <= y <= 510
             ]
         else:
-            labels = ("邮件", "邮箱")
-            candidates = [
-                (x, y) for text, x, y in rows
-                if text in labels and 560 <= x <= 1190 and 210 <= y <= 450
-            ]
+            return mail_entry_point(image)
         return candidates[0] if len(candidates) == 1 else None
 
     def signin_tab(self, image):

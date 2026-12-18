@@ -4,10 +4,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import cv2
+import numpy as np
+
 from src.action_gateway import ActionGateway
 from src.action_journal import ActionJournal
 from src.daily_extras import DailyExtrasRunner
-from src.daily_extras_reader import DailyExtrasReader
+from src.daily_extras_reader import DailyExtrasReader, mail_entry_point
 from src.daily_rewards import RewardsReport
 from src.tasks.AutoDailyTask import AutoDailyTask
 from tests.TestDailyRewards import (FakeOcrTask, FakeSession, blank, got_large,
@@ -28,11 +31,38 @@ def signin_boxes(states=None, actions=None):
     return boxes
 
 
-def mail_boxes(actions=(), labels=()):
-    boxes = [full_box("邮件", 620, 80)]
-    boxes += [full_box(text, 1000, 120) for text in actions]
-    boxes += [full_box(text, 900, 150) for text in labels]
-    return boxes
+_ASSETS = Path(__file__).resolve().parents[1] / "assets" / "daily"
+
+
+def paste_mail_template(frame, filename, x, y):
+    """Paste a template at its canonical 1920x1080 top-left into a 1280 frame."""
+    raw = cv2.imread(str(_ASSETS / "templates" / filename), cv2.IMREAD_GRAYSCALE)
+    w, h = round(raw.shape[1] * 1280 / 1920), round(raw.shape[0] * 720 / 1080)
+    tile = cv2.resize(raw, (w, h), interpolation=cv2.INTER_AREA)
+    left, top = round(x * 1280 / 1920), round(y * 720 / 1080)
+    frame[top:top + h, left:left + w] = cv2.cvtColor(tile, cv2.COLOR_GRAY2BGR)
+
+
+def mail_frame(state):
+    """Synthetic mailbox using the real mailbox crops, without a game screenshot."""
+    frame = np.full((720, 1280, 3), 255 if state == "ready" else 30, np.uint8)
+    for filename, x, y in [
+        ("sp_auto_mail_anchor_1920x1080_107_46.png", 107, 46),
+        ("sp_auto_mail_footer_1920x1080_114_962.png", 114, 962),
+    ]:
+        paste_mail_template(frame, filename, x, y)
+    if state == "ready":
+        paste_mail_template(frame, "sp_auto_all_text_1920x1080_333_966.png", 333, 966)
+    elif state in ("done", "single"):
+        paste_mail_template(frame, "sp_auto_all_off_1920x1080_333_966.png", 333, 966)
+        if state == "single":
+            paste_mail_template(
+                frame, "sp_auto_single_on_1920x1080_1658_968.png", 1658, 968)
+    return frame
+
+
+def mail_ready_point():
+    return DailyExtrasReader().mail(mail_frame("ready")).point
 
 
 class TestDailyExtrasReader(unittest.TestCase):
@@ -78,33 +108,37 @@ class TestDailyExtrasReader(unittest.TestCase):
         self.assertIsNone(DailyExtrasReader(task=FakeOcrTask([full_box("领取", 100, 100)]))
                           .signin(blank()))
 
-    def test_mail_only_offers_an_explicit_unique_claim_all_action(self):
-        reader = DailyExtrasReader(task=FakeOcrTask(mail_boxes(["领取全部"])))
-        value = reader.mail(blank())
-        self.assertEqual((value.kind, value.point, value.label), ("ready", (1000, 120), "领取全部"))
-        multiple = DailyExtrasReader(task=FakeOcrTask(mail_boxes(["领取全部", "一键领取"])))
-        self.assertEqual(multiple.mail(blank()).kind, "unknown")
-        self.assertIsNone(multiple.mail(blank()).point)
-        self.assertEqual(DailyExtrasReader(task=FakeOcrTask(mail_boxes(labels=["已领取"])))
-                         .mail(blank()).kind, "done")
-        self.assertEqual(DailyExtrasReader(task=FakeOcrTask(mail_boxes(labels=["未读"])))
-                         .mail(blank()).kind, "idle")
-        self.assertIsNone(DailyExtrasReader(task=FakeOcrTask(mail_boxes(["领取全部"])[1:]))
-                          .mail(blank()))
-        stray = DailyExtrasReader(task=FakeOcrTask([full_box("领取全部", 900, 600)]))
-        self.assertIsNone(stray.mail(blank()))
+    def test_mail_distinguishes_bright_ready_from_disabled_all_read_button(self):
+        reader = DailyExtrasReader(task=FakeOcrTask([]))
+        ready = reader.mail(mail_frame("ready"))
+        self.assertEqual((ready.kind, ready.label), ("ready", "领取全部"))
+        self.assertIsNotNone(ready.point)
+        self.assertIn(ready.point[0], range(250, 260))
+        self.assertIn(ready.point[1], range(650, 660))
+        done = reader.mail(mail_frame("done"))
+        self.assertEqual((done.kind, done.point), ("done", None))
+        # OCR reads the grey claim-all label in both states; it is not used to
+        # authorize a click.  Unknown/missing writes or a surviving bright row
+        # control also fail closed.
+        self.assertEqual(reader.mail(mail_frame("single")).kind, "unknown")
+        self.assertEqual(reader.mail(mail_frame("missing")).kind, "unknown")
+        self.assertIsNone(reader.mail(blank()))
 
     def test_menu_and_event_tab_require_a_unique_label_on_the_expected_screen(self):
-        boxes = [full_box("活动", 200, 400), full_box("邮件", 700, 300)]
+        boxes = [full_box("活动", 200, 400)]
         reader = DailyExtrasReader(task=FakeOcrTask(boxes))
         frame = menu()
         self.assertEqual(reader.menu_entry(frame, "signin"), (200, 400))
-        self.assertEqual(reader.menu_entry(frame, "mail"), (700, 300))
         self.assertIsNone(reader.menu_entry(world(), "signin"))
         duplicate = DailyExtrasReader(task=FakeOcrTask(boxes + [full_box("活动", 300, 430)]))
         self.assertIsNone(duplicate.menu_entry(frame, "signin"))
-        self.assertEqual(duplicate.menu_entry(frame, "mail"), (700, 300))
         self.assertIsNone(reader.menu_entry(frame, "unknown"))
+
+        envelope_menu = menu()
+        paste_mail_template(envelope_menu, "../mail_entry_1920x1080.png", 1394, 311)
+        self.assertEqual(reader.menu_entry(envelope_menu, "mail"), (942, 218))
+        self.assertIsNone(reader.menu_entry(frame, "mail"))
+        self.assertIsNone(reader.menu_entry(world(), "mail"))
 
         tabs = DailyExtrasReader(task=FakeOcrTask([
             full_box("十四日推演", 150, 280), full_box("开幕签到", 250, 230),
@@ -117,6 +151,14 @@ class TestDailyExtrasReader(unittest.TestCase):
             full_box("开幕签到", 350, 230),
         ]))
         self.assertIsNone(doubled.signin_tab(blank()))
+
+    def test_mail_menu_shortcut_rejects_ambiguous_and_non_menu_matches(self):
+        frame = menu()
+        scores = np.full((1, 50), .1, dtype=np.float32)
+        scores[0, [0, 1, 40]] = [.99, .50, .98]
+        with patch("src.daily_extras_reader.cv2.matchTemplate", return_value=scores):
+            self.assertIsNone(mail_entry_point(frame))
+        self.assertIsNone(mail_entry_point(np.zeros((5, 5, 3), np.uint8)))
 
 
 class StateOcr:
@@ -139,6 +181,9 @@ class TestDailyExtrasRunner(unittest.TestCase):
         ocr = StateOcr(st)
         pages = blank()
         receipt = got_large()
+        envelope_menu = menu()
+        paste_mail_template(envelope_menu, "../mail_entry_1920x1080.png", 1394, 311)
+        ready_point = mail_ready_point()
         # Build callbacks before the session exists; they receive it as ``s``.
         def show(s, screen):
             st["screen"] = screen
@@ -146,8 +191,8 @@ class TestDailyExtrasRunner(unittest.TestCase):
                 st["boxes"] = []
                 s.frame = world()
             elif screen == "menu":
-                st["boxes"] = [full_box("活动", 200, 400), full_box("邮件", 700, 300)]
-                s.frame = menu()
+                st["boxes"] = [full_box("活动", 200, 400)]
+                s.frame = envelope_menu
             elif screen == "got":
                 st["boxes"] = []
                 s.frame = receipt
@@ -158,11 +203,11 @@ class TestDailyExtrasRunner(unittest.TestCase):
                 st["boxes"] = signin_boxes(["已领取"] * 7, actions=[])
                 s.frame = pages
             elif screen == "mail_ready":
-                st["boxes"] = mail_boxes(["领取全部"])
-                s.frame = pages
+                st["boxes"] = []
+                s.frame = mail_frame("ready")
             elif screen == "mail_done":
-                st["boxes"] = mail_boxes(labels=["已领取全部"])
-                s.frame = pages
+                st["boxes"] = []
+                s.frame = mail_frame("done")
 
         def on_press(s, key):
             if key != "esc":
@@ -175,13 +220,13 @@ class TestDailyExtrasRunner(unittest.TestCase):
         def on_click(s, x, y):
             if st["screen"] == "menu" and (x, y) == (200, 400):
                 show(s, "signin_ready")
-            elif st["screen"] == "menu" and (x, y) == (700, 300):
+            elif st["screen"] == "menu" and (x, y) == (942, 218):
                 show(s, "mail_ready")
             elif st["screen"] == "signin_ready" and (x, y) == (430, 560):
                 self.assertEqual(gateway.pending()["kind"], "signin")
                 st["return_after_got"] = "signin_done"
                 show(s, "got")
-            elif st["screen"] == "mail_ready" and (x, y) == (1000, 120):
+            elif st["screen"] == "mail_ready" and (x, y) == ready_point:
                 self.assertEqual(gateway.pending()["kind"], "mail")
                 st["return_after_got"] = "mail_done"
                 show(s, "got")
@@ -204,9 +249,10 @@ class TestDailyExtrasRunner(unittest.TestCase):
         self.assertFalse(report.guard_pending)
         self.assertTrue(report.returned_home)
         self.assertEqual(report.sections, {"signin": "claimed", "mail": "claimed"})
+        ready_point = mail_ready_point()
         self.assertEqual(session.clicks,
                          [(200, 400), (430, 560), (640, 661),
-                          (700, 300), (1000, 120), (640, 661)])
+                          (942, 218), ready_point, (640, 661)])
         # Leave the hub after sign-in, open the menu for mail, then leave the
         # mailbox after its receipt; the initial Escape opens the menu.
         self.assertEqual(session.keys, ["esc", "esc", "esc", "esc"])

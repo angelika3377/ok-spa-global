@@ -64,6 +64,28 @@ def send_middle_click(hold_seconds=0.045):
     send_lock_click("middle", hold_seconds=hold_seconds)
 
 
+def supports_stationary_click(interaction):
+    """Whether ``right_click(-1, -1)`` presses at the current cursor position.
+
+    Only ok-script's real foreground backends use (-1, -1) as that sentinel.
+    Background backends instead reuse an earlier posted position, so they must
+    keep receiving the prompt coordinates.  Match class paths without importing
+    GUI modules so mocks and test doubles never qualify accidentally.
+    """
+    if interaction is None:
+        return False
+    try:
+        return any(
+            (cls.__module__, cls.__name__) in {
+                ("ok.device.interaction_methods.pynput", "PynputInteraction"),
+                ("ok.device.interaction_methods.pydirect", "PyDirectInteraction"),
+            }
+            for cls in type(interaction).__mro__
+        )
+    except Exception:
+        return False
+
+
 class CombatInputCoordinator:
     def __init__(self):
         self._lock = RLock()

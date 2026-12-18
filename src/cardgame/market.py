@@ -2,7 +2,12 @@
 
 import re
 
-from .strategy import names
+try:
+    from . import name_check
+    from .strategy import names
+except ImportError:  # pragma: no cover - direct script-style import
+    import name_check  # type: ignore
+    from strategy import names  # type: ignore
 
 
 WEIGHTS = {
@@ -16,6 +21,7 @@ LAGER = {
     '琥珀拉格': ('成对', 15, 2), '双料拉格': ('双发', 20, 2), '同心拉格': ('同族', 15, 3),
     '五月拉格': ('连环', 30, 3), '三花拉格': ('三方', 20, 2), '烟熏拉格': ('三二互证', 25, 3),
 }
+KNOWN = set(WEIGHTS) | set(LAGER)
 
 
 def offers(st, ls):
@@ -27,8 +33,12 @@ def offers(st, ls):
         title = [re.sub('[^一-鿿]', '', l['t']) for l in ls if abs(l['cx'] - (x - 211)) <= 55 and abs(l['cy'] - (y - 167)) <= 12]
         if len(title) != 1:
             continue
-        n = title[0]
         desc = ''.join(l['t'].replace(' ', '') for l in ls if x - 294 < l['cx'] < x + 80 and y - 150 < l['cy'] < y - 42)
+        # The name line alone is not trusted: the description read from the
+        # same offer must confirm the card among confusable names.
+        n, _why = name_check.shop_name(title[0], desc, KNOWN)
+        if n is None:
+            continue
         if n in LAGER:
             hand, blue, red = LAGER[n]
             if '提升' not in desc or hand not in desc:

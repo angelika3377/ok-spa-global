@@ -1,6 +1,6 @@
 """Route built-in application updates through a GitHub mirror.
 
-pyappify 1.0.28 hard-codes ``github.com`` download URLs.  This module rebinds
+pyappify hard-codes ``github.com`` download URLs.  This module rebinds
 its HTTP entry points at startup so every package update request (release
 index, delta/full package and ranged reads) is sent to the mirror prefix the
 user configured in the GitHub Mirror field of the App update card.  Version
@@ -140,6 +140,25 @@ MIRROR_TOOLTIP = (
     '只改写 GitHub 下载地址，版本查询仍走 api.github.com；'
     '镜像不支持分段下载时会自动回退到全量下载。修改后立即生效。'
 )
+MIRROR_TOOLTIP_EN = (
+    'GitHub mirror used for application update downloads. Leave blank to connect '
+    'directly to GitHub. Enter a mirror prefix (for example https://gh-proxy.com/; '
+    'requests use mirror prefix + original GitHub URL), or a full template containing '
+    '{url} (for example https://gh-proxy.com/{url}). Only GitHub download URLs are '
+    'rewritten; version checks still use api.github.com. If the mirror does not support '
+    'range downloads, the updater falls back to downloading the full package. Changes '
+    'take effect immediately.'
+)
+
+
+def _uses_simplified_chinese_ui():
+    from src.task_ui_i18n import uses_simplified_chinese_ui
+
+    return uses_simplified_chinese_ui()
+
+
+def mirror_tooltip():
+    return MIRROR_TOOLTIP if _uses_simplified_chinese_ui() else MIRROR_TOOLTIP_EN
 
 
 def install_update_mirror_ui():
@@ -167,7 +186,7 @@ def install_update_mirror_ui():
         edit = QLineEdit(row)
         edit.setPlaceholderText('https://gh-proxy.com/')
         edit.setText(saved_mirror())
-        edit.setToolTip(MIRROR_TOOLTIP)
+        edit.setToolTip(mirror_tooltip())
         # Save shortly after typing stops, and also on Enter/focus loss, so the
         # value is already persisted when an update button is clicked.
         timer = QTimer(edit)

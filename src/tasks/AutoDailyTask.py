@@ -108,13 +108,16 @@ class AutoDailyTask(AutoEstateTask):
                                  "and refuses to run. Never buys stamina, changes the team, "
                                  "or enters a weekly boss. The standalone Auto Training task "
                                  "runs the same module without the daily routine.",
-            "Training Mode": "Until Stamina Runs Out spends in whole bills down to the last "
-                             "affordable run. Fixed Number of Runs stops after the specified "
-                             "completed rounds, including doubled receipts.",
-            "Training Runs": "Target completed rounds for Fixed Number of Runs (1–99). With "
-                             "Auto multiplier, pairs use 2x and an odd final round uses 1x.",
-            "Training Claim Multiplier": "Auto prefers doubled rewards for pairs and 1x for "
-                                         "a single remaining run. 1x/2x never switch billing.",
+            "Training Mode": "Until Stamina Runs Out spends down to the last affordable "
+                             "battle. Fixed Number of Runs stops after the specified number "
+                             "of battles/claims. A doubled claim is still one run.",
+            "Training Runs": "Target number of completed battles/claims for Fixed Number of "
+                             "Runs (1–99). One battle claimed with 2x counts as one run, so "
+                             "any target is valid; each battle must still have enough stamina "
+                             "for the selected multiplier.",
+            "Training Claim Multiplier": "Auto uses 2x whenever the current stamina can pay "
+                                         "the doubled bill and otherwise 1x. Explicit 1x/2x "
+                                         "never switch billing.",
             "Training Combat Timeout (s)": "Maximum seconds per fight before releasing the "
                                            "held mouse button and stopping (30–900).",
             "Vitality Destination": "English client: Detective's Gauntlet that the Auto Training "
@@ -242,6 +245,7 @@ class AutoDailyTask(AutoEstateTask):
         if guard_pending and run.succeeded:
             report += ("\nThe claim guard is still pending; the next daily run will be blocked "
                        "until the guard file is removed after a balance check.")
+        guard = getattr(self, "_guard", None)
         return ModuleResult(
             module="city_estate",
             status=status,
@@ -288,9 +292,9 @@ class AutoDailyTask(AutoEstateTask):
 
     def _run_rewards(self, sections=None, vitality_target="Off"):
         gateway = self._make_rewards_gateway()
+        selected = list(self._reward_sections() if sections is None else sections)
         runner = DailyRewardsRunner(TaskRewardsSession(self),
-                                    sections=list(self._reward_sections()
-                                                  if sections is None else sections),
+                                    sections=selected,
                                     gateway=gateway, report_unselected=False)
         runner.vitality_target = vitality_target
         self._configure_gauntlet(runner)
@@ -317,9 +321,9 @@ class AutoDailyTask(AutoEstateTask):
 
     def _run_extras(self, sections=None):
         gateway = self._make_rewards_gateway()
+        selected = list(self._extra_sections() if sections is None else sections)
         runner = DailyExtrasRunner(TaskRewardsSession(self),
-                                   sections=list(self._extra_sections()
-                                                 if sections is None else sections),
+                                   sections=selected,
                                    gateway=gateway, report_unselected=False)
         report = runner.run()
         guard_pending = bool(getattr(report, "guard_pending", False))
@@ -376,14 +380,15 @@ class AutoDailyTask(AutoEstateTask):
                 reason=("Choose a training dungeon category and a dungeon before running; "
                         "no click was sent."),
             ), None
+        gateway = ActionGateway(ActionJournal(self._training_guard_path()),
+                                runtime_check=self._runtime_guard_check)
         runner = TrainingRunner(
             TaskRewardsSession(self), mode=mode,
             limit_runs=int(self.config.get("Training Runs", 3)),
             multiplier=multiplier,
             dungeon=dungeon,
             combat_timeout=float(self.config.get("Training Combat Timeout (s)", 300.0)),
-            gateway=ActionGateway(ActionJournal(self._training_guard_path()),
-                                  runtime_check=self._runtime_guard_check))
+            gateway=gateway)
         report = runner.run()
         if report.outcome == "not_applicable":
             return report, None
@@ -462,12 +467,12 @@ class AutoDailyTask(AutoEstateTask):
                 read_only_skips.extend(members)
                 self._publish_plan_group(members, "skipped")
                 continue
-            self._publish_plan_group(members, "running")
-            self.info_set(PROGRESS_CURRENT_KEY, ",".join(members))
             module = {"estate": "city_estate", "rewards": "daily_rewards",
                       "extras": "daily_extras", "training": "auto_training"}[kind]
             label = {"estate": "City Estate", "rewards": "Daily rewards",
                      "extras": "Daily extras", "training": "Auto Training"}[kind]
+            self._publish_plan_group(members, "running")
+            self.info_set(PROGRESS_CURRENT_KEY, ",".join(members))
             try:
                 result = self._run_plan_group(kind, members)
             except Exception as error:  # runners fail closed; never retry

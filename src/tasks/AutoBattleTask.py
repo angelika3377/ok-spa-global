@@ -5,6 +5,8 @@ from ok import Logger, communicate
 from src.battle_vision import find_combat_hud, find_locked_marker
 from src.combat_input import combat_input, send_lock_click
 from src.diagnostic_log import record_diagnostic
+from src.held_inputs import register_pause_listener
+from src.runtime_clock import active_monotonic
 from src.tasks.GameTriggerTask import GameTriggerTask
 from src.task_icons import task_icon
 from src.tasks.foreground import ForegroundGuard
@@ -55,6 +57,7 @@ class AutoBattleTask(ForegroundGuard, GameTriggerTask):
         self._grace_timer = None
         self._grace_generation = 0
         self._last_diagnostic_state = None
+        self._pause_listener_unregister = None
         self.default_config.update({
             "_enabled": True,
             "Auto Lock": True,
@@ -86,9 +89,14 @@ class AutoBattleTask(ForegroundGuard, GameTriggerTask):
     def on_create(self):
         super().on_create()
         combat_input.bind_attacker(self)
+        self._pause_listener_unregister = register_pause_listener(
+            self, self._on_held_inputs_released)
         communicate.executor_paused.connect(self._on_executor_paused)
 
     def on_destroy(self):
+        if self._pause_listener_unregister is not None:
+            self._pause_listener_unregister()
+            self._pause_listener_unregister = None
         self._release_inputs("destroy")
         combat_input.unbind_attacker(self)
         try:
@@ -104,6 +112,22 @@ class AutoBattleTask(ForegroundGuard, GameTriggerTask):
     def _on_executor_paused(self, paused=False):
         if paused:
             self._release_inputs("executor_paused")
+
+    def _on_held_inputs_released(self):
+        """Forget the hold after the pause controller released it at OS level."""
+        with self._state_lock:
+            was_holding = self._holding_attack
+            self._cancel_grace_timer_locked()
+            self._holding_attack = False
+            self._lock_session_active = False
+            self._last_hud_at = 0.0
+            if was_holding:
+                record_diagnostic(
+                    self, "attack_hold", action="release", result="ok",
+                    reason="pause_raw_release",
+                )
+            self.info_set("State", "Waiting for Game")
+            self._record_state("paused_inputs_released", interval=2.0)
 
     def validate_config(self, key, value):
         if key == "Auto Lock":
@@ -246,7 +270,7 @@ class AutoBattleTask(ForegroundGuard, GameTriggerTask):
         """Release independently of task polling if the HUD stays absent."""
         self._cancel_grace_timer_locked()
         token = self._grace_generation
-        delay = max(0.0, deadline - time.monotonic())
+        delay = max(0.0, deadline - active_monotonic(self))
         timer = threading.Timer(delay, self._on_hud_grace_deadline, args=(token, deadline))
         timer.daemon = True
         self._grace_timer = timer
@@ -256,7 +280,7 @@ class AutoBattleTask(ForegroundGuard, GameTriggerTask):
         with self._state_lock:
             if token != self._grace_generation or not self._holding_attack:
                 return
-            now = time.monotonic()
+            now = active_monotonic(self)
             if now < deadline:
                 # Timers are allowed to wake a little early. Never shorten the
                 # configured grace or release before its actual deadline.
@@ -355,7 +379,7 @@ class AutoBattleTask(ForegroundGuard, GameTriggerTask):
             self._release_attack("resume_hud_absent")
             record_diagnostic(self, "attack_resume", result=False, reason="hud_absent")
             return False
-        now = time.monotonic()
+        now = active_monotonic(self)
         with self._state_lock:
             self._last_hud_at = now
             self._lock_session_active = True
@@ -392,7 +416,7 @@ class AutoBattleTask(ForegroundGuard, GameTriggerTask):
 
         frame = getattr(self, "frame", None)
         if frame is None:
-            now = time.monotonic()
+            now = active_monotonic(self)
             with self._state_lock:
                 self._release_attack("no_frame")
                 if self._lock_session_active and (
@@ -419,7 +443,7 @@ class AutoBattleTask(ForegroundGuard, GameTriggerTask):
                 self._release_attack("prompt_response_active")
                 self._record_state("prompt_response", interval=1.0)
                 return False
-            now = time.monotonic()
+            now = active_monotonic(self)
             with self._state_lock:
                 if hud is None:
                     return self._on_hud_missing_locked(now)

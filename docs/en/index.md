@@ -14,11 +14,11 @@ ok-spa turns repetitive in-game actions into tasks you can start, pause, and sto
 
 ## Task guides
 
-- [Daily Tasks and Auto Training](daily.md): run seven independently switchable steps in your chosen order from the **Daily Tasks** sidebar page: ordinary City Estate income, the free rewards on 城中漫游, 侦探行令, and 阶段计划, and Auto Training (off by default). Training on this page actually runs only after you choose a dungeon and turn its read-only preview off. The separate **Auto Training** manual entry and its own settings are retained for running a selected dungeon on its own; it is experimental and actually spends stamina and claims rewards.
+- [Daily Tasks and Auto Training](daily.md): run seven independently switchable steps in your chosen order from the **Daily Tasks** sidebar page: ordinary City Estate income; free rewards from 城中漫游, 侦探行令, and 阶段计划; Auto Training; plus off-by-default opening sign-in and mail claim-all. The page previews read-only by default, and training, sign-in, and mail are off by default. To include training, enable that step, choose a dungeon, and turn read-only off. The standalone **Auto Training** entry is retained for running a selected dungeon on its own; it is experimental, has no read-only mode, and spends stamina and claims rewards.
 - [City Estate Income](estate.md): reads the forecast, balance, and cooldown of ordinary income. Preview is the default; claiming is optional.
 - [Coffee Workshop](coffee.md): automates service, drink preparation, and minigames in Daily, Fast, or Peak mode.
 - [Redvine Card Game](cardgame.md): reads your hand and handles plays, discards, in-game shop trades, and settlement. Reward claiming is off by default.
-- [Combat assistance, auto login, story skip, and clue collection](tasks.md#combat-assistance): background helpers that can be enabled separately on the Tasks page.
+- [Combat assistance, auto login, story skip, and clue collection](tasks.md#combat-assistance): resident helpers that can be enabled separately on the Tasks page.
 
 ## Development
 

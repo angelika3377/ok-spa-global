@@ -27,10 +27,12 @@ from src.training import TrainingReport, TrainingRunner, training_report_text
 from src.training_options import (CHOOSE, NOT_SELECTED, SUPPORTED_CATEGORIES,
                                   TRAINING_DUNGEON_CATEGORY, dungeons_in)
 from src.training_budget import TrainingBudget, TrainingBudgetError, TrainingCharge
-from src.training_flow import (Scene, TrainingSkip, _REWARD_BLIND_STEPS,
-                               _Word, _difficulty, _energy, _reward_marker,
-                               _same_view, normalize_frame, recognize,
-                               TrainingFlow)
+from src.training_flow import (Scene, TrainingSkip, _REWARD_ALIGN_PX,
+                               _REWARD_PROMPT_WAIT, _REWARD_SEARCH_TURNS,
+                               _REWARD_TURN_LIMIT, _TURN_STEPS, _Word,
+                               _difficulty, _energy, _reward_marker,
+                               _same_view, _turn_anchor_x, normalize_frame,
+                               recognize, TrainingFlow)
 from src.training_reader import (TRAINING_DUNGEON_OPTIONS, TRAINING_GROUPS,
                                  TrainingBill, TrainingDetail,
                                  TrainingReader, TrainingReceipt, parse_bill,
@@ -172,55 +174,59 @@ class CatalogueOcr:
 
 
 class TestTrainingBudget(unittest.TestCase):
-    def test_auto_spends_pairs_then_uses_one_single_for_an_odd_remainder(self):
+    def test_auto_prefers_double_when_affordable_then_uses_single(self):
         budget = TrainingBudget("until_empty", multiplier="auto")
-        self.assertEqual(budget.next_charge(90), TrainingCharge(60, 2))
-        budget.settle(TrainingReceipt(60, 2))
-        self.assertEqual(budget.next_charge(30), TrainingCharge(30, 1))
-        budget.settle(TrainingReceipt(30, 1))
+        self.assertEqual(budget.next_charge(90), TrainingCharge(60, 1, True))
+        budget.settle(TrainingReceipt(60, 1, True))
+        self.assertEqual(budget.next_charge(30), TrainingCharge(30, 1, False))
+        budget.settle(TrainingReceipt(30, 1, False))
         self.assertTrue(budget.finished(0))
-        self.assertEqual((budget.confirmed_runs, budget.confirmed_points), (3, 90))
+        self.assertEqual((budget.confirmed_runs, budget.confirmed_points), (2, 90))
 
-    def test_fixed_mode_counts_verified_rounds_not_claims(self):
+    def test_fixed_mode_counts_each_battle_claim_once_even_when_doubled(self):
         budget = TrainingBudget("fixed", limit_runs=3, multiplier="auto")
-        self.assertEqual(budget.next_charge(240), TrainingCharge(60, 2))
-        budget.settle(TrainingReceipt(60, 2))
-        self.assertFalse(budget.finished(180))
-        self.assertEqual(budget.next_charge(180), TrainingCharge(30, 1))
-        budget.settle(TrainingReceipt(30, 1))
-        self.assertTrue(budget.finished(150))
-        self.assertIsNone(budget.next_charge(150))
-        self.assertEqual((budget.confirmed_runs, budget.confirmed_points), (3, 90))
+        for balance in (240, 180, 120):
+            self.assertEqual(budget.next_charge(balance), TrainingCharge(60, 1, True))
+            budget.settle(TrainingReceipt(60, 1, True))
+        self.assertEqual((budget.confirmed_runs, budget.confirmed_points), (3, 180))
+        self.assertTrue(budget.finished(60))
+        self.assertIsNone(budget.next_charge(60))
 
     def test_explicit_double_never_switches_to_single(self):
         budget = TrainingBudget("until_empty", multiplier="2x")
         self.assertEqual(budget.next_charge(30), None)
-        self.assertEqual(budget.next_charge(90), TrainingCharge(60, 2))
-        budget.settle(TrainingReceipt(60, 2))
+        self.assertEqual(budget.next_charge(90), TrainingCharge(60, 1, True))
+        budget.settle(TrainingReceipt(60, 1, True))
         self.assertTrue(budget.finished(30))
         self.assertFalse(budget.can_afford_next(30))
         self.assertIsNone(budget.next_charge(30))
-        self.assertEqual(budget.confirmed_points, 60)
+        self.assertEqual((budget.confirmed_runs, budget.confirmed_points), (1, 60))
 
     def test_requested_fixed_rounds_are_not_reported_complete_when_stamina_is_short(self):
         budget = TrainingBudget("fixed", limit_runs=5, multiplier="2x")
-        self.assertEqual(budget.next_charge(240), TrainingCharge(60, 2))
-        budget.settle(TrainingReceipt(60, 2))
-        self.assertFalse(budget.finished(180))
-        self.assertTrue(budget.can_afford_next(180))
-        # Four runs are affordable; after two verified doubled claims there is
-        # no way to reach the fifth under explicit 2x.
-        budget.confirmed_runs = 4
-        self.assertFalse(budget.finished(120))
-        self.assertFalse(budget.can_afford_next(120))
+        for balance in (240, 180, 120, 60):
+            self.assertEqual(budget.next_charge(balance), TrainingCharge(60, 1, True))
+            budget.settle(TrainingReceipt(60, 1, True))
+        self.assertEqual((budget.confirmed_runs, budget.confirmed_points), (4, 240))
+        self.assertFalse(budget.finished(0))
+        self.assertFalse(budget.can_afford_next(0))
+        self.assertIsNone(budget.next_charge(0))
+
+    def test_fixed_one_run_with_explicit_double_is_one_doubled_battle(self):
+        budget = TrainingBudget("fixed", limit_runs=1, multiplier="2x")
+        self.assertEqual(budget.next_charge(240), TrainingCharge(60, 1, True))
+        budget.settle(TrainingReceipt(60, 1, True))
+        self.assertTrue(budget.finished(180))
+        self.assertEqual((budget.confirmed_runs, budget.confirmed_points), (1, 60))
+        self.assertIsNone(budget.next_charge(180))
 
     def test_mismatched_receipt_does_not_advance_or_disarm_the_plan(self):
         budget = TrainingBudget("fixed", limit_runs=4, multiplier="auto")
-        self.assertEqual(budget.next_charge(180), TrainingCharge(60, 2))
+        self.assertEqual(budget.next_charge(180), TrainingCharge(60, 1, True))
         with self.assertRaises(TrainingBudgetError):
-            budget.settle(TrainingReceipt(60, 1))
+            budget.settle(TrainingReceipt(60, 1, False))
         self.assertEqual((budget.confirmed_runs, budget.confirmed_points), (0, 0))
-        self.assertEqual(budget.pending, TrainingCharge(60, 2))
+        self.assertEqual(budget.pending, TrainingCharge(60, 1, True))
         with self.assertRaises(TrainingBudgetError):
             budget.next_charge(180)
 
@@ -237,11 +243,11 @@ class TestTrainingBudget(unittest.TestCase):
     def test_current_selection_adopts_a_verified_60_stamina_bill_once(self):
         budget = TrainingBudget("until_empty", multiplier="auto")
         budget.observe_unit(60)
-        self.assertEqual(budget.next_charge(120), TrainingCharge(120, 2))
-        budget.settle(TrainingReceipt(120, 2))
+        self.assertEqual(budget.next_charge(120), TrainingCharge(120, 1, True))
+        budget.settle(TrainingReceipt(120, 1, True))
         with self.assertRaises(TrainingBudgetError):
             budget.observe_unit(30)
-        self.assertEqual((budget.confirmed_runs, budget.confirmed_points), (2, 120))
+        self.assertEqual((budget.confirmed_runs, budget.confirmed_points), (1, 120))
         self.assertEqual(training_unit("告别与焚毁"), 60)
         self.assertEqual(training_unit("实战锻炼"), 30)
         self.assertEqual(training_group("告别与焚毁"), "重案回顾")
@@ -321,9 +327,9 @@ class TestTrainingReader(unittest.TestCase):
 
     def test_receipt_requires_retry_amount_and_reads_double_from_the_x2_badge(self):
         self.assertEqual(TrainingReader(task=RegionOcr(points=60)).receipt(result_frame(doubled=True)),
-                         TrainingReceipt(60, 2))
+                         TrainingReceipt(60, 1, True))
         self.assertEqual(TrainingReader(task=RegionOcr(points=30)).receipt(result_frame(doubled=False)),
-                         TrainingReceipt(30, 1))
+                         TrainingReceipt(30, 1, False))
         self.assertIsNone(TrainingReader(task=RegionOcr(retry=False)).receipt(result_frame(doubled=False)))
         self.assertIsNone(TrainingReader(task=RegionOcr(points=45)).receipt(result_frame(doubled=False)))
 
@@ -370,6 +376,33 @@ class TestTrainingFlowRecognition(unittest.TestCase):
                                                   alternate=(1290, 611))))
         self.assertFalse(_same_view(single, Scene("single", (1160, 477), 241,
                                                   alternate=(1290, 611))))
+
+    def test_result_recognizer_returns_the_retry_button_without_requiring_it(self):
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        points = {
+            "training_done": (970, 240),
+            "training_got": (960, 292),
+            "training_exit": (700, 980),
+            "training_retry": (1213, 987),
+        }
+        thresholds = {}
+
+        def hit(name, left, top, right, bottom, threshold=.90):
+            thresholds[name] = (left, top, right, bottom, threshold)
+            return points.get(name)
+
+        result = recognize(frame, object(), hit)
+        self.assertEqual(result.page, "result")
+        self.assertEqual((result.point, result.retry),
+                         ((700, 980), (1213, 987)))
+        self.assertEqual(thresholds["training_retry"], (1130, 936, 1300, 1037, .90))
+
+        del points["training_retry"]
+        optional_retry = recognize(frame, object(), hit)
+        self.assertEqual((optional_retry.page, optional_retry.retry), ("result", None))
+
+        del points["training_got"]
+        self.assertEqual(recognize(frame, object(), hit).page, "unknown")
 
     def test_combat_requires_clock_objective_and_e_key_together(self):
         frame = np.zeros((1080, 1920, 3), np.uint8)
@@ -458,13 +491,14 @@ class _FakeTrainingFlow:
     """Deterministic flow surface: records decisions without touching a game."""
 
     def __init__(self, balances, *, fail_confirm=False, fail_wait=False,
-                 goto_error=None, exit_page="world", claim_gain=0):
+                 goto_error=None, exit_page="world", claim_gain=0, retry_error=None):
         self.balances = list(balances)
         self.fail_confirm = fail_confirm
         self.fail_wait = fail_wait
         self.goto_error = goto_error
         self.exit_page = exit_page
         self.claim_gain = claim_gain
+        self.retry_error = retry_error
         self.calls = []
         self.released = False
 
@@ -480,6 +514,14 @@ class _FakeTrainingFlow:
 
     def enter_and_reach_claim(self, list_view, *, limit, baseline, combat_timeout):
         self._record("enter", limit, baseline, combat_timeout)
+        page = "double" if limit == 60 else "single"
+        y = 611 if page == "double" else 477
+        return Scene(page, (1160, y), energy=baseline + self.claim_gain), baseline
+
+    def retry_and_reach_claim(self, result, *, limit, baseline, combat_timeout):
+        self._record("retry", result.page, limit, baseline, combat_timeout)
+        if self.retry_error:
+            raise RuntimeError(self.retry_error)
         page = "double" if limit == 60 else "single"
         y = 611 if page == "double" else 477
         return Scene(page, (1160, y), energy=baseline + self.claim_gain), baseline
@@ -556,14 +598,14 @@ class TestTrainingRunnerFlow(unittest.TestCase):
         runner.flow = flow
         return runner, session
 
-    def test_auto_until_empty_uses_double_then_single_and_exits_after_each_claim(self):
+    def test_auto_until_empty_retries_from_result_then_exits_after_final_claim(self):
         flow = _FakeTrainingFlow([90, 30])
         runner, session = self.make_runner(flow)
         report = runner.run()
         self.assertEqual(report.outcome, "completed")
         self.assertTrue(report.claim_confirmed)
         self.assertTrue(report.returned_home)
-        self.assertEqual((report.confirmed_runs, report.confirmed_points), (3, 90))
+        self.assertEqual((report.confirmed_runs, report.confirmed_points), (2, 90))
         self.assertEqual(report.started_battles, 2)
         self.assertFalse(report.guard_pending)
         self.assertEqual(session.clicks, [])
@@ -574,9 +616,7 @@ class TestTrainingRunnerFlow(unittest.TestCase):
             ("choose_rate", "double", "double", 90),
             ("confirm", "double"),
             ("wait", ("result",), True, "double"),
-            ("exit_result", "result"),
-            ("goto_list", 30),
-            ("enter", 30, 30, 12),
+            ("retry", "result", 30, 30, 12),
             ("choose_rate", "single", "single", 30),
             ("confirm", "single"),
             ("wait", ("result",), True, "single"),
@@ -590,13 +630,15 @@ class TestTrainingRunnerFlow(unittest.TestCase):
                                            multiplier="2x")
         report = runner.run()
         self.assertEqual(report.outcome, "partial")
-        self.assertEqual(report.confirmed_runs, 2)
+        self.assertEqual(report.confirmed_runs, 1)
         self.assertEqual(report.confirmed_points, 60)
         self.assertTrue(report.claim_confirmed)
         self.assertTrue(report.returned_home)
-        self.assertIn("needs 4 round(s), but only 2 can be completed", report.reason)
+        self.assertIn("Training target not reached: 1 of 4 run(s) verified", report.reason)
+        self.assertIn("30 stamina cannot pay the next selected bill", report.reason)
         self.assertEqual(sum(1 for call in flow.calls if call[0] == "confirm"), 1)
         self.assertEqual(sum(1 for call in flow.calls if call[0] == "goto_list"), 1)
+        self.assertNotIn("retry", [call[0] for call in flow.calls])
         self.assertEqual(flow.calls[-1], ("exit_result", "result"))
         self.assertEqual(session.clicks, [])
 
@@ -621,8 +663,51 @@ class TestTrainingRunnerFlow(unittest.TestCase):
         self.assertEqual(report.outcome, "completed")
         self.assertEqual((report.confirmed_runs, report.confirmed_points), (2, 60))
         self.assertEqual(report.started_battles, 2)
-        self.assertEqual([call[1] for call in flow.calls if call[0] == "goto_list"], [59, 30])
+        self.assertEqual([call[1] for call in flow.calls if call[0] == "goto_list"], [59])
+        self.assertIn(("retry", "result", 30, 30, 12), flow.calls)
+        self.assertEqual(sum(1 for call in flow.calls if call[0] == "enter"), 1)
         self.assertEqual(sum(1 for call in flow.calls if call[0] == "confirm"), 2)
+
+    def test_retry_rejection_after_a_verified_receipt_is_partial_and_does_not_reenter(self):
+        with TemporaryDirectory() as temp:
+            gateway = ActionGateway(ActionJournal(Path(temp) / "training-guard.json"))
+            flow = _FakeTrainingFlow([90], retry_error="未确认结算页的再来一次按钮")
+            runner, session = self.make_runner(flow, gateway=gateway)
+            report = runner.run()
+            self.assertEqual(report.outcome, "partial")
+            self.assertTrue(report.claim_confirmed)
+            self.assertFalse(report.returned_home)
+            self.assertEqual((report.confirmed_runs, report.confirmed_points), (1, 60))
+            self.assertFalse(report.guard_pending)
+            self.assertFalse(gateway.pending())
+            self.assertIn("未确认结算页的再来一次按钮", report.reason)
+            self.assertEqual([call[0] for call in flow.calls], [
+                "goto_list", "enter", "choose_rate", "confirm", "wait", "retry",
+            ])
+            self.assertEqual(sum(1 for call in flow.calls if call[0] == "goto_list"), 1)
+            self.assertNotIn("exit_result", [call[0] for call in flow.calls])
+            self.assertEqual(session.clicks, [])
+            self.assertTrue(flow.released)
+
+    def test_retry_keeps_auto_multiplier_for_the_next_round(self):
+        flow = _FakeTrainingFlow([150])
+        runner, _ = self.make_runner(flow, mode="fixed", limit_runs=2)
+        report = runner.run()
+        self.assertEqual(report.outcome, "completed")
+        self.assertEqual((report.confirmed_runs, report.confirmed_points), (2, 120))
+        self.assertEqual(flow.calls, [
+            ("goto_list", 150),
+            ("enter", 60, 150, 12),
+            ("choose_rate", "double", "double", 150),
+            ("confirm", "double"),
+            ("wait", ("result",), True, "double"),
+            ("retry", "result", 60, 90, 12),
+            ("choose_rate", "double", "double", 90),
+            ("confirm", "double"),
+            ("wait", ("result",), True, "double"),
+            ("exit_result", "result"),
+        ])
+        self.assertEqual(sum(1 for call in flow.calls if call[0] in ("enter", "goto_list")), 2)
 
     def test_claim_click_failure_leaves_guard_pending_and_never_waits_for_result(self):
         with TemporaryDirectory() as temp:
@@ -680,10 +765,28 @@ class TestTrainingRunnerFlow(unittest.TestCase):
         report = runner.run()
         self.assertEqual(report.outcome, "partial")
         self.assertTrue(report.claim_confirmed)
-        self.assertEqual((report.confirmed_runs, report.confirmed_points), (2, 60))
+        self.assertEqual((report.confirmed_runs, report.confirmed_points), (1, 60))
         self.assertFalse(report.returned_home)
         self.assertIn("未确认回到世界主界面", report.reason)
         self.assertEqual(sum(1 for call in flow.calls if call[0] == "goto_list"), 1)
+
+    def test_fixed_one_run_with_explicit_double_completes_one_doubled_battle(self):
+        flow = _FakeTrainingFlow([240])
+        runner, session = self.make_runner(flow, mode="fixed", limit_runs=1,
+                                           multiplier="2x")
+        report = runner.run()
+        self.assertEqual(report.outcome, "completed")
+        self.assertTrue(report.claim_confirmed)
+        self.assertEqual((report.confirmed_runs, report.confirmed_points), (1, 60))
+        self.assertEqual(report.started_battles, 1)
+        self.assertIn(("enter", 60, 240, 12), flow.calls)
+        self.assertIn(("choose_rate", "double", "double", 240), flow.calls)
+        self.assertIn(("confirm", "double"), flow.calls)
+        self.assertEqual(sum(1 for call in flow.calls if call[0] == "goto_list"), 1)
+        self.assertNotIn("retry", [call[0] for call in flow.calls])
+        self.assertEqual(session.clicks, [])
+        self.assertEqual(session.keys, [])
+        self.assertTrue(flow.released)
 
 
 class _FakeClock:
@@ -744,6 +847,54 @@ class TestTrainingFlowExit(unittest.TestCase):
         self.assertAlmostEqual(session.clicks[0][0], 700 * 1280 / 1920)
         self.assertAlmostEqual(session.clicks[0][1], 980 * 720 / 1080)
         self.assertEqual(session.keys, [])
+
+    def test_retry_clicks_result_button_once_and_enters_combat_flow(self):
+        result = Scene("result", (700, 980), double_badge=True, retry=(1213, 987))
+        flow, session, seen = self.make_flow([
+            result, Scene("battle"), Scene("battle"),
+        ])
+        expected_claim = Scene("single", (1160, 477), 30)
+        flow._fight = lambda: expected_claim
+        claim, base = flow.retry_and_reach_claim(result, limit=30, baseline=30,
+                                                 combat_timeout=12)
+        self.assertEqual((claim, base), (expected_claim, 30))
+        self.assertEqual(len(session.clicks), 1)
+        self.assertAlmostEqual(session.clicks[0][0], 1213 * 1280 / 1920)
+        self.assertAlmostEqual(session.clicks[0][1], 987 * 720 / 1080)
+        self.assertEqual(session.keys, [])
+        self.assertEqual(seen, [(False, False)] * 3)
+        self.assertEqual(flow.combat_timeout, 12)
+
+    def test_retry_without_a_confirmed_button_clicks_nothing(self):
+        result = Scene("result", (700, 980), retry=(1213, 987))
+        for fresh, message in [
+            (Scene("result", (700, 980)), "未确认结算页的再来一次按钮"),
+            (Scene("single", (1160, 477), 30), "结算页或奖励倍率已变化"),
+        ]:
+            with self.subTest(message=message):
+                flow, session, seen = self.make_flow([fresh])
+                with self.assertRaisesRegex(RuntimeError, message):
+                    flow.retry_and_reach_claim(result, limit=30, baseline=30)
+                self.assertEqual(session.clicks, [])
+                self.assertEqual(session.keys, [])
+                self.assertEqual(seen, [(False, False)])
+
+    def test_retry_requires_an_affordable_verified_budget_before_reading_the_frame(self):
+        result = Scene("result", (700, 980), retry=(1213, 987))
+        flow, session, seen = self.make_flow([result])
+        with self.assertRaisesRegex(TrainingSkip, "未确认领奖后的精力预算"):
+            flow.retry_and_reach_claim(result, limit=60, baseline=30)
+        self.assertEqual((session.clicks, session.keys, seen), ([], [], []))
+
+    def test_retry_timing_out_after_one_click_never_repeats_the_input(self):
+        result = Scene("result", (700, 980), retry=(1213, 987))
+        flow, session, seen = self.make_flow([result, result])
+        with self.assertRaisesRegex(RuntimeError, "未重复点击"):
+            flow.retry_and_reach_claim(result, limit=30, baseline=30)
+        self.assertEqual(len(session.clicks), 1)
+        self.assertEqual(session.keys, [])
+        self.assertGreaterEqual(len(seen), 2)
+        self.assertTrue(all(flag == (False, False) for flag in seen))
 
     def test_transient_entrance_is_observed_without_extra_input(self):
         flow, session, seen = self.make_flow([
@@ -807,8 +958,10 @@ class TestTrainingFlowExit(unittest.TestCase):
             self.assertEqual(_reward_marker(frame, hit).page, page)
         self.assertNotIn("training_reward_right", requested)
         self.assertNotIn("training_reward_arrow", requested)
-        self.assertNotIn("training_mark", requested)
-        self.assertNotIn("training_mark_close", requested)
+        # The narrow forward-crest templates are checked independently of the
+        # wide side template; they confirm whether an unlabeled crest is ahead.
+        self.assertIn("training_mark", requested)
+        self.assertIn("training_mark_close", requested)
 
     def test_reward_marker_admits_the_close_marker_measured_on_real_frames(self):
         frame = reward_distance_frame((1046, 196))
@@ -826,35 +979,68 @@ class TestTrainingFlowExit(unittest.TestCase):
                 thresholds[name] = args[-1]
             return None
 
-        self.assertEqual(_reward_marker(frame, hit).page, "reward_walk")
-        self.assertEqual(thresholds, {"training_mark_close": .65})
+        marker = _reward_marker(frame, hit)
+        self.assertEqual(marker.page, "reward_right_small")
+        self.assertEqual(marker.reward_dx, 86)
+        self.assertEqual(thresholds, {"training_mark_close": .65, "training_mark": .54})
 
-    def test_reward_marker_rejects_crest_only_behind_and_arrow_forms(self):
-        # Behind-the-character forms still match the crest but carry an arrow
-        # and no distance readout.  Treat them as no visible reward so the
-        # caller keeps sweeping instead of walking away from the target.
+    def test_reward_marker_separates_label_less_forward_crest_from_behind_side_form(self):
+        # The wide side template also matches the behind/overshot form.  The
+        # forward reward crest without its distance text matches the narrower
+        # close/regular templates as well.  Live measurements: forward
+        # .89/.98, behind side-only .36/.46 for those two templates.
         frame = np.full((1080, 1920, 3), 35, np.uint8)
-        for name, centre in [("training_reward_side", (660, 208)),
-                             ("training_mark_close", (639, 191)),
-                             ("training_mark", (660, 208))]:
-            def hit(key, *args, **kwargs):
-                if key in {"hud_h", "hud_alt"}:
-                    return 960, 540
-                return centre if key == name else None
+        centre = [1105, 183]
+        present = {"training_reward_side"}
 
-            self.assertEqual(_reward_marker(frame, hit).page, "reward_scan")
+        def hit(key, *args, **kwargs):
+            if key in {"hud_h", "hud_alt"}:
+                return 960, 540
+            return tuple(centre) if key in present else None
+
+        behind = _reward_marker(frame, hit)
+        self.assertEqual(behind.page, "reward_scan")
+        self.assertTrue(behind.reward_crest)
+
+        for forward in ("training_mark_close", "training_mark"):
+            present.add(forward)
+            marker = _reward_marker(frame, hit)
+            self.assertEqual(marker.page, "reward_right_small")
+            self.assertEqual(marker.reward_dx, 145)
+            self.assertTrue(marker.reward_crest)
+            present.remove(forward)
+
+        # Either narrow forward template alone is also enough at screen centre.
+        centre[0] = 960
+        present.clear()
+        for forward in ("training_mark_close", "training_mark"):
+            present.add(forward)
+            marker = _reward_marker(frame, hit)
+            self.assertEqual(marker.page, "reward_walk")
+            self.assertTrue(marker.reward_crest)
+            present.remove(forward)
 
     def test_reward_readout_uses_local_contrast_not_just_a_bright_background(self):
         centre = (1046, 196)
         frame = reward_distance_frame(centre)
-        self.assertEqual(_reward_marker(frame, lambda key, *a, **k: (
-            (960, 540) if key in {"hud_h", "hud_alt"} else centre
-        )).page, "reward_walk")
-        # Smooth bright scenery is not a distance readout.
+
+        def side_only(key, *args, **kwargs):
+            if key in {"hud_h", "hud_alt"}:
+                return 960, 540
+            return centre if key == "training_reward_side" else None
+
+        self.assertEqual(_reward_marker(frame, side_only).page, "reward_right_small")
+        # Smooth bright scenery is not a distance readout.  With only the wide
+        # side template present, it must not be mistaken for a forward crest.
         bright = np.full((1080, 1920, 3), 230, np.uint8)
-        self.assertEqual(_reward_marker(bright, lambda key, *a, **k: (
-            (960, 540) if key in {"hud_h", "hud_alt"} else centre
-        )).page, "reward_scan")
+        behind = _reward_marker(bright, side_only)
+        self.assertEqual(behind.page, "reward_scan")
+        self.assertTrue(behind.reward_crest)
+        missing = _reward_marker(bright, lambda key, *a, **k: (
+            (960, 540) if key in {"hud_h", "hud_alt"} else None
+        ))
+        self.assertEqual(missing.page, "reward_scan")
+        self.assertFalse(missing.reward_crest)
 
     def test_reward_approach_turns_until_marker_is_visible_then_walks(self):
         flow, session, _ = self.make_flow([])
@@ -938,37 +1124,7 @@ class TestTrainingFlowExit(unittest.TestCase):
         self.assertEqual(session.keys, [])
         self.assertEqual(session.clicks, [])
 
-    def test_reward_approach_walks_when_the_marker_disappears_after_facing_it(self):
-        flow, session, _ = self.make_flow([])
-        state = {"stage": "reward_left"}
-        pressed = []
-
-        def sample(reward=False, in_run=False):
-            return Scene(state["stage"])
-
-        def turn(direction):
-            self.assertEqual(direction, "left")
-            # Turning toward the marker centres it; the distant guidance icon
-            # is then replaced by the ordinary close-reward prompt view.
-            state["stage"] = "reward_scan"
-
-        def walk(key, seconds):
-            pressed.append((key, seconds))
-            state["stage"] = "reward_prompt"
-
-        flow.sample = sample
-        flow._turn = turn
-        flow._hold_key = walk
-        result = flow._approach(
-            Scene("reward_left"), "reward_walk", "reward_prompt", reward=True
-        )
-
-        self.assertEqual(result.page, "reward_prompt")
-        self.assertEqual(pressed, [("w", .12)])
-        self.assertEqual(session.keys, [])
-        self.assertEqual(session.clicks, [])
-
-    def test_reward_approach_resumes_camera_search_when_no_prompt_appears(self):
+    def test_reward_marker_lost_after_facing_waits_without_blind_walk(self):
         flow, session, _ = self.make_flow([])
         state = {"stage": "reward_left"}
         pressed = []
@@ -979,22 +1135,22 @@ class TestTrainingFlowExit(unittest.TestCase):
 
         def turn(direction):
             turns.append(direction)
-            if direction == "left":
-                state["stage"] = "reward_scan"
-            else:
-                self.assertEqual(direction, "right")
-                state["stage"] = "reward_prompt"
+            # The marker disappears after the left correction without drawing
+            # the prompt yet.  The next right search finds the prompt.
+            state["stage"] = "reward_scan" if direction == "left" else "reward_prompt"
+
+        def walk(key, seconds):
+            pressed.append((key, seconds))
 
         flow.sample = sample
         flow._turn = turn
-        flow._hold_key = lambda key, seconds: pressed.append((key, seconds))
-
+        flow._hold_key = walk
         result = flow._approach(
             Scene("reward_left"), "reward_walk", "reward_prompt", reward=True
         )
 
         self.assertEqual(result.page, "reward_prompt")
-        self.assertEqual(pressed, [("w", .12)] * _REWARD_BLIND_STEPS)
+        self.assertEqual(pressed, [])
         self.assertEqual(turns, ["left", "right"])
         self.assertEqual(session.keys, [])
         self.assertEqual(session.clicks, [])
@@ -1042,7 +1198,7 @@ class TestTrainingFlowExit(unittest.TestCase):
                 state["stage"] = "reward_left_small"
             elif state["stage"] == "reward_left_small" and command == "left_fine":
                 state["stage"] = "reward_walk"
-            elif state["stage"] == "reward_right_small":
+            elif state["stage"] == "reward_right_small" and command == "right_fine":
                 state["stage"] = "reward_prompt"
 
         def walk(key, seconds):
@@ -1057,7 +1213,286 @@ class TestTrainingFlowExit(unittest.TestCase):
         )
 
         self.assertEqual(result.page, "reward_prompt")
-        self.assertEqual(state["turns"], ["left", "right_small", "left_fine", "right_small"])
+        self.assertEqual(state["turns"], ["left", "right_small", "left_fine", "right_fine"])
+        self.assertEqual(session.keys, [])
+        self.assertEqual(session.clicks, [])
+
+    def test_reward_marker_lost_after_walking_waits_then_searches_without_blind_taps(self):
+        flow, session, _ = self.make_flow([])
+        state = {"stage": "reward_walk"}
+        pressed = []
+        turns = []
+        infos = []
+        flow.task = SimpleNamespace(
+            info_set=lambda title, message: infos.append((title, message))
+        )
+
+        def sample(reward=False, in_run=False):
+            return Scene(state["stage"])
+
+        def walk(key, seconds):
+            pressed.append((key, seconds))
+            # The last step carried the character past the interaction point;
+            # the guidance marker is gone rather than showing a close prompt.
+            state["stage"] = "reward_scan"
+
+        def turn(command):
+            turns.append(command)
+            state["stage"] = "reward_prompt"
+
+        flow.sample = sample
+        flow._hold_key = walk
+        flow._turn = turn
+        result = flow._approach(
+            Scene("reward_walk"), "reward_walk", "reward_prompt", reward=True
+        )
+
+        self.assertEqual(result.page, "reward_prompt")
+        # One visible-marker step, then a stationary prompt poll; no forward
+        # taps while the marker is missing.  Only then does it turn.
+        self.assertEqual(pressed, [("w", .12)])
+        self.assertEqual(turns, ["right"])
+        self.assertGreaterEqual(flow.clock(), _REWARD_PROMPT_WAIT)
+        self.assertTrue(any("原地等待交互提示" in message for _, message in infos))
+        self.assertEqual(session.keys, [])
+        self.assertEqual(session.clicks, [])
+
+    def test_reward_marker_lost_after_walking_catches_late_prompt_while_waiting(self):
+        flow, session, _ = self.make_flow([])
+        state = {"stage": "reward_walk", "polls": 0}
+        pressed = []
+        turns = []
+
+        def sample(reward=False, in_run=False):
+            if state["stage"] == "reward_scan":
+                state["polls"] += 1
+                if state["polls"] >= 8:
+                    return Scene("reward_prompt")
+            return Scene(state["stage"])
+
+        def walk(key, seconds):
+            pressed.append((key, seconds))
+            state["stage"] = "reward_scan"
+
+        flow.sample = sample
+        flow._hold_key = walk
+        flow._turn = lambda command: turns.append(command)
+        result = flow._approach(
+            Scene("reward_walk"), "reward_walk", "reward_prompt", reward=True
+        )
+
+        self.assertEqual(result.page, "reward_prompt")
+        self.assertEqual(pressed, [("w", .12)])
+        # The F prompt appeared while polling in place, so the camera never
+        # turned away from it and no extra forward tap was sent.
+        self.assertEqual(turns, [])
+        self.assertGreaterEqual(flow.clock(), .2)
+        self.assertEqual(session.keys, [])
+        self.assertEqual(session.clicks, [])
+
+    def test_reward_drift_after_a_step_uses_fine_correction_before_walking_again(self):
+        flow, session, _ = self.make_flow([])
+        state = {"stage": "reward_walk", "dx": 0}
+        pressed = []
+        turns = []
+
+        def sample(reward=False, in_run=False):
+            return Scene(state["stage"], reward_dx=state["dx"])
+
+        def walk(key, seconds):
+            pressed.append((key, seconds))
+            # Walking drifts the crest slightly to the right (86px).  It is
+            # still visible, but no longer centred enough for another step.
+            state["stage"] = "reward_right_small"
+            state["dx"] = 86
+
+        def turn(command):
+            turns.append(command)
+            self.assertEqual(command, "right_fine")
+            state["stage"] = "reward_prompt"
+
+        flow.sample = sample
+        flow._hold_key = walk
+        flow._turn = turn
+        result = flow._approach(
+            Scene("reward_walk", reward_dx=0), "reward_walk", "reward_prompt", reward=True
+        )
+
+        self.assertEqual(result.page, "reward_prompt")
+        self.assertEqual(pressed, [("w", .12)])
+        self.assertEqual(turns, ["right_fine"])
+        self.assertEqual(session.keys, [])
+        self.assertEqual(session.clicks, [])
+
+    def test_reward_walk_lengthens_hold_toward_visible_marker_then_stops_at_prompt(self):
+        flow, session, _ = self.make_flow([])
+        state = {"prompt": False}
+        pressed = []
+
+        def walk(key, seconds):
+            self.assertEqual(key, "w")
+            pressed.append(seconds)
+            state["prompt"] = len(pressed) >= 7
+
+        flow.sample = lambda reward=False, in_run=False: (
+            Scene("reward_prompt") if state["prompt"] else Scene("reward_walk")
+        )
+        flow._hold_key = walk
+        result = flow._approach(
+            Scene("reward_walk"), "reward_walk", "reward_prompt", reward=True
+        )
+
+        self.assertEqual(result.page, "reward_prompt")
+        self.assertEqual(pressed, [.12, .12, .22, .22, .36, .36, .36])
+        self.assertEqual(session.keys, [])
+        self.assertEqual(session.clicks, [])
+
+    def test_reward_walk_resets_to_short_probe_after_marker_is_lost(self):
+        flow, session, _ = self.make_flow([])
+        state = {"stage": "reward_walk", "walks": 0}
+        pressed = []
+        turns = []
+        flow.task = SimpleNamespace(info_set=lambda title, message: None)
+
+        def walk(key, seconds):
+            self.assertEqual(key, "w")
+            pressed.append(seconds)
+            state["walks"] += 1
+            if state["walks"] == 5:
+                state["stage"] = "reward_scan"
+            elif state["walks"] == 7:
+                state["stage"] = "reward_prompt"
+
+        def turn(command):
+            turns.append(command)
+            state["stage"] = "reward_walk"
+
+        flow.sample = lambda reward=False, in_run=False: Scene(state["stage"])
+        flow._hold_key = walk
+        flow._turn = turn
+        result = flow._approach(
+            Scene("reward_walk"), "reward_walk", "reward_prompt", reward=True
+        )
+
+        self.assertEqual(result.page, "reward_prompt")
+        self.assertEqual(pressed, [.12, .12, .22, .22, .36, .12, .12])
+        self.assertEqual(turns, ["right"])
+        self.assertEqual(session.keys, [])
+        self.assertEqual(session.clicks, [])
+
+    def test_gate_walk_uses_the_same_tiered_holds_and_stops_at_open_prompt(self):
+        flow, session, _ = self.make_flow([])
+        pressed = []
+
+        flow.sample = lambda reward=False, in_run=False: (
+            Scene("open_prompt") if len(pressed) >= 5 else Scene("gate_walk")
+        )
+        flow._hold_key = lambda key, seconds: pressed.append((key, seconds))
+        result = flow._approach(Scene("gate_walk"), "gate_walk", "open_prompt")
+
+        self.assertEqual(result.page, "open_prompt")
+        self.assertEqual(
+            pressed,
+            [("w", .12), ("w", .12), ("w", .22), ("w", .22), ("w", .36)],
+        )
+        self.assertEqual(session.keys, [])
+        self.assertEqual(session.clicks, [])
+
+    def test_reward_turn_steps_are_doubled(self):
+        self.assertEqual(_TURN_STEPS, {
+            "left": -1800, "right": 1800,
+            "left_small": -600, "right_small": 600,
+            "left_fine": -200, "right_fine": 200,
+        })
+
+    def test_turn_anchor_fits_every_large_step_inside_the_client(self):
+        for width in (1280, 1600, 1920):
+            for step in _TURN_STEPS.values():
+                dx = round(step * width / 1920)
+                x = _turn_anchor_x(width, dx)
+                self.assertGreaterEqual(x, 8)
+                self.assertGreaterEqual(x + dx, 8)
+                self.assertLessEqual(x, width - 1 - 8)
+                self.assertLessEqual(x + dx, width - 1 - 8)
+        with self.assertRaises(RuntimeError):
+            _turn_anchor_x(1280, 2000)
+
+    def test_reward_crest_without_distance_never_walks_again_and_searches(self):
+        flow, session, _ = self.make_flow([])
+        state = {"stage": "reward_walk", "crest": False}
+        pressed = []
+        turns = []
+        infos = []
+        flow.task = SimpleNamespace(
+            info_set=lambda title, message: infos.append((title, message))
+        )
+
+        def sample(reward=False, in_run=False):
+            return Scene(state["stage"], reward_crest=state["crest"])
+
+        def walk(key, seconds):
+            pressed.append((key, seconds))
+            # After the step only the behind/arrow crest remains: no distance
+            # readout and no interaction prompt.  Walking again hits the wall.
+            state.update(stage="reward_scan", crest=True)
+
+        def turn(command):
+            turns.append(command)
+            state.update(stage="reward_prompt", crest=False)
+
+        flow.sample = sample
+        flow._hold_key = walk
+        flow._turn = turn
+        result = flow._approach(
+            Scene("reward_walk"), "reward_walk", "reward_prompt", reward=True
+        )
+
+        self.assertEqual(result.page, "reward_prompt")
+        self.assertEqual(pressed, [("w", .12)])
+        self.assertEqual(turns, ["right"])
+        self.assertEqual(infos[0][0], "历练导航")
+        self.assertIn("背向标记", infos[-1][1])
+        self.assertIn(str(abs(_TURN_STEPS["right"])), infos[-1][1])
+        self.assertEqual(session.keys, [])
+        self.assertEqual(session.clicks, [])
+
+    def test_reward_search_is_bounded_with_progress_logs(self):
+        flow, session, _ = self.make_flow([])
+        turns = []
+        infos = []
+        flow.task = SimpleNamespace(
+            info_set=lambda title, message: infos.append((title, message))
+        )
+        flow.sample = lambda reward=False, in_run=False: Scene("reward_scan")
+        flow._turn = turns.append
+        flow._hold_key = lambda key, seconds: self.fail("must not walk without a marker")
+
+        with self.assertRaisesRegex(RuntimeError, f"寻找 {_REWARD_SEARCH_TURNS} 步"):
+            flow._approach(
+                Scene("reward_scan"), "reward_walk", "reward_prompt", reward=True
+            )
+
+        self.assertEqual(turns, ["right"] * _REWARD_SEARCH_TURNS)
+        self.assertEqual(len(infos), _REWARD_SEARCH_TURNS)
+        self.assertIn(
+            f"第 {_REWARD_SEARCH_TURNS}/{_REWARD_SEARCH_TURNS} 步", infos[-1][1]
+        )
+        self.assertEqual(session.keys, [])
+        self.assertEqual(session.clicks, [])
+
+    def test_reward_steering_has_a_total_turn_limit(self):
+        flow, session, _ = self.make_flow([])
+        turns = []
+        flow.sample = lambda reward=False, in_run=False: Scene("reward_left")
+        flow._turn = turns.append
+        flow._hold_key = lambda key, seconds: self.fail("must not walk while steering")
+
+        with self.assertRaisesRegex(RuntimeError, f"超过 {_REWARD_TURN_LIMIT} 步"):
+            flow._approach(
+                Scene("reward_left"), "reward_walk", "reward_prompt", reward=True
+            )
+
+        self.assertEqual(turns, ["left"] * _REWARD_TURN_LIMIT)
         self.assertEqual(session.keys, [])
         self.assertEqual(session.clicks, [])
 
@@ -1106,10 +1541,11 @@ class TestTrainingFlowExit(unittest.TestCase):
         }):
             flow._turn("right")
 
-        self.assertEqual(moved, [(900, 0)])
-        # The full relative sweep starts from the middle, not from the edge.
+        self.assertEqual(moved, [(1800, 0)])
+        # A doubled coarse step is wider than half the client.  Start at the
+        # closest valid anchor to the middle that still fits the full delta.
         self.assertEqual((cursor["pos"][0] - moved[0][0], cursor["pos"][1] - moved[0][1]),
-                         (960, 540))
+                         (111, 540))
 
     def test_claim_is_rechecked_and_authorised_immediately_before_click(self):
         claim = Scene("single", (1160, 760), energy=90, alternate=(1290, 590))
@@ -1719,6 +2155,7 @@ class TestAutoTrainingTask(unittest.TestCase):
 
     def test_standalone_success_has_its_own_report_and_never_calls_estate(self):
         task = AutoTrainingTask(Mock(), None)
+        task.config = dict(task.default_config)
         task.info_set = Mock()
         task.log_info = Mock()
         task.log_warning = Mock()
@@ -1746,6 +2183,7 @@ class TestAutoTrainingTask(unittest.TestCase):
 
     def test_standalone_wrong_page_is_not_success_and_has_clear_report(self):
         task = AutoTrainingTask(Mock(), None)
+        task.config = dict(task.default_config)
         task.info_set = Mock()
         task.log_info = Mock()
         task.log_warning = Mock()

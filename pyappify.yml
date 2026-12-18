@@ -3,17 +3,20 @@ uac: true
 icon: "icons/icon.png"
 profiles:
   - name: "Global"
+    # Required for launcher-based updates: omitting this packages a local
+    # snapshot without a Git remote, so neither the installer nor the app can
+    # discover releases newer than the one bundled at build time.
+    git_url: "https://github.com/yiboTvT/ok-spa.git"
     main_script: "main.py"
     requires_python: "3.12"
     requirements: "requirements.txt"
     pip_args: "--no-deps"
     use_pythonw: true
     show_add_defender: true
-    update: # packages built with package_update: true; GitHub Releases is the only source for now
+    update: # GitHub Releases remains the default; MirrorChyan uses the built-in updater.
       sources:
         - type: github
           repo: "yiboTvT/ok-spa"
-    # MirrorChyan (not enabled yet, no RID/token): after registering the project add
-    #   - type: mirrorchyan
-    #     rid: "<MIRRORCHYAN_RID>"
-    # at the top of update.sources above.
+        - type: mirrorchyan
+          rid: "yiboTvT_ok-spa"
+          os: win

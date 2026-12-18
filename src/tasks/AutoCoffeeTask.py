@@ -86,6 +86,10 @@ class AutoCoffeeTask(ForegroundGuard, MyBaseTask):
                 error_type=type(exc).__name__, error=str(exc),
             )
             return False
+        finally:
+            close_session = getattr(session, "close", None)
+            if callable(close_session):
+                close_session()
         message = "Coffee Workshop run finished."
         self.info_set("Task Result", message)
         self.log_info(message, notify=True)

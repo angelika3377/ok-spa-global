@@ -8,19 +8,18 @@ on:
         required: false
         default: ''
   release:
-    types: [edited, published]
+    types: [edited]
 
 jobs:
   mirrorchyan_release_note:
+    if: ${{ github.repository_owner == 'yiboTvT' }}
     runs-on: ubuntu-latest
-    # Skipped until a MirrorChyan resource id is configured in repository variables.
-    if: ${{ vars.MIRRORCHYAN_RID != '' }}
     steps:
       - uses: MirrorChyan/release-note-action@v1
         with:
-          mirrorchyan_rid: ${{ vars.MIRRORCHYAN_RID }}
-          version_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-          owner: ${{ github.repository_owner }}
-          repo: ${{ github.event.repository.name }}
+          mirrorchyan_rid: yiboTvT_ok-spa
+          version_name: ${{ inputs.tag || github.event.release.tag_name }}
+          owner: yiboTvT
+          repo: ok-spa
           github_token: ${{ secrets.GITHUB_TOKEN }}
           upload_token: ${{ secrets.MirrorChyanUploadToken }}

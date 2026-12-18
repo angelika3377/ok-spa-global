@@ -1,12 +1,11 @@
-"""Optional OCR-driven sign-in and mailbox modules for Daily Automation.
+"""Optional sign-in and mailbox modules for Daily Automation.
 
-These are deliberately separate from the template-backed reward pages.  They
-use no upstream-private assets or code: navigation relies on visible Chinese
-menu labels and claims require a second confirmation of the page state.  Both
-modules are opt-in in the task configuration until validated on the live UI.
+Sign-in uses visible Chinese labels and its existing OCR flow.  The mailbox
+uses calibrated visual evidence for its icon-only envelope shortcut and for
+the enabled/disabled claim-all control, because OCR cannot distinguish the
+greyed button from a bright one.  Both modules require repeated fresh readings,
+leave a durable guard before clicking, and verify the result before closing it.
 """
-from time import monotonic
-
 from src.daily_extras_reader import DailyExtrasReader
 from src.daily_rewards import DailyRewardsRunner, RewardsError
 from src.daily_rewards_reader import gray
@@ -30,9 +29,9 @@ class DailyExtrasRunner(DailyRewardsRunner):
     # ---- navigation -------------------------------------------------
     def _confirmed_extra(self, read, reason):
         """Wait for a known page state to repeat; unknown is not a state."""
-        deadline = monotonic() + self.timeout
+        deadline = self._clock() + self.timeout
         previous = None
-        while monotonic() < deadline:
+        while self._clock() < deadline:
             self._check()
             value = read(self._capture())
             if value is not None and value.kind != "unknown":
@@ -140,9 +139,9 @@ class DailyExtrasRunner(DailyRewardsRunner):
         return "already_done" if before.kind == "done" else "waiting"
 
     def _finish_signin(self, before):
-        deadline = monotonic() + max(self.timeout, 10.0)
+        deadline = self._clock() + max(self.timeout, 10.0)
         receipt = False
-        while monotonic() < deadline:
+        while self._clock() < deadline:
             self._check()
             image = self._capture()
             if self.reader.scene(image) == "got":
@@ -185,9 +184,9 @@ class DailyExtrasRunner(DailyRewardsRunner):
 
     def _finish_mail(self):
         """Require a receipt or two unchanged frames with the claim action gone."""
-        deadline = monotonic() + max(self.timeout, 10.0)
+        deadline = self._clock() + max(self.timeout, 10.0)
         previous = after = None
-        while monotonic() < deadline:
+        while self._clock() < deadline:
             self._check()
             image = self._capture()
             if self.reader.scene(image) == "got":

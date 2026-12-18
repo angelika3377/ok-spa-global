@@ -46,9 +46,13 @@ The separate **Auto Training** task on the Tasks page uses the same English gaun
 
 - All tasks target Simplified Chinese game UI and a normally displayed 16:9 game window. They send real foreground mouse and keyboard input through `Pynput` (falling back to `PyDirect`) by default. Keep the game in the foreground while a task is running and do not operate the game mouse or keyboard manually at the same time. Background trigger tasks are on by default; turn off any you do not need on the Tasks page.
 - Before sending any input, a task confirms read-only that it has not been stopped, the game window is valid, and the executor is not paused. When the game is actually in the foreground, it also confirms that the user is not holding modifier keys or mouse buttons.
+- The Windows title bar shows whether ok-spa runs as administrator. With ordinary rights, click **Restart as administrator** beside the status and confirm the Windows prompt.
+- When the game loses focus, automation pauses and releases held keys and mouse buttons, and continues once the game is in front again. A pause from `F9` or the interface stays until you resume it.
 - Claim operations write a local guard file before clicking and clear it only after the screen confirms the result; an unconfirmed claim keeps the record and blocks the next one.
 - The app follows the selected interface language. With Simplified Chinese selected, task names, setting labels and options, validation errors, task results, and run notifications are shown in Chinese. Internal config values, logs, and saved reports remain in English to stay compatible with existing configurations and make troubleshooting easier.
 - Screenshot templates are matched with the original template and threshold first. Only when that direct match fails does recognition retry with grayscale contour matching that tolerates darker, brighter, or slightly scaled renders. Templates, click positions, and task trigger conditions are unchanged.
+
+- Saved automatic, click, manual, and MCP screenshots, and images sent by notifications, are mosaicked by default in the top bar (nickname/currency), UID, and chat areas. Template captures, logs, and reports are not masked; check them before sharing.
 
 Task icons, settings search, notification credential masking, and template groups are described under [Settings and Configuration](https://yibotvt.github.io/en/docs/configuration/) on the official website.
 
@@ -58,7 +62,7 @@ This fork has no installer of its own. You install the official ok-spa, then rep
 
 **Step 1 – install the official ok-spa**
 
-1. Download the latest Windows installer (`.exe`) from [upstream Releases](https://github.com/yiboTvT/ok-spa/releases/latest) and run it. Choose an install folder you can find again, for example `E:\ok-spa`.
+1. Download the latest Windows installer (`*-setup-*.exe`; this guide was written for the one without `-http-update` in its name) from [upstream Releases](https://github.com/yiboTvT/ok-spa/releases/latest) and run it. Choose an install folder you can find again, for example `E:\ok-spa`.
 2. Start ok-spa once so it finishes setting up, then close it completely, including the tray icon.
 
 **Step 2 – download this fork**
@@ -76,13 +80,18 @@ This fork has no installer of its own. You install the official ok-spa, then rep
    ```
 
    It copies the fork's files and keeps your settings (`configs\`), logs, and reports. `config.py` is skipped because it holds the installed version number used by the updater. Robocopy reports exit codes 0–7 as success.
+7. This version needs newer libraries than ok-spa 0.15.3 and older. Update them once with ok-spa's own Python, again with your own path:
+
+   ```powershell
+   Set-Location "E:\ok-spa\data\apps\ok-spa\working"; & "..\python\python.exe" -m pip install -r requirements.txt --no-deps
+   ```
 
 **Step 4 – run**
 
-7. Log in to the game, then start ok-spa from its normal shortcut (not from an administrator or sandboxed shell, which cannot capture the screen or send input).
-8. Follow [Quick Start](https://yibotvt.github.io/en/docs/getting-started/) to check your settings and run your first task.
+8. Log in to the game, then start ok-spa from its normal shortcut (not from an administrator or sandboxed shell, which cannot capture the screen or send input).
+9. Follow [Quick Start](https://yibotvt.github.io/en/docs/getting-started/) to check your settings and run your first task.
 
-**Updating:** download the ZIP again and repeat steps 3–6. **Do not use the in-app updater**: it replaces the `working` folder with official code, and you then have to repeat step 6.
+**Updating:** download the ZIP again and repeat steps 3–7. **Do not use the in-app updater**: it replaces the `working` folder with official code, and you then have to repeat steps 6 and 7.
 
 **Privacy:** your settings and screenshots stay on your PC. Put screenshots for local calibration in `tests/fixtures/local/`, which git ignores, and blur your UID before sharing any screenshot.
 

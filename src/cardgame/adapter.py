@@ -13,6 +13,7 @@ from pathlib import Path
 import cv2
 
 from .runner import CardGameExit
+from src.runtime_clock import active_monotonic, wait_while_paused
 
 REF_WIDTH = 1920
 REF_HEIGHT = 1080
@@ -53,6 +54,8 @@ class CardSession:
         self.state_dir = Path(state_dir) if state_dir is not None else Path("configs") / "cardgame"
 
     def _ensure_running(self):
+        if not wait_while_paused(self.task):
+            raise CardGameExit("任务已停止")
         if self.task.exit_is_set():
             raise CardGameExit("任务已停止")
         if not self.task._is_foreground():
@@ -79,7 +82,8 @@ class CardSession:
             after_sleep=0.08,
         )
         self._ensure_running()
-        time.sleep(max(0.0, float(delay)))
+        sleep = getattr(self.task, "sleep", None)
+        (sleep if callable(sleep) else time.sleep)(max(0.0, float(delay)))
 
     def key_down(self, name):
         self._ensure_running()
@@ -117,13 +121,15 @@ class CardSession:
             lines.append({"t": name, "x": x, "y": y, "cx": cx, "cy": cy})
         return lines
 
-    @staticmethod
-    def sleep(seconds):
-        time.sleep(max(0.0, float(seconds)))
+    def sleep(self, seconds):
+        sleep = getattr(self.task, "sleep", None)
+        if callable(sleep):
+            sleep(max(0.0, float(seconds)))
+        else:
+            time.sleep(max(0.0, float(seconds)))
 
-    @staticmethod
-    def now():
-        return time.monotonic()
+    def now(self):
+        return active_monotonic(self.task)
 
     def log(self, *args):
         self.task.log_info(redact_uid(" ".join(map(str, args))))

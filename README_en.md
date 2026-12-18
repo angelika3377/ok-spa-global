@@ -24,54 +24,61 @@ ok-spa turns repetitive in-game actions into tasks you can pause and stop at any
 
 > **Before you start:** Automation tools may violate the game's terms of service and lead to account penalties. Some tasks claim rewards or spend in-game resources, so review their settings first. The project is still in active development and has not been tested over long live sessions for every feature. Start with a read-only preview or a feature that is off by default.
 
-## Features
-
-### Daily activities and resources
-
-- **Daily Tasks**: run seven independently switchable steps in your chosen order from the dedicated **Daily Tasks** sidebar page (drag the handles to reorder): Auto Training (off by default), ordinary City Estate income, plus the free rewards on 城中漫游, 侦探行令, and 阶段计划 (ported from ok-sp). It previews read-only by default and saves a report for every run. To include training, switch off Read Only and choose a dungeon; otherwise the page explains what is missing and will not start. The optional OCR sign-in and mail claim-all sections are off by default pending live calibration and share the fail-closed claim guard.
-- **Auto Training**: the separate manual task entry and its own settings are retained, and the same feature is also the seventh step on the Daily Tasks page. After picking a dungeon category and an ordinary dungeon (the default `暂未选择` does not run), it navigates to the dungeon, takes the highest unlocked difficulty, and runs until stamina runs out, for a fixed completed-round target, or according to the configured claim multiplier, verifying the bill, multiplier, and reward receipt. The standalone entry has no read-only mode: starting it actually spends stamina and claims rewards. Training on the Daily Tasks page is gated by its Read-only preview and is skipped by default. It never chooses a party, buys stamina, or offers the weekly party-page flow. Offline test coverage exists, but it has not been verified end to end on the live game.
-- **City Estate Income**: reads the forecast, balance, and cooldown of ordinary income. It only previews by default; after checking the readings, you can enable claiming.
-- **Coffee Workshop**: from the open world or main menu, it navigates to the entrance and enters the service screen; if you are already inside, it starts directly. Daily, Fast, and Peak modes automatically prepare drinks, handle minigames, settle, and claim rewards. It never buys or refills stamina.
-- **Redvine Card Game**: from the open world or main menu, it navigates to the entrance; if you are already inside, it starts directly and resumes existing progress. It reads your hand and handles plays, discards, in-game shop trades, and settlement. Rewards are skipped by default, so no 5 travel passes are spent, and it never selects "Redvine's End". Play and shop strategies are synced with upstream v1.0.14: multi-step simulated planning, two-play finish planning, and prioritizing upgrades for frequently played hand types.
-
-### Background assistance
-
-- **Combat Assistance**: Auto Battle, Auto Resolve, and Auto Dodge. Enable Simplified Combat and Offensive Assist in the game first. By default, Auto Battle presses middle click once to lock a target in each new fight, then holds left click for combos. The task settings let you change the lock button or turn automatic locking off. ok-spa does not move your character, find paths, or cast active skills.
-- **Auto Login**: clicks `CLICK TO START` on the login title screen.
-- **Auto Advance Story**: by default clicks advance prompts, or sends Space to advance dialogue when no clickable prompt is available. Turn on "Skip Story" in the task settings to use Skip buttons and confirmations; it is off by default.
-- **Auto Collect Clues**: clicks each currently visible clue icon on the collection screen and handles the multiple appearances of a clue according to how many are actually shown. While searching is still active but no clue is visible, it briefly holds `S` to move the camera, waits for the view to settle, and scans again; the lower-right search prompt also serves as a screen check. Once all clues are gone, it clicks "End Observation" automatically, supporting both single-button and "Continue Observing / End Observation" layouts. The interval between consecutive clicks is adjustable in the task settings.
-
-## How it runs
-
-- All tasks target Simplified Chinese game UI and a normally displayed 16:9 game window. They send real foreground mouse and keyboard input through `Pynput` (falling back to `PyDirect`) by default. Keep the game in the foreground while a task is running and do not operate the game mouse or keyboard manually at the same time. Background trigger tasks are on by default; turn off any you do not need on the Tasks page.
-- Before sending any input, a task confirms read-only that it has not been stopped, the game window is valid, and the executor is not paused. When the game is actually in the foreground, it also confirms that the user is not holding modifier keys or mouse buttons.
-- Claim operations write a local guard file before clicking and clear it only after the screen confirms the result; an unconfirmed claim keeps the record and blocks the next one.
-- The app follows the selected interface language. With Simplified Chinese selected, task names, setting labels and options, validation errors, task results, and run notifications are shown in Chinese. Internal config values, logs, and saved reports remain in English to stay compatible with existing configurations and make troubleshooting easier.
-- Screenshot templates are matched with the original template and threshold first. Only when that direct match fails does recognition retry with grayscale contour matching that tolerates darker, brighter, or slightly scaled renders. Templates, click positions, and task trigger conditions are unchanged.
-
-Task icons, settings search, notification credential masking, and template groups are described under [Settings and Configuration](https://yibotvt.github.io/en/docs/configuration/) on the official website.
-
 ## Download and get started
 
 > **Installing this fork (ok-spa-global)?** Follow the step-by-step guide in [README.md](README.md#download-and-get-started) instead: install the official ok-spa, then copy this repository over its code folder.
 
-1. Download the latest Windows installer or full archive from [Releases](https://github.com/yiboTvT/ok-spa/releases/latest).
-2. Run the installer, or extract the full archive completely to a writable folder before launching. Release packages include the required Python runtime and dependencies.
+1. Download the latest Windows release from [Releases](https://github.com/yiboTvT/ok-spa/releases/latest), choosing the package that suits you:
+    - **Recommended installer** (filename includes `-http-update`): fetches runtime dependencies and future updates over HTTP; no Git or local Python setup is required.
+    - **Original installer**: uses a Git source and requires Git and pip on your machine.
+    - **Portable package** (full archive): extract it completely to a writable folder before launching.
+2. The two installers have separate shortcuts and uninstall entries: install them in separate folders and do not overwrite one with the other. Every release package provides the Python runtime and dependencies appropriate to its install method.
 3. Launch and log in to the game, then open ok-spa. Opening the app neither starts the game nor takes over the foreground.
 4. Follow [Quick Start](https://yibotvt.github.io/en/docs/getting-started/) on the official website to check your settings and run your first task.
 
-For your first run, take a few minutes to read [Tasks at a Glance](https://yibotvt.github.io/en/docs/tasks/) and learn where each task starts, what it does, and which features claim rewards or spend resources.
+[Already have a MirrorChyan CDK? Download from MirrorChyan](https://mirrorchyan.com/zh/projects?rid=yiboTvT_ok-spa&source=ok-spa-release)
+
+> **Automatic updates:** Standalone release packages can choose GitHub Releases or MirrorChyan as their update source on the About page; MirrorChyan downloads require a valid CDK. A source checkout does not apply packaged self-updates. See [Settings and Configuration](https://yibotvt.github.io/en/docs/configuration/) for update options and notes.
+
+## Features
+
+The main capabilities are listed below. See [Tasks at a Glance](https://yibotvt.github.io/en/docs/tasks/) for full behavior, defaults, and limitations.
+
+### Daily activities and resources
+
+- **Daily Tasks**: run seven independently switchable steps in your chosen order from a dedicated page: ordinary City Estate income; free rewards from 城中漫游, 侦探行令, and 阶段计划; Auto Training; plus off-by-default opening sign-in and mail claim-all. The page previews read-only by default, and training, sign-in, and mail are off by default. To include training, enable that step, choose a dungeon, and turn Read Only off.
+- **Auto Training**: after you choose a dungeon, it navigates there automatically, takes the highest unlocked difficulty, and can run until stamina runs out, for a fixed number of completed battles, or according to the configured claim multiplier. The standalone entry has no read-only mode: it actually spends stamina and claims rewards. It does not choose a party, buy stamina, or offer the weekly party flow.
+- **City Estate Income**: reads the forecast, balance, and cooldown of ordinary income; it previews only and does not claim by default.
+- **Coffee Workshop**: navigates to the entrance and handles drink preparation, minigames, settlement, and reward claiming in Daily, Fast, and Peak modes. It never buys or refills stamina.
+- **Redvine Card Game**: navigates to the entrance and handles card play, discards, shop trades, and settlement. Rewards are skipped by default, so no 5 travel passes are spent, and it never selects "Redvine's End".
+
+> **Experimental feature note:** Auto Training currently has offline test coverage only and has not been verified in the live game. OCR sign-in and mail claim-all are off by default and have not yet been calibrated on the current live client.
+
+### Background assistance
+
+- **Combat Assistance**: includes Auto Battle, Auto Resolve, and Auto Dodge. Enable Simplified Combat and Offensive Assist in the game first. By default, Auto Battle locks a target with a middle click and holds left click for combos; the lock button and automatic locking can be changed in task settings. Auto Resolve and Auto Dodge react to prompts automatically. It does not move your character, find paths, or cast active skills.
+- **Auto Login**: clicks `CLICK TO START` on the login title screen.
+- **Auto Advance Story**: clicks advance prompts or sends Space when none is clickable; Skip Story is a separate setting and is off by default.
+- **Auto Collect Clues**: clicks the currently visible clues, briefly moves the camera when searching is still active but no clue is visible, and clicks "End Observation" once everything has been collected.
+
+## How it runs
+
+- All tasks target the Simplified Chinese game UI and a normally displayed 16:9 game window. Keep the game in the foreground while running and do not operate the game mouse or keyboard at the same time. Background trigger tasks are enabled by default; turn off any you do not need on the Tasks page.
+- The Windows title bar shows whether ok-spa is currently running as administrator. With ordinary rights, click **Restart as administrator** beside the status and confirm the Windows User Account Control prompt; cancelling the prompt leaves the app running.
+- In the default foreground mode, losing game focus automatically pauses automation and releases held keyboard keys and mouse buttons; returning to the game resumes it. A pause triggered by `F9` or the UI stays paused until you resume it manually. Minimizing or fully covering the game may stop frame updates, so it is not a substitute for Stop or pause.
+- A claim operation may pause when its result cannot be confirmed and blocks further claims until you check it. Follow the [claim guard instructions](https://yibotvt.github.io/en/docs/estate/#claim-guard) if this happens.
+- The interface follows the selected language. With Simplified Chinese selected, task names, setting descriptions and options, validation messages, task results, and run notifications are shown in Chinese; internal config values, logs, and saved reports remain in English.
+- Saved automatic, click, manual, and MCP screenshots, as well as images sent by notifications, are mosaicked by default in the top bar (nickname/currency), UID/watermark, and chat panel. Game recognition still uses the original frame. You can turn this off or adjust the regions in Settings, but template captures are not masked and logs and reports are not redacted; check them before sharing.
+
+See [Settings and Configuration](https://yibotvt.github.io/en/docs/configuration/) for details on input and capture compatibility, template management, and privacy settings.
 
 ## Official website and documentation
 
 The [official website](https://yibotvt.github.io/en/) hosts the complete documentation in Chinese and English. Common entry points:
 
-- [Official website](https://yibotvt.github.io/en/): project overview and documentation home
-- [Quick Start](https://yibotvt.github.io/en/docs/getting-started/): installation, first run, pausing, and stopping
-- [Settings and Configuration](https://yibotvt.github.io/en/docs/configuration/): game path, display and input, template groups, and updates
-- [Tasks at a Glance](https://yibotvt.github.io/en/docs/tasks/): every task and its default behavior
+- Task guides: [Tasks at a Glance](https://yibotvt.github.io/en/docs/tasks/) · [Daily Tasks and Auto Training](https://yibotvt.github.io/en/docs/daily/) · [City Estate Income](https://yibotvt.github.io/en/docs/estate/) · [Coffee Workshop](https://yibotvt.github.io/en/docs/coffee/) · [Redvine Card Game](https://yibotvt.github.io/en/docs/cardgame/)
+- [Settings and Configuration](https://yibotvt.github.io/en/docs/configuration/): game path, display and input, templates, privacy mask, and updates
 - [FAQ](https://yibotvt.github.io/en/docs/faq/): common questions, risk notes, and how to report feedback
-- Task guides: [Daily Tasks and Auto Training](https://yibotvt.github.io/en/docs/daily/) · [City Estate Income](https://yibotvt.github.io/en/docs/estate/) · [Coffee Workshop](https://yibotvt.github.io/en/docs/coffee/) · [Redvine Card Game](https://yibotvt.github.io/en/docs/cardgame/)
 - [Development and Release](https://yibotvt.github.io/en/docs/development/): running from source, testing, template adaptation, MCP debugging, and releases
 
 Chinese documentation is available on the official website at [简体中文](https://yibotvt.github.io/). Sources live under [`docs/`](docs/).
@@ -79,10 +86,6 @@ Chinese documentation is available on the official website at [简体中文](htt
 ## Feedback
 
 Found a problem or have a feature suggestion? Reach us through [GitHub Issues](https://github.com/yiboTvT/ok-spa/issues) or the [QQ group 230128311](https://qm.qq.com/q/gkZUCKG3x6). When reporting a problem, include the ok-spa version, Windows version, game resolution, task name, and steps to reproduce, along with the relevant logs from `logs/`. Mask UIDs, character names, and personal paths in screenshots.
-
-## Automatic updates
-
-Standalone release packages support in-app updates. When the release provides an incremental patch matching the installed version, the client downloads `*-patch-*.zip` first and replaces only changed files. If no patch matches or verification fails, it falls back to ranged or full updates automatically. `ok-oldking/pyappify` verifies and applies the packages; running from source never self-updates.
 
 ## Run from source
 

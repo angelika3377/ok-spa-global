@@ -3,6 +3,7 @@
 import os
 
 from src.quick_launch import game_launch_option
+from src.screenshot_privacy import privacy_mask_option
 
 version = "dev"
 # Keep dev here. Packaging injects the release version.
@@ -22,7 +23,7 @@ config = {
     'debug': False,
     'gui': gui_config,
     'config_folder': 'configs',
-    'global_configs': [game_launch_option],
+    'global_configs': [game_launch_option, privacy_mask_option],
     'gui_icon': 'icons/icon.png',
     'wait_until_before_delay': 0,
     'wait_until_check_delay': 0,
@@ -77,9 +78,11 @@ config = {
     'links': {
         'default': {
             'github': 'https://github.com/yiboTvT/ok-spa',
+            'download': 'https://github.com/yiboTvT/ok-spa/releases/latest',
             'qq_group': 'https://qm.qq.com/q/gkZUCKG3x6',
-            'share': 'Download from https://github.com/yiboTvT/ok-spa',
-            'faq': 'https://github.com/yiboTvT/ok-spa#readme',
+            'faq': 'https://yibotvt.github.io/docs/faq/',
+            # The share button copies this value instead of opening it.
+            'share': 'https://github.com/yiboTvT/ok-spa',
         }
     },
     # Local development MCP binds to loopback. Tokens are under logs/mcp/connections.
@@ -91,13 +94,8 @@ config = {
         'artifact_directory': 'logs/mcp',
         'retention_days': 7,
     },
-    # Packaged builds read update.sources from pyappify.yml.
-    # GitHub Releases checks for tagged releases automatically.
-    # MirrorChyan has no resource ID or upload credentials yet.
-    # To enable it, add the mirrorchyan source in pyappify.yml,
-    # set vars.MIRRORCHYAN_RID and secrets.MirrorChyanUploadToken on GitHub,
-    # then uncomment the resource ID here.
-    # 'mirrorchyan_rid': 'ok-spa',
+    # Same MirrorChyan resource as in pyappify.yml.
+    'mirrorchyan_rid': 'yiboTvT_ok-spa',
     'my_app': ['src.globals', 'Globals'],
     # Standalone daily tasks page: toggle every step on one screen, reorder by
     # dragging or arrow keys, then run.
