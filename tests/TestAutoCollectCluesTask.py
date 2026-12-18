@@ -19,6 +19,7 @@ from src.tasks.AutoCollectCluesTask import (
     END_OBSERVATION_SEARCH_Y,
     END_OBSERVATION_TEMPLATE,
     END_OBSERVATION_TEMPLATES,
+    END_OBSERVATION_THRESHOLD,
     END_OBSERVATION_TWO_BUTTON_TEMPLATE,
     SAME_CLUE_REARM_SECONDS,
     SEARCH_MOVE_HOLD_SECONDS,
@@ -122,7 +123,9 @@ class TestAutoCollectCluesTask(unittest.TestCase):
 
     def test_same_looking_button_is_clicked_only_with_an_end_label(self):
         labels = {
-            "End Observation": True, "EndObservation": True, "结束观察": True, "Finish": True,
+            "End Observation": True, "EndObservation": True, "结束观察": True,
+            "End Inspection": True, "EndInspection": True, "Finish": False, "Save": False,
+            "End": False, "Continue": False, "Spend Inspection": False,
             "Buy": False, "Purchase": False, "Exchange": False, "购买": False, "Confirm": False,
             "Continue Observation": False, "继续观察": False, "Sender": False, "Recommend": False,
             "": False, "1,200": False,
@@ -181,7 +184,7 @@ class TestAutoCollectCluesTask(unittest.TestCase):
         return [
             call(
                 template,
-                threshold=threshold,
+                threshold=END_OBSERVATION_THRESHOLD,
                 frame=frame,
                 x=END_OBSERVATION_SEARCH_X,
                 y=END_OBSERVATION_SEARCH_Y,

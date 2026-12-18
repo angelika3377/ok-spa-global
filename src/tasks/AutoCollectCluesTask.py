@@ -32,15 +32,14 @@ END_OBSERVATION_SEARCH_X = 0.70
 END_OBSERVATION_SEARCH_Y = 0.80
 # 点击后若界面尚未关闭，至少等待这么久再重试，避免连点。
 END_OBSERVATION_REARM_SECONDS = 5.0
-# The game draws the same button elsewhere, for example to buy in a shop, and it
-# scores as high as the English End Observation button.  Only its label tells
-# them apart, so an unknown or unreadable label is never clicked.
+# The game draws the same button elsewhere, for example to buy in a shop or to
+# save.  Only its label tells them apart, so any other or unreadable label is
+# never clicked.  The English client says "End Inspection".
 END_OBSERVATION_LABEL = re.compile(
-    r"观察|observ|\b(?:end|finish|conclude|stop|leave|exit)\b", re.IGNORECASE)
-UNSAFE_BUTTON_LABEL = re.compile(
-    r"继续|购买|支付|兑换|充值|消耗|解锁|确定|确认"
-    r"|continue|buy|purchas|pay|exchang|redeem|top.?up|spend|unlock|sell|trade|confirm",
-    re.IGNORECASE)
+    r"结束观察|\bend\s*(?:inspection|observation)\b", re.IGNORECASE)
+# The templates carry the Chinese label, so the English button scores about
+# 0.75-0.85.  The label check makes the lower score safe.
+END_OBSERVATION_THRESHOLD = 0.6
 END_OBSERVATION_OCR_THRESHOLD = 0.6
 
 # 寻找线索时右下角会显示缩放/移动镜头提示；即使界面标题没识别到，也据此确认仍在寻找线索。
@@ -200,7 +199,7 @@ class AutoCollectCluesTask(ForegroundGuard, GameTriggerTask):
 
     def _is_end_observation(self, frame, box):
         text = self._button_text(frame, box)
-        accepted = bool(END_OBSERVATION_LABEL.search(text)) and not UNSAFE_BUTTON_LABEL.search(text)
+        accepted = bool(END_OBSERVATION_LABEL.search(text))
         if not accepted:
             record_poll(
                 self, "end_button_rejected", interval=1.0,
@@ -363,7 +362,7 @@ class AutoCollectCluesTask(ForegroundGuard, GameTriggerTask):
         for template in END_OBSERVATION_TEMPLATES:
             end_box = self.find_one(
                 template,
-                threshold=threshold,
+                threshold=min(threshold, END_OBSERVATION_THRESHOLD),
                 frame=frame,
                 x=END_OBSERVATION_SEARCH_X,
                 y=END_OBSERVATION_SEARCH_Y,
