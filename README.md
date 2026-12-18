@@ -73,13 +73,20 @@ This fork has no installer of its own. You install the official ok-spa, then rep
 **Step 3 – copy the fork over the installed code**
 
 5. The installed app code is in `<install folder>\data\apps\ok-spa\working` (for example `E:\ok-spa\data\apps\ok-spa\working`). It contains `main.py`, `src\`, `assets\`, and `i18n\`.
-6. Open PowerShell and run this command, with your own two paths:
+6. Close ok-spa, open PowerShell, and run these commands with your own two paths in the first two lines:
 
    ```powershell
-   robocopy "E:\ok-spa-global-main" "E:\ok-spa\data\apps\ok-spa\working" /E /XD .git .github configs logs cache screenshots reports site /XF config.py
+   $fork = "E:\ok-spa-global-main"
+   $app = "E:\ok-spa\data\apps\ok-spa\working"
+   $version = (Select-String -Path "$app\src\config.py" -Pattern '^version = ').Line
+   robocopy $fork $app /E /XD .git .github configs logs cache screenshots reports site /XF pyappify.yml
+   $config = [IO.File]::ReadAllText("$app\src\config.py") -replace '(?m)^version = "[^"]*"', $version
+   [IO.File]::WriteAllText("$app\src\config.py", $config)
    ```
 
-   It copies the fork's files and keeps your settings (`configs\`), logs, and reports. `config.py` is skipped because it holds the installed version number used by the updater. Robocopy reports exit codes 0–7 as success.
+   They copy the fork's files and keep your settings (`configs\`), logs, reports, and the installed version number in `src\config.py`. `pyappify.yml` is skipped because it belongs to the installed launcher. Robocopy reports exit codes 0–7 as success.
+
+   If you installed this fork before with `config.py` skipped, repeat this step: the screenshot mask for nickname and UID is switched on in that file.
 7. This version needs newer libraries than ok-spa 0.15.3 and older. Update them once with ok-spa's own Python, again with your own path:
 
    ```powershell
