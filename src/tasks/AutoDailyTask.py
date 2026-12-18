@@ -116,7 +116,7 @@ class AutoDailyTask(AutoEstateTask):
                                          "a single remaining run. 1x/2x never switch billing.",
             "Training Combat Timeout (s)": "Maximum seconds per fight before releasing the "
                                            "held mouse button and stopping (30–900).",
-            "Vitality Destination": "English client: Daily Routine activity to train from the "
+            "Vitality Destination": "English client: Detective's Gauntlet to train from the "
                                     "City Roaming step (Fast Travel, Start Gauntlet). Requires "
                                     "Claim Roam Rewards. Off skips it.",
             "Vitality Mode": "Preview stops before entry. Auto spends 60 or 30 per claim. "

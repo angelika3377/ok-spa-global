@@ -23,7 +23,7 @@ from pathlib import Path
 import time
 
 from src.action_gateway import ActionDenied, ActionGateway
-from src.daily_rewards_reader import (HEIGHT, PASS, WIDTH, RewardsReader,
+from src.daily_rewards_reader import (GAUNTLET_CATEGORY, HEIGHT, PASS, WIDTH, RewardsReader,
                                       gray, normalize_frame)
 from src.estate import HOME
 from src import gauntlet
@@ -431,6 +431,22 @@ class DailyRewardsRunner:
                 return True, claimed
         return False, claimed
 
+    def _open_gauntlet_category(self, target):
+        """City Roaming opens Daily Routine; switch tab and bring the card into view."""
+        category = GAUNTLET_CATEGORY[target]
+        tab = self._stable(lambda img: self.reader.gauntlet_tab(img, target),
+                           f"Could not verify the {category} tab.", timeout=12)
+        self._click(*tab)
+        for _ in range(3):
+            card = self._stable(lambda img: self.reader.gauntlet_card(img, target),
+                                f"Could not verify the {target} card.", timeout=12)
+            if card != "scroll":
+                return
+            self._check()
+            self.session.scroll(773, 448, -1)
+            self._wait(.6)
+        raise RewardsError(f"The {target} card did not scroll into view.")
+
     def _open_vitality_map(self):
         target = self.vitality_target
         auto = self.vitality_mode in ("Auto", "x1")
@@ -446,13 +462,23 @@ class DailyRewardsRunner:
                 return
             point = (x, y)
         self._click(*point)
+        if GAUNTLET_CATEGORY.get(target, "Daily Routine") != "Daily Routine":
+            self._open_gauntlet_category(target)
         card = self._stable(lambda img: self.reader.vitality_card(img, target),
                             f"Could not verify {target} Go.", timeout=12)
         self._leave_map_open = True
         self._click(*card)
-        travel = self._stable(lambda img: self.reader.fast_travel_point(img, target),
-                              f"Could not confirm Fast Travel for {target}.", timeout=12)
+        def travel_button(img):
+            point = self.reader.fast_travel_point(img, target)
+            if point:
+                return "fast", point
+            point = self.reader.nearby_travel_point(img, target)
+            return ("nearby", point) if point else None
+        kind, travel = self._stable(travel_button,
+                                    f"Could not confirm Fast Travel or Go for {target}.", timeout=12)
         self._click(*travel)
+        if kind == "nearby":
+            self._await_player_at_gauntlet(target)
         self._approach_gauntlet(target)
         if auto:
             self._train(target)
@@ -534,6 +560,19 @@ class DailyRewardsRunner:
         self._collect_roam_rows()
         self._collect_tiers()
         self.report.sections["roam"] = "training_complete" if not left else "training_incomplete"
+
+    def _await_player_at_gauntlet(self, target):
+        """Go only leads near the entrance: the player walks, then the run resumes."""
+        self._note(f"{target} has no Fast Travel. Clicked Go; walk to the entrance until "
+                   "F Start Gauntlet appears, then release the keys.")
+
+        def arrived(img):
+            if self.reader.gauntlet_state(img, target) != "interact":
+                return None
+            # Movement keys still held would make the input guard stop the run.
+            return True if self.session.input_ready()[0] else None
+        self._stable(arrived, f"F Start Gauntlet for {target} was not reached after Go.",
+                     timeout=max(300, self.loading_timeout))
 
     def _approach_gauntlet(self, target):
         for step in range(7):

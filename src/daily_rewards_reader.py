@@ -19,7 +19,23 @@ import numpy as np
 WIDTH = 1280
 HEIGHT = 720
 PASS = ("pass_tasks", "pass_track")
-VITALITY_TARGETS = ("Combat Training", "Motive Analysis", "Funds Gathering")
+# Detective's Gauntlets on the English client, in the order of the cards.  The
+# weekly Case Review uses a separate party flow and is not offered.
+GAUNTLET_CATEGORIES = {
+    "Daily Routine": ("Combat Training", "Motive Analysis", "Funds Gathering"),
+    "Potential Exploration": (
+        "Experimentum Ignis", "Experimentum Glaciei", "Experimentum Fulminis",
+        "Experimentum Gravitatis", "Experimentum Radiationis", "Experimentum Albi",
+        "Experimentum Ferruginis"),
+    "Implement Overhaul": (
+        "Wolf King's Hunt", "Superintendence", "Rebels' Turmoil", "Stonefall Artillery"),
+    "Method Mastery": (
+        "Hero's Path", "Guardian's Resilience", "Outlaw's Determination",
+        "Victim's Decree", "Saviour's Aid", "Witness's Verdict"),
+}
+GAUNTLET_CATEGORY = {name: category for category, names in GAUNTLET_CATEGORIES.items()
+                     for name in names}
+VITALITY_TARGETS = tuple(GAUNTLET_CATEGORY)
 TEMPLATES_PATH = Path(__file__).resolve().parent.parent / "assets" / "daily" / "ui.npz"
 
 # The world HUD keycaps stay opaque on both light and dark scenery; the cropped
@@ -33,6 +49,10 @@ _KEYCAPS = {
 # The 1920x1080 client resampled to 1280x720 keeps the Tab keycap at .844-.850
 # on real world captures; receipt and menu captures stay below .32.
 _KEYCAP_MATCH = .80
+
+
+def _letters(text):
+    return re.sub("[^a-z]", "", text.casefold())
 
 
 def normalize_frame(frame):
@@ -332,23 +352,72 @@ class RewardsReader:
             return (*go[0], progress[0])
         return go[0] if len(go) == 1 else None
 
-    def vitality_card(self, img, target):
+    def _gauntlet_list(self, img):
         heading = self.words(img, 55, 15, 330, 76, .75, 2.5)
-        if not any(re.sub("[^a-z]", "", s.casefold()) == "detectivesgauntlets"
-                   for s, _, _ in heading):
+        return any(_letters(s) == "detectivesgauntlets" for s, _, _ in heading)
+
+    def gauntlet_tab(self, img, target):
+        """Point of the sidebar tab that holds ``target``, read by its label."""
+        if target not in GAUNTLET_CATEGORY or not self._gauntlet_list(img):
             return None
-        left = (361, 614, 867)[VITALITY_TARGETS.index(target)]
-        card = self.words(img, left, 190, left+265, 332, .72, 2)
-        if not any(s == target.replace(" ", "") and y < 230 for s, _, y in card):
+        wanted = _letters(GAUNTLET_CATEGORY[target])
+        rows = self.words(img, 190, 205, 352, 570, .72, 2)
+        hits = [(x, y) for s, x, y in rows if _letters(s) == wanted]
+        # Labels shift by a pixel with the highlight; a fixed column is enough.
+        return (258, round(hits[0][1] / 4) * 4) if len(hits) == 1 else None
+
+    def _gauntlet_title(self, rows, target, left, width, gap):
+        """Return the first-line y of the only card title matching ``target``."""
+        wanted = _letters(target)
+        column = sorted((y, x, _letters(s)) for s, x, y in rows if left <= x < left + width)
+        hits = []
+        for y, _, first in column:
+            if len(first) < 4 or not wanted.startswith(first[:len(wanted)]):
+                continue
+            # A title can wrap onto a second line, or share a line with the cost.
+            line = "".join(t for _, t in sorted((u, t) for v, u, t in column if abs(v - y) <= 6))
+            below = "".join(t for _, t in sorted((u, t) for v, u, t in column
+                                                 if 12 <= v - y <= gap))
+            if line == wanted or line + below == wanted or (line + below).startswith(wanted):
+                if not hits or abs(hits[-1] - y) > 6:
+                    hits.append(y)
+        return hits[0] if len(hits) == 1 else None
+
+    def gauntlet_card(self, img, target):
+        """Return the card's Go point, "scroll" when Go is cut off, or None."""
+        if target not in GAUNTLET_CATEGORY or not self._gauntlet_list(img):
             return None
-        if not any(s == "30" and 130 < x-left < 180 and y > 290 for s, x, y in card):
+        category = GAUNTLET_CATEGORY[target]
+        index = GAUNTLET_CATEGORIES[category].index(target)
+        tall = category == "Implement Overhaul"
+        if tall:
+            left, width = (363, 552, 741, 930)[index], 174
+            rows = self.words(img, left, 200, left + width, 574, .72, 2)
+        else:
+            left, width = (369, 622, 875)[index % 3], 238
+            rows = self.words(img, left, 190, left + width, 552, .72, 2)
+        title = self._gauntlet_title(rows, target, left, width, 26)
+        if title is None:
             return None
-        go = [(x, y) for s, x, y in card if s == "Go" and 205 < x-left < 242 and 290 < y < 325]
-        return go[0] if len(go) == 1 else None
+        if tall:
+            cost_y, go_x, go_y = title, 86, 559
+        else:
+            cost_y, go_x, go_y = title + 89, 218, title + 89
+        if go_y > 542 and not tall:
+            return "scroll"
+        costs = [1 for s, x, y in rows if re.fullmatch(r"\D*30", s) and abs(y - cost_y) <= 8]
+        go = [(x, y) for s, x, y in rows if s == "Go" and abs(x - left - go_x) <= 16
+              and abs(y - go_y) <= 10]
+        return go[0] if len(costs) == 1 and len(go) == 1 else None
+
+    def vitality_card(self, img, target):
+        point = self.gauntlet_card(img, target)
+        return point if isinstance(point, tuple) else None
 
     def vitality_map(self, img, target):
-        header = self.words(img, 905, 12, 1170, 69, .75, 2.5)
-        return True if any(s == target.replace(" ", "") for s, _, _ in header) else None
+        header = self.words(img, 905, 12, 1200, 69, .75, 2.5)
+        text = "".join(_letters(s) for s, _, _ in sorted(header, key=lambda row: row[1]))
+        return True if text == _letters(target) else None
 
     def fast_travel_point(self, img, target):
         if target not in VITALITY_TARGETS or not self.vitality_map(img, target):
@@ -361,16 +430,29 @@ class RewardsReader:
             return (1084, 660)
         return None
 
+    def nearby_travel_point(self, img, target):
+        """Go on a map page without Fast Travel; it only leads near the gauntlet."""
+        if target not in VITALITY_TARGETS or not self.vitality_map(img, target):
+            return None
+        words = sorted(self.words(img, 905, 630, 1260, 689, .83, 3), key=lambda row: row[1])
+        if [s.casefold() for s, _, _ in words] != ["go", "track"]:
+            return None
+        (_, x, y), (_, u, v) = words
+        if abs(x - 994) <= 15 and abs(u - 1169) <= 20 and max(abs(y - 660), abs(v - 660)) <= 12:
+            return (994, 660)
+        return None
+
     def gauntlet_state(self, img, target):
         if target not in VITALITY_TARGETS:
             return None
-        name = target.replace(" ", "").casefold()
+        name = _letters(target)
+        category = _letters(GAUNTLET_CATEGORY[target])
         marker = self.words(img, 345, 105, 735, 298, .75, 3)
-        centers = [(x, y) for s, x, y in marker if s.casefold() == name]
+        centers = [(x, y) for s, x, y in marker if _letters(s) == name]
         if len(centers) != 1:
             return None
         x, y = centers[0]
-        if not any(s.casefold() == "dailyroutine" and abs(x-u) < 35 and 10 < v-y < 45
+        if not any(_letters(s) == category and abs(x-u) < 35 and 10 < v-y < 45
                    for s, u, v in marker):
             return None
         prompt = self.words(img, 604, 345, 850, 405, .75, 3)
@@ -384,7 +466,7 @@ class RewardsReader:
 
     def gauntlet_menu(self, img, target):
         title = self.words(img, 55, 17, 300, 70, .75, 2)
-        if not any(s.casefold() == target.replace(" ", "").casefold() for s, _, _ in title):
+        if not any(_letters(s) == _letters(target) for s, _, _ in title):
             return None
         buttons = self.words(img, 950, 630, 1260, 690, .75, 2)
         return True if any(s.casefold() == "entergauntlet" for s, _, _ in buttons) else None
