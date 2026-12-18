@@ -97,6 +97,7 @@ class TestOkSpaTasks(TaskTestCase):
             REGISTERED_ONETIME_TASKS,
             [
                 ['src.tasks.AutoDailyTask', 'AutoDailyTask'],
+                ['src.tasks.AutoTrainingTask', 'AutoTrainingTask'],
                 ['src.tasks.AutoEstateTask', 'AutoEstateTask'],
                 ['src.tasks.AutoCardGameTask', 'AutoCardGameTask'],
                 ['src.tasks.AutoCoffeeTask', 'AutoCoffeeTask'],
@@ -115,9 +116,9 @@ class TestOkSpaTasks(TaskTestCase):
         )
 
     def test_target_config(self):
-        # 实机验证：窗口消息点击无效，只配置前台真实输入。
-        self.assertEqual(config['windows']['interaction'][0], 'Pynput')
-        self.assertNotIn('PostMessage', config['windows']['interaction'])
+        # 辅助战斗和需要切换界面的鼠标点击依赖真实前台输入，不能再用
+        # PostMessage 作为全局默认交互方式。
+        self.assertEqual(config['windows']['interaction'], ['Pynput', 'PyDirect'])
         self.assertEqual(config['windows']['capture_method'][0], 'WGC')
         self.assertNotIn('child_session', config)
         # 项目只支持 PC 客户端：不配置 adb，否则框架会启动/探测 MuMu 等模拟器。
@@ -507,7 +508,7 @@ class TestOkSpaTasks(TaskTestCase):
         hud = SimpleNamespace(confidence=0.93)
         frame = np.zeros((1440, 2304, 3), dtype=np.uint8)
         events = []
-        self.send_lock_click.side_effect = lambda button: events.append(button)
+        self.send_lock_click.side_effect = lambda button, interaction=None: events.append(button)
         with patch.object(task, "_is_foreground", return_value=True), \
                 patch.object(AutoBattleTask, "frame", new_callable=PropertyMock,
                              return_value=frame), \
@@ -519,7 +520,8 @@ class TestOkSpaTasks(TaskTestCase):
             self.assertTrue(task.run())
             self.assertTrue(task.run())
         self.assertEqual(events, ["middle", "left"])
-        self.send_lock_click.assert_called_once_with("middle")
+        self.send_lock_click.assert_called_once_with(
+            "middle", interaction=self.battle_task.executor.interaction)
         find_locked.assert_called_once_with(frame, threshold=0.72)
 
     def test_auto_battle_uses_configured_lock_button_and_hud_threshold(self):
@@ -537,7 +539,8 @@ class TestOkSpaTasks(TaskTestCase):
             self.assertTrue(task.run())
         find_hud.assert_called_once_with(frame, threshold=0.63)
         find_locked.assert_called_once_with(frame, threshold=0.8)
-        self.send_lock_click.assert_called_once_with("right")
+        self.send_lock_click.assert_called_once_with(
+            "right", interaction=self.battle_task.executor.interaction)
 
     def test_auto_battle_uses_configured_grace_and_session_gap(self):
         task = self.battle_task
@@ -606,7 +609,8 @@ class TestOkSpaTasks(TaskTestCase):
             self.assertTrue(task.run())
             clock[0] = 300.1
             self.assertTrue(task.run())
-            self.send_lock_click.assert_called_once_with("middle")
+            self.send_lock_click.assert_called_once_with(
+                "middle", interaction=self.battle_task.executor.interaction)
             self.assertEqual(mouse_down.call_count, 1)
 
             # A short HUD gap from an attack effect keeps the existing hold

@@ -1,9 +1,11 @@
-"""Read-only safety probe shared by foreground automation tasks.
+"""Read-only safety probe shared by automation tasks.
 
 Before sending any synthetic input the task asks this probe three questions:
-has the task been stopped, is the game window still in the foreground, and is
-the user physically holding a key or mouse button?  Nothing here sends input;
-a failed probe fails closed (refuse input) instead of assuming it is safe.
+has the task been stopped, is it safe to send input to the game window (either
+the window is in the foreground or the selected interaction targets the game
+window directly in the background), and is the user physically holding a key
+or mouse button while using the foreground game?  Nothing here sends input; a
+failed probe fails closed (refuse input) instead of assuming it is safe.
 """
 from dataclasses import dataclass
 
@@ -59,6 +61,26 @@ def held_user_controls():
     return tuple(held)
 
 
+def is_background_interaction(interaction):
+    """Whether ``interaction`` is ok-script's window-message (PostMessage) backend.
+
+    That backend posts mouse/keyboard messages straight to the game window, so
+    it does not need the game to own the OS foreground.  Match by class path
+    without importing win32 modules so unit tests stay portable and mock
+    interactions never qualify accidentally.
+    """
+    if interaction is None:
+        return False
+    try:
+        return any(
+            cls.__name__ == "PostMessageInteraction"
+            and cls.__module__ == "ok.device.interaction_methods.post_message"
+            for cls in type(interaction).__mro__
+        )
+    except Exception:
+        return False
+
+
 class InputGuard:
     """Decide whether one more synthetic input may be sent right now."""
 
@@ -67,14 +89,24 @@ class InputGuard:
         self._foreground = foreground
         self._user_controls = user_controls or (lambda: ())
 
-    def check(self):
+    def check(self, *, owned_controls=()):
+        """Check whether another synthetic action is allowed.
+
+        ``owned_controls`` names buttons this task itself is currently holding.
+        Win32's physical key probe cannot distinguish our injected left-button
+        down from the user's own press.  A caller may therefore exclude the
+        exact button it owns while still checking stop, foreground and *all
+        other* buttons.  When the hold is released the caller must stop passing
+        that exemption, so a real press still stops the task on the next check.
+        """
         try:
             if self._stopped():
                 return GuardDecision.deny("stopped", "The task was stopped; no further input was sent.")
             if not self._foreground():
                 return GuardDecision.deny(
                     "not_foreground", "The game window is not in the foreground; no input was sent.")
-            held = tuple(self._user_controls() or ())
+            owned = frozenset(owned_controls or ())
+            held = tuple(name for name in (self._user_controls() or ()) if name not in owned)
             if held:
                 return GuardDecision.deny(
                     "user_busy", "The user is holding " + ", ".join(held)

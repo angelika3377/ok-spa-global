@@ -11,6 +11,7 @@ from src.combat_input import combat_input
 from src.diagnostic_log import record_diagnostic
 from src.task_diagnostics import describe_box, record_poll
 from src.tasks.GameTriggerTask import GameTriggerTask
+from src.task_icons import task_icon
 from src.tasks.foreground import ForegroundGuard
 
 logger = Logger.get_logger(__name__)
@@ -21,6 +22,7 @@ class AutoDodgeTask(ForegroundGuard, GameTriggerTask):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.icon = task_icon("dodge")
         self.name = "Auto Dodge"
         self.description = (
             "Press Shift automatically when the Shift keycap + '闪避' icon prompt appears. "
@@ -98,6 +100,9 @@ class AutoDodgeTask(ForegroundGuard, GameTriggerTask):
         return None
 
     def run(self):
+        if not combat_input.can_drive(self):
+            # The one-shot training flow answers this prompt itself.
+            return False
         # Avoid repeated Shift presses while the prompt is still fading out after a dodge.
         cooldown = float(self.config.get("Press Cooldown (s)", 0.8))
         now = time.monotonic()

@@ -291,7 +291,7 @@ class TestDailyExtrasAggregation(unittest.TestCase):
         import json
         return json.loads(files[0].read_text(encoding="utf-8"))
 
-    def test_opt_in_defaults_false_validate_bool_and_need_master(self):
+    def test_opt_in_defaults_false_validate_bool_and_independent_switches(self):
         task = self.make_task()
         for key in ("Claim Sign-in Rewards", "Claim Mail Rewards"):
             self.assertIs(task.default_config[key], False)
@@ -300,8 +300,12 @@ class TestDailyExtrasAggregation(unittest.TestCase):
             self.assertIsNotNone(task.validate_config(key, "yes"))
         task.config.update({"Claim Sign-in Rewards": True, "Claim Mail Rewards": True})
         self.assertEqual(task._extra_sections(), ["signin", "mail"])
+        # The legacy master was migrated once.  After migration it is inert:
+        # the individually visible switches alone decide what runs.
         task.config["Claim Daily Rewards"] = False
-        self.assertEqual(task._extra_sections(), [])
+        self.assertEqual(task._extra_sections(), ["signin", "mail"])
+        task.config["Claim Mail Rewards"] = False
+        self.assertEqual(task._extra_sections(), ["signin"])
         task.config["Claim Daily Rewards"] = True
         task.config["Read Only (No Claim)"] = True
         self.assertIn("Read Only", task._rewards_skip_reason(Mock()))
@@ -369,7 +373,10 @@ class TestDailyExtrasAggregation(unittest.TestCase):
             rewards_runner.return_value.run.return_value = failed
             self.assertFalse(task.run())
         extras_runner.assert_not_called()
-        self.assertIn("Daily extras were skipped", self.saved_report()["message"])
+        self.assertIn(
+            "Skipped remaining daily steps after Daily rewards ended as partial: signin.",
+            self.saved_report()["message"],
+        )
 
 
 if __name__ == "__main__":

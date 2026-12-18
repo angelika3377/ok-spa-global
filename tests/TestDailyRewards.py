@@ -708,23 +708,10 @@ class TestAutoDailyRewardsIntegration(unittest.TestCase):
         self.assertIn("Stopped: Expected page was not confirmed", report["message"])
         event.assert_called_once_with("AutoDailyTask", "daily_partial")
 
+        # Legacy master off is inert; individual reward switches decide.
         task = self.make_task()
         task.config["Read Only (No Claim)"] = False
         task.config["Claim Daily Rewards"] = False
-        with patch.object(AutoDailyTask.__mro__[1], "run",
-                          side_effect=lambda: self.fake_estate(task)), \
-                patch("src.tasks.AutoDailyTask.DailyRewardsRunner") as runner, \
-                patch("src.tasks.AutoDailyTask.record_event"), \
-                patch("src.tasks.AutoDailyTask.record_diagnostic"):
-            self.assertTrue(task.run())
-        runner.assert_not_called()
-        report = self.saved_report()
-        self.assertEqual(len(report["modules"]), 1)
-        self.assertIn("disabled", report["message"])
-
-        # Master on but every reward page off: also skipped, nothing is opened.
-        task = self.make_task()
-        task.config["Read Only (No Claim)"] = False
         for key in ("Claim Roam Rewards", "Claim Pass Rewards", "Claim Stage Plan Rewards"):
             task.config[key] = False
         with patch.object(AutoDailyTask.__mro__[1], "run",
@@ -736,7 +723,10 @@ class TestAutoDailyRewardsIntegration(unittest.TestCase):
         runner.assert_not_called()
         report = self.saved_report()
         self.assertEqual(len(report["modules"]), 1)
-        self.assertIn("All reward pages are disabled", report["message"])
+        self.assertIn(
+            "Disabled daily steps: roam, pass, plan, signin, mail, training.",
+            report["message"],
+        )
 
     def test_only_enabled_reward_pages_are_passed_to_the_runner(self):
         task = self.make_task()
@@ -769,7 +759,11 @@ class TestAutoDailyRewardsIntegration(unittest.TestCase):
         runner.assert_not_called()
         report = self.saved_report()
         self.assertEqual(len(report["modules"]), 1)
-        self.assertIn("did not confirm the main screen", report["message"])
+        self.assertIn(
+            "Skipped remaining daily steps after City Estate ended as partial: "
+            "roam, pass, plan.",
+            report["message"],
+        )
 
 
 if __name__ == "__main__":

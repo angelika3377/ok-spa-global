@@ -265,6 +265,65 @@ class TestTemplateGroupLocalization(unittest.TestCase):
         self.assertIn('EN=' + json.dumps(['Group'], ensure_ascii=False), lines)
         self.assertIn('ZH2=' + json.dumps(['新建分组'], ensure_ascii=False), lines)
 
+    def test_template_toolbar_keeps_group_controls_on_the_header_row(self):
+        script = '\n'.join(
+            [
+                'import tempfile',
+                'from pathlib import Path',
+                'from PySide6.QtWidgets import QApplication',
+                'app = QApplication([])',
+                'from ok.ui.qt.common.config import Language, cfg',
+                'cfg.language = Language.CHINESE_SIMPLIFIED',
+                'from src.template_groups_ui import GroupedTemplateTab',
+                'with tempfile.TemporaryDirectory() as folder:',
+                '    GroupedTemplateTab._coco_path = classmethod(lambda cls: str(Path(folder) / "coco.json"))',
+                '    tab = GroupedTemplateTab({})',
+                '    root = tab.layout()',
+                '    toolbar = root.itemAt(0).layout()',
+                '    assert sum(1 for i in range(root.count()) if root.itemAt(i).layout() is toolbar) == 1',
+                '    assert toolbar.indexOf(tab._group_tools) == 1',
+                '    assert toolbar.indexOf(tab.search_box) > toolbar.indexOf(tab._group_tools)',
+                '    assert tab._group_tools.layout().count() == 4',
+                '    menu_actions = [action for action in tab.manage_groups_menu.actions() if not action.isSeparator()]',
+                '    assert [action.text() for action in menu_actions] == ["新建分组", "重命名分组", "删除分组"]',
+                '    assert all(not action.icon().isNull() for action in menu_actions)',
+                '    buttons = [tab.manage_groups_btn, tab.assign_group_btn, tab.delete_btn, tab.markup_btn, tab.save_btn, tab.screenshot_btn]',
+                '    for button in buttons:',
+                '        assert button.toolTip() and button.accessibleName()',
+                '    assert tab.manage_groups_btn.text() == ""',
+                '    tab.resize(1100, 700)',
+                '    tab.show()',
+                '    app.processEvents()',
+                '    assert 128 <= tab.search_box.width() <= 260',
+                '    assert tab._group_tools.width() >= tab._group_tools.sizeHint().width()',
+                '    assert tab.assign_group_btn.text() == "移动所选"',
+                '    assert tab.manage_groups_btn.width() == 30 and tab.manage_groups_btn.height() == 30',
+                '    tab.setMinimumSize(600, 600)',
+                '    tab.resize(820, 700)',
+                '    for _ in range(5):',
+                '        app.processEvents()',
+                '    assert tab._toolbar_compact',
+                '    assert all(button.text() == "" for button in buttons[2:])',
+                '    assert tab.manage_groups_btn.width() == 30 and tab.manage_groups_btn.height() == 30',
+                '    assert tab.assign_group_btn.text() == "移动所选" and tab.assign_group_btn.height() == 30',
+                '    assert all(button.width() == 36 and button.height() == 36 for button in buttons[2:])',
+                'print("TEMPLATE_TOOLBAR_OK")',
+            ]
+        )
+        env = dict(os.environ, QT_QPA_PLATFORM='offscreen', PYTHONIOENCODING='utf-8')
+        result = subprocess.run(
+            [sys.executable, '-c', script],
+            cwd=Path(__file__).resolve().parents[1],
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stdout + '\n' + result.stderr)
+        self.assertIn('TEMPLATE_TOOLBAR_OK', result.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -50,12 +50,13 @@ def aggregate_status(results):
     return "failed"
 
 
-def build_report(*, run_id, started_at, finished_at, duration_seconds, results, message=""):
+def build_report(*, run_id, started_at, finished_at, duration_seconds, results, message="",
+                 task_name="AutoDailyTask"):
     """Build a JSON-safe report; never include raw frames, OCR boxes, or UIDs."""
     status = aggregate_status(results)
     return {
         "schema": REPORT_SCHEMA,
-        "task": "AutoDailyTask",
+        "task": task_name,
         "run_id": run_id,
         "started_at": started_at.isoformat(timespec="seconds"),
         "finished_at": finished_at.isoformat(timespec="seconds"),

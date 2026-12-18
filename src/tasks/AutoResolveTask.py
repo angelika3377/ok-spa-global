@@ -10,6 +10,7 @@ from src.combat_input import combat_input
 from src.diagnostic_log import record_diagnostic
 from src.task_diagnostics import describe_box, record_poll
 from src.tasks.GameTriggerTask import GameTriggerTask
+from src.task_icons import task_icon
 from src.tasks.foreground import ForegroundGuard
 
 logger = Logger.get_logger(__name__)
@@ -20,6 +21,7 @@ class AutoResolveTask(ForegroundGuard, GameTriggerTask):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.icon = task_icon("resolve")
         self.name = "Auto Resolve"
         self.description = (
             "Right-click automatically when the right-button + '化解' icon prompt appears. "
@@ -81,6 +83,9 @@ class AutoResolveTask(ForegroundGuard, GameTriggerTask):
         return None
 
     def run(self):
+        if not combat_input.can_drive(self):
+            # The one-shot training flow answers this prompt itself.
+            return False
         # Avoid repeated right-clicks while the prompt is still fading out after a successful click.
         cooldown = float(self.config.get("Click Cooldown (s)", 0.8))
         now = time.monotonic()

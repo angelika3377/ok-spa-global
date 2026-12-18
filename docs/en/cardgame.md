@@ -6,7 +6,7 @@ Start the task from the open world or main menu and it navigates to the Redvine 
 
 ## Before starting
 
-- The game uses Simplified Chinese UI, a resolution of at least 1280×720, and a 16:9 picture in the foreground.
+- The game uses Simplified Chinese UI, a resolution of at least 1280×720, and a 16:9 picture. Its window must be displayed normally, not minimized or fully covered.
 - You have finished the tutorial; you can start from the open world or main menu, or already be on the Redvine Card Game hand screen with cards, target score, shop, and reward buttons displaying normally.
 - Do not use the mouse or keyboard while the task runs, and do not run another one-time task at the same time.
 - Check the reward setting: `Claim Rewards` is off by default. A run then skips rewards and **does not spend 5 travel passes**. Only when you turn it on does each reward claim cost 5 travel passes.
@@ -25,7 +25,7 @@ Start the task from the open world or main menu and it navigates to the Redvine 
 - **In-game shop:** trades for or refreshes cards using resources earned in the game, checking prices against resource changes. When upgrading a "拉格" (lager), it prioritizes the two hand types you have played most recently; when there is not enough history, it defaults to "成对" and "双发". It never tops up paid currency or buys stamina.
 - **Avoids special choices:** it never selects "Redvine's End". If it encounters an option it cannot continue safely, a lack of resources, or a refill prompt, it cancels and stops.
 
-The task interacts with the game only through normal foreground mouse and keyboard input. It does not read or modify game memory or account data.
+The task interacts with the game only through ordinary mouse and keyboard input. It does not read or modify game memory or account data. It sends real foreground input by default, so keep the game in the foreground while the task runs.
 
 ## Settings
 
@@ -39,7 +39,7 @@ For your first run, leave `Claim Rewards` off and watch whether the task reads y
 
 The task will not continue acting when:
 
-- the game loses the foreground, is minimized, stops updating, or is covered by another window;
+- the game is minimized, its window becomes invalid, the picture stops updating, or it is fully covered;
 - you pause or stop the task, or a retry or step limit is reached;
 - cards, target score, settlement, shop prices, or other key information cannot be confirmed reliably;
 - actions keep having no effect, or the screen makes no progress for a long time;

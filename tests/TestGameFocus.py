@@ -11,6 +11,13 @@ from src.tasks.AutoResolveTask import AutoResolveTask
 from src.tasks.GameTriggerTask import GameTriggerTask
 
 
+class PostMessageInteraction:
+    __module__ = "ok.device.interaction_methods.post_message"
+
+    def __init__(self):
+        self.on_run = Mock()
+
+
 class TestGameFocus(unittest.TestCase):
     def test_focus_calls_interaction_on_run(self):
         interaction = Mock()
@@ -26,6 +33,12 @@ class TestGameFocus(unittest.TestCase):
         interaction = Mock()
         interaction.on_run.side_effect = RuntimeError('focus failed')
         self.assertFalse(game_focus.focus_game_window(SimpleNamespace(interaction=interaction)))
+
+    def test_background_interaction_never_steals_foreground(self):
+        interaction = PostMessageInteraction()
+        executor = SimpleNamespace(interaction=interaction)
+        self.assertFalse(game_focus.focus_game_window(executor))
+        interaction.on_run.assert_not_called()
 
     def test_installed_start_focuses_after_success(self):
         interaction = Mock()

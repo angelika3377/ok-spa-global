@@ -10,7 +10,8 @@ from src.action_gateway import ActionDenied, ActionGateway
 from src.action_journal import ActionJournal
 from src.estate import ESTATE, INCOME, EstateAction
 from src.estate_guard import EstateGuard
-from src.input_guard import GuardDecision, InputGuard, held_user_controls
+from src.combat_input import send_lock_click
+from src.input_guard import GuardDecision, InputGuard, held_user_controls, is_background_interaction
 from src.tasks.foreground import ForegroundGuard
 
 
@@ -73,9 +74,9 @@ class _Window:
 
 
 class _Task(ForegroundGuard):
-    def __init__(self, window=None):
+    def __init__(self, window=None, interaction=None):
         self.hwnd = window or _Window()
-        self.executor = SimpleNamespace(paused=False)
+        self.executor = SimpleNamespace(paused=False, interaction=interaction)
         self.stopped = False
 
     def exit_is_set(self):
@@ -111,6 +112,70 @@ class TestForegroundGuardWiring(unittest.TestCase):
         task = _Task()
         task.stopped = True
         self.assertEqual(task._input_guard_check().code, "stopped")
+
+    def test_post_message_allows_background_window_but_not_paused_task(self):
+        interaction = PostMessageInteraction()
+        self.assertTrue(is_background_interaction(interaction))
+        self.assertFalse(is_background_interaction(object()))
+        task = _Task(_Window(foreground=False), interaction=interaction)
+        with patch("src.input_guard.held_user_controls", return_value=("Shift",)):
+            # 用户在其他窗口按住键不会影响发给后台游戏的窗口消息。
+            self.assertTrue(task._input_guard_check().ok)
+        task.executor.paused = True
+        self.assertEqual(task._input_guard_check().code, "not_foreground")
+
+    def test_post_message_still_respects_user_input_when_game_is_foreground(self):
+        task = _Task(_Window(foreground=True), interaction=PostMessageInteraction())
+        with patch("src.input_guard.held_user_controls", return_value=("Alt",)):
+            self.assertEqual(task._input_guard_check().code, "user_busy")
+
+    def test_send_lock_click_posts_move_and_middle_button_hold(self):
+        interaction = PostMessageInteraction()
+        send_lock_click("middle", hold_seconds=0, interaction=interaction)
+        self.assertEqual(interaction.events, [
+            ("move", 960, 540), ("mouse_down", "middle"), ("mouse_up", "middle"),
+        ])
+
+    def test_send_lock_click_reads_real_capture_size(self):
+        interaction = PostMessageInteraction()
+        del PostMessageInteraction.width
+        try:
+            interaction.capture = SimpleNamespace(width=2304, height=1296)
+            send_lock_click("middle", hold_seconds=0, interaction=interaction)
+        finally:
+            PostMessageInteraction.width = 1920
+        self.assertEqual(interaction.events[0], ("move", 1152, 648))
+
+    def test_background_training_turn_posts_mouse_moves(self):
+        from src.training_flow import TrainingFlow
+        interaction = PostMessageInteraction()
+        interaction.capture = SimpleNamespace(width=1920, height=1080)
+        task = SimpleNamespace(executor=SimpleNamespace(interaction=interaction))
+        flow = TrainingFlow(task, SimpleNamespace(foreground=Mock(side_effect=AssertionError), sleep=Mock()),
+                            "实战锻炼", Mock())
+        flow._turn("right_small")
+        self.assertEqual(interaction.events, [("move", 960, 540), ("move", 1260, 540)])
+        flow._turn("left")
+        self.assertEqual(interaction.events[-1], ("move", 60, 540))
+
+
+class PostMessageInteraction:
+    """Minimal double for ok-script's background backend (no Win32 calls)."""
+    __module__ = "ok.device.interaction_methods.post_message"
+    width = 1920
+    height = 1080
+
+    def __init__(self):
+        self.events = []
+
+    def move(self, x, y):
+        self.events.append(("move", x, y))
+
+    def mouse_down(self, key="left"):
+        self.events.append(("mouse_down", key))
+
+    def mouse_up(self, key="left"):
+        self.events.append(("mouse_up", key))
 
 
 class TestAutoEstateUserBusy(unittest.TestCase):

@@ -6,6 +6,7 @@ from src.battle_vision import find_combat_hud, find_locked_marker
 from src.combat_input import combat_input, send_lock_click
 from src.diagnostic_log import record_diagnostic
 from src.tasks.GameTriggerTask import GameTriggerTask
+from src.task_icons import task_icon
 from src.tasks.foreground import ForegroundGuard
 
 logger = Logger.get_logger(__name__)
@@ -35,6 +36,7 @@ class AutoBattleTask(ForegroundGuard, GameTriggerTask):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.icon = task_icon("battle")
         self.name = "Auto Battle"
         self.description = (
             "For in-game simplified combat with offensive assistance enabled: when the combat "
@@ -224,7 +226,7 @@ class AutoBattleTask(ForegroundGuard, GameTriggerTask):
                 )
                 return False
         try:
-            send_lock_click(button)
+            send_lock_click(button, interaction=getattr(self.executor, "interaction", None))
         except Exception as exc:
             # The left-button hold itself may still work with the game's
             # offensive assistance, so do not abort the attack on lock failure.
@@ -368,6 +370,14 @@ class AutoBattleTask(ForegroundGuard, GameTriggerTask):
         return self._holding_attack
 
     def run(self):
+        if not combat_input.can_drive(self):
+            # Auto Training/Auto Daily own the whole simplified-combat fight
+            # (including lock, skills and prompt responses) in this window.
+            # Yield instead of racing it with another held left button.
+            self._release_attack("training_owns_combat")
+            self.info_set("State", "Auto Training Controls Combat")
+            self._record_state("yielded_to_training", interval=2.0)
+            return False
         if not self._is_foreground():
             self._release_inputs("not_foreground")
             self.info_set("State", "Waiting for Game")

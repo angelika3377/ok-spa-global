@@ -4,6 +4,10 @@
 
 The maintainer supplied the finished square artwork. The generator preserves the composition without adding the legacy badge. Game artwork remains with its respective rights holders and is outside the project's AGPL license.
 
+`icons/tasks/` 中的任务图标是 ok-spa 自绘的单色线条图标，随项目以 AGPL-3.0-or-later 许可提供；界面会按主题和任务赋予底色与描边。任务通过 `BaseTask.icon` 指向对应 SVG，缺少图标的第三方或自定义任务仍显示名称缩写。
+
+The task icons in `icons/tasks/` are original monochrome line artwork for ok-spa, distributed under AGPL-3.0-or-later. The interface adds theme-aware color and tiles; third-party or custom tasks without an icon keep their name-initial fallback.
+
 ```powershell
 .\.venv\Scripts\python.exe tools\make_icon.py artwork.png
 .\tools\create_shortcut.ps1

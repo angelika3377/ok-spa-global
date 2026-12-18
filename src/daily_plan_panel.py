@@ -1,0 +1,592 @@
+"""Checklist-style, reorderable daily steps used by the Daily Tasks page.
+
+The visual grammar follows ok-nte's Daily Routine page: compact rows with a
+drag handle and a small checkbox, a selected-row tint, and an inline drag
+placeholder.  The panel edits only the public daily task config through
+:mod:`src.daily_plan`; the runners remain unaware of the UI.
+"""
+from __future__ import annotations
+
+from PySide6.QtCore import QEvent, QPoint, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QFrame, QGraphicsOpacityEffect,
+    QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget,
+)
+
+from ok.ui.qt.kit.labels import Label
+from ok.ui.qt.kit.theme import rgba, set_style_property, theme
+from src.daily_plan import (
+    DAILY_STEPS, DEFAULT_PLAN_ORDER, ORDER_KEY, DailyStep,
+    migrate_plan, normalize_order, place_step, shift_step,
+)
+
+
+def _tr(zh: str, en: str) -> str:
+    from ok.ui.qt.common.config import cfg
+    from src.task_ui_i18n import _uses_simplified_chinese
+
+    return zh if _uses_simplified_chinese(cfg.language.value) else en
+
+
+def _step_text(step_id: str) -> tuple[str, str, str, str]:
+    """(Chinese title, Chinese help, English title, English help)."""
+    return {
+        "estate": (
+            "城市地产收益",
+            "核对普通收益并领取，确认收款后返回主界面。",
+            "City Estate income",
+            "Check and claim ordinary income, verify the receipt, then return home.",
+        ),
+        "roam": (
+            "城中漫游奖励",
+            "领取已完成任务和 20–100 活跃度的免费奖励。",
+            "Roam rewards",
+            "Claim completed-task rewards and the free 20–100 activity tiers.",
+        ),
+        "pass": (
+            "侦探行令 · 纪事与行录",
+            "只领取带红点的奖励，不购买等级或通行证。",
+            "Detective Pass rewards",
+            "Claim red-dotted rewards only; never buy levels or passes.",
+        ),
+        "plan": (
+            "阶段计划奖励",
+            "领取带红点的阶段奖励。",
+            "Stage Plan rewards",
+            "Claim the red-dotted stage rewards.",
+        ),
+        "signin": (
+            "开幕签到",
+            "实验性 OCR：仅认单张“待领取”卡片；请先校准后再启用。",
+            "Opening sign-in",
+            "Experimental OCR: one confirmed 待领取 card only; calibrate before using.",
+        ),
+        "mail": (
+            "邮件一键领取",
+            "实验性 OCR：仅认单个“领取全部 / 一键领取”按钮，不处理单封附件；请先校准。",
+            "Mail claim-all",
+            "Experimental OCR: one 领取全部 / 一键领取 button only; no single attachments. Calibrate first.",
+        ),
+        "training": (
+            "自动历练",
+            "选择副本、模式与倍率后执行；会真实消耗体力并按计划领取奖励，只读预览开启时跳过。",
+            "Auto Training",
+            "Run the selected dungeon, mode and multiplier; spends stamina and claims rewards. Skipped in read-only preview.",
+        ),
+    }[step_id]
+
+
+class _DragHandle(QWidget):
+    """The six-dot handle; only dragging this handle reorders a step."""
+
+    def __init__(self, step: DailyStep, panel: "DailyPlanPanel", parent=None):
+        super().__init__(parent)
+        self.step = step
+        self._panel = panel
+        self.press_position: QPoint | None = None
+        self.dragging = False
+        self.setFixedSize(24, 30)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.setToolTip(_tr(
+            "拖动调整顺序；聚焦后也可按 ↑ / ↓ 移动。",
+            "Drag to reorder; when focused, press ↑ / ↓ to move.",
+        ))
+        self.setAccessibleName(_tr(
+            f"拖动排序：{_step_text(step.id)[0]}",
+            f"Reorder handle: {_step_text(step.id)[2]}",
+        ))
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self.hasFocus():
+            painter.setPen(QPen(theme.accent(), 1.25))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(QRectF(1.0, 3.0, self.width() - 2, self.height() - 6), 5, 5)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(theme.color("text_tertiary" if self.isEnabled() else "text_disabled"))
+        for row in range(3):
+            for column in range(2):
+                painter.drawEllipse(7 + column * 6, 8 + row * 6, 3, 3)
+        painter.end()
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.press_position = event.globalPosition().toPoint()
+            self.dragging = False
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
+            self.grabMouse()
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self.press_position is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            if (not self.dragging
+                    and (event.globalPosition().toPoint() - self.press_position).manhattanLength() >= 8):
+                self.dragging = self._panel.start_drag(self.step.id, self.press_position)
+            if self.dragging:
+                self._panel.move_drag(self.step.id, event.globalPosition().toPoint())
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._end_press(commit=True)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event) -> None:
+        if self.press_position is not None and event.key() == Qt.Key.Key_Escape:
+            self._end_press(commit=False)
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_Up:
+            self._panel.shift_step(self.step.id, -1)
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_Down:
+            self._panel.shift_step(self.step.id, 1)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def event(self, event) -> bool:
+        if (event.type() in (QEvent.Type.UngrabMouse, QEvent.Type.Hide)
+                and self.press_position is not None):
+            self._end_press(commit=False)
+        return super().event(event)
+
+    def _end_press(self, *, commit: bool) -> None:
+        was_dragging = self.dragging
+        self.reset_press()
+        if was_dragging:
+            self._panel.finish_drag(commit=commit)
+
+    def reset_press(self) -> None:
+        self.press_position = None
+        self.dragging = False
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        if QWidget.mouseGrabber() is self:
+            self.releaseMouse()
+
+
+class DailyPlanRow(QFrame):
+    """One daily step: reorder handle, switch and title."""
+
+    picked = Signal(object)
+    enabled_changed = Signal(str, bool)
+
+    def __init__(self, step: DailyStep, config, panel: "DailyPlanPanel"):
+        super().__init__(panel)
+        self.step = step
+        self.config = config
+        self._panel = panel
+        self.setObjectName("dailyRoutineRow")
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setMinimumHeight(50)
+
+        zh_title, zh_help, en_title, en_help = _step_text(step.id)
+        self.title = _tr(zh_title, en_title)
+        self.help_text = _tr(zh_help, en_help)
+        self.handle = _DragHandle(step, panel, self)
+        self.switch = QCheckBox(self)
+        self.switch.setObjectName("dailyRoutineCheck")
+        self.switch.setAccessibleName(_tr("纳入本次日常任务", "Include in this daily routine"))
+        self.switch.toggled.connect(self._toggled)
+        self.title_label = Label(self.title, "strong", self, word_wrap=True)
+        self.title_label.setMinimumWidth(1)
+        policy = self.title_label.sizePolicy()
+        policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
+        self.title_label.setSizePolicy(policy)
+        self.title_label.setToolTip(self.title)
+        self.title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(6, 6, 12, 6)
+        layout.setSpacing(8)
+        layout.addWidget(self.handle, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(self.switch, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(self.title_label, 1)
+
+    def _toggled(self, checked: bool) -> None:
+        self.enabled_changed.emit(self.step.id, bool(checked))
+
+    def update_state(self) -> None:
+        checked = bool(self.config.get(self.step.config_key, self.step.default_enabled))
+        self.switch.blockSignals(True)
+        self.switch.setChecked(checked)
+        self.switch.blockSignals(False)
+        self.title_label.setEnabled(checked)
+        state_zh = "已启用" if checked else "已停用"
+        state_en = "on" if checked else "off"
+        editable = bool(self._panel._editing_enabled)
+        self.switch.setEnabled(editable)
+        if not editable:
+            tip = self._panel._edit_reason or _tr(
+                "当前不能调整日常计划。", "The daily plan cannot be edited right now.",
+            )
+            self.switch.setToolTip(tip)
+            self.switch.setAccessibleName(f"{self.title}: {tip}")
+        else:
+            self.switch.setToolTip(_tr(f"{self.title}：{state_zh}",
+                                       f"{self.title}: {state_en}"))
+            self.switch.setAccessibleName(_tr(
+                f"{self.title}：{state_zh}。切换此步骤。",
+                f"{self.title}: {state_en}. Toggle this step.",
+            ))
+
+    def set_order(self, index: int, total: int) -> None:
+        editable = self._panel._editing_enabled
+        self.handle.setEnabled(editable)
+        if editable:
+            tip = _tr(
+                "拖动调整顺序；聚焦后也可按 ↑ / ↓ 移动。",
+                "Drag to reorder; when focused, press ↑ / ↓ to move.",
+            )
+        else:
+            tip = self._panel._edit_reason or _tr(
+                "当前不能调整顺序。", "The order cannot be changed right now.",
+            )
+        self.handle.setToolTip(tip)
+        self.handle.setAccessibleName(_tr(
+            f"拖动排序：{self.title}（第 {index + 1} / {total} 步）",
+            f"Reorder handle: {self.title} (step {index + 1} of {total})",
+        ))
+        self.handle.update()
+
+    def set_selected(self, selected: bool) -> None:
+        set_style_property(self, "selected", bool(selected))
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(
+                event.position().toPoint()):
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
+            self.picked.emit(self.step.id)
+        super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            self.picked.emit(self.step.id)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+class DailyOverviewRow(QFrame):
+    """The parent 'Daily Tasks' row, used to return to the plan overview."""
+
+    picked = Signal(object)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("dailyRoutineOverview")
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setMinimumHeight(50)
+        self.calendar = Label("", "strong", self)
+        self.calendar.setFixedWidth(24)
+        self.calendar.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.calendar.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.name_label = Label(_tr("日常任务", "Daily Tasks"), "strong", self)
+        self.name_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(6, 6, 12, 6)
+        layout.setSpacing(8)
+        layout.addWidget(self.calendar)
+        layout.addSpacing(24)
+        layout.addWidget(self.name_label, 1)
+
+    def set_selected(self, selected: bool) -> None:
+        set_style_property(self, "selected", bool(selected))
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(
+                event.position().toPoint()):
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
+            self.picked.emit(None)
+        super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            self.picked.emit(None)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
+class Separator(QWidget):
+    """Small theme-aware divider between the parent row and the step list."""
+
+    def __init__(self, parent=None, *, spacing: int = 8):
+        super().__init__(parent)
+        self.setFixedHeight(spacing)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setPen(QPen(theme.color("border"), 1))
+        y = self.height() // 2
+        painter.drawLine(0, y, self.width(), y)
+        painter.end()
+
+
+class DailyPlanPanel(QWidget):
+    """The step checklist on the Daily Tasks page."""
+
+    value_changed = Signal(str)
+    step_selected = Signal(object)
+
+    def __init__(self, config, task=None, parent=None, *, show_heading: bool = True):
+        super().__init__(parent)
+        self.config = config
+        self.task = task
+        self._loading = True
+        self._editing_enabled = True
+        self._edit_reason = ""
+        self._drag_row: DailyPlanRow | None = None
+        self._drag_proxy: QLabel | None = None
+        self._drag_offset = 0
+        self._drag_start_order: list[str] = []
+        self.selected_step_id: str | None = None
+        self.setObjectName("dailyPlanPanel")
+        migrate_plan(self.config)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(2)
+        self._rows_layout = root
+
+        # Compatibility for code/tests which still inspect the old names.
+        # They are deliberately not shown: the new page uses no separate
+        # section heading, count badge, or paragraph above the checklist.
+        self.heading = Label(_tr("日常任务", "Daily Tasks"), "subtitle", self)
+        self.heading.hide()
+        self.help_label = Label("", "secondary", self, word_wrap=True)
+        self.help_label.hide()
+        self.count_label = QLabel("", self)
+        self.count_label.hide()
+
+        self.rows: dict[str, DailyPlanRow] = {}
+        for step in DAILY_STEPS:
+            row = DailyPlanRow(step, config, self)
+            row.picked.connect(self._on_row_picked)
+            row.enabled_changed.connect(self._on_row_toggled)
+            self.rows[step.id] = row
+            self._rows_layout.addWidget(row)
+        self._rows_layout.addStretch(1)
+        theme.changed.connect(self._apply_theme)
+        self._apply_theme()
+        self._loading = False
+        self.reload()
+
+    # -- styling --------------------------------------------------------------
+    def _apply_theme(self, *_args) -> None:
+        accent = theme.accent()
+        self.setStyleSheet(
+            "QFrame#dailyRoutineRow, QFrame#dailyRoutineOverview {"
+            " background: transparent; border: 1px solid transparent; border-radius: 10px; }"
+            "QFrame#dailyRoutineRow:hover, QFrame#dailyRoutineOverview:hover {"
+            f" background: {theme.tokens()['control_hover']}; }}"
+            "QFrame#dailyRoutineRow[selected=\"true\"],"
+            " QFrame#dailyRoutineOverview[selected=\"true\"] {"
+            f" background: {rgba(accent, 0.12)}; border-color: {rgba(accent, 0.24)}; }}"
+            f"QFrame#dailyRoutineRow:focus, QFrame#dailyRoutineOverview:focus {{"
+            f" border-color: {accent.name()}; }}"
+        )
+
+    # -- data -----------------------------------------------------------------
+    def _enabled_count(self) -> int:
+        return sum(
+            1 for step in DAILY_STEPS
+            if bool(self.config.get(step.config_key, step.default_enabled))
+        )
+
+    def _update_summary(self) -> None:
+        enabled = self._enabled_count()
+        total = len(DAILY_STEPS)
+        text = (_tr(f"已启用 {enabled} / {total}", f"{enabled} of {total} on")
+                if enabled else _tr("全部已停用", "All steps off"))
+        self.count_label.setText(text)
+
+    def order(self) -> list[str]:
+        return normalize_order(self.config.get(ORDER_KEY, DEFAULT_PLAN_ORDER))
+
+    def reload(self) -> None:
+        """Refresh rows after a reset or any other external config change."""
+        if self._drag_row is not None:
+            self._end_drag_visuals()
+        was_loading = self._loading
+        self._loading = True
+        try:
+            migrate_plan(self.config)
+            order = self.order()
+            for row in self.rows.values():
+                self._rows_layout.removeWidget(row)
+            for index, step_id in enumerate(order):
+                self._rows_layout.insertWidget(index, self.rows[step_id])
+            for index, step_id in enumerate(order):
+                row = self.rows[step_id]
+                row.update_state()
+                row.set_order(index, len(order))
+                row.set_selected(step_id == self.selected_step_id)
+            self._update_summary()
+        finally:
+            self._loading = was_loading
+
+    def update_value(self) -> None:
+        self.reload()
+
+    def set_editing_enabled(self, enabled: bool, reason: str = "") -> None:
+        """Lock reordering/switching while a run snapshots the saved plan."""
+        enabled = bool(enabled)
+        if self._editing_enabled == enabled and self._edit_reason == reason:
+            return
+        self._editing_enabled = enabled
+        self._edit_reason = reason
+        if not enabled and self._drag_row is not None:
+            self.finish_drag(commit=False)
+        else:
+            self.reload()
+
+    def _on_row_picked(self, step_id: str) -> None:
+        self.select_step(step_id)
+
+    def select_step(self, step_id: str | None) -> None:
+        step_id = step_id if step_id in self.rows else None
+        self.selected_step_id = step_id
+        for key, row in self.rows.items():
+            row.set_selected(key == step_id)
+        self.step_selected.emit(step_id)
+
+    def _on_row_toggled(self, step_id: str, checked: bool) -> None:
+        if step_id not in self.rows:
+            return
+        step = self.rows[step_id].step
+        self._step_toggled(step, checked)
+
+    def _step_toggled(self, step: DailyStep, checked: bool) -> None:
+        if self._loading or not self._editing_enabled:
+            self.rows[step.id].update_state()
+            return
+        self.config[step.config_key] = bool(checked)
+        self.rows[step.id].update_state()
+        self._update_summary()
+        self.value_changed.emit(step.config_key)
+
+    def _save_order(self, order: list[str], source_key: str) -> None:
+        self.config[ORDER_KEY] = list(order)
+        self.reload()
+        self.value_changed.emit(source_key)
+
+    def shift_step(self, step_id: str, offset: int) -> bool:
+        if self._loading or not self._editing_enabled or step_id not in self.rows:
+            return False
+        if self._drag_row is not None:
+            return False
+        old = self.order()
+        updated = shift_step(old, step_id, offset)
+        if updated == old:
+            return False
+        self._save_order(updated, ORDER_KEY)
+        return True
+
+    def place_step(self, step_id: str, target_id: str, before: bool) -> bool:
+        """Non-pointer placement API, retained for callers and accessibility."""
+        if (self._loading or not self._editing_enabled
+                or step_id not in self.rows or target_id not in self.rows):
+            return False
+        old = self.order()
+        updated = place_step(old, step_id, target_id, before)
+        if updated == old:
+            return False
+        self._save_order(updated, ORDER_KEY)
+        return True
+
+    # -- inline drag (same interaction model as ok-nte's Daily Routine) ------
+    def _ordered_rows(self) -> list[DailyPlanRow]:
+        widgets = []
+        for index in range(self._rows_layout.count()):
+            widget = self._rows_layout.itemAt(index).widget()
+            if isinstance(widget, DailyPlanRow):
+                widgets.append(widget)
+        return widgets
+
+    def start_drag(self, step_id: str, press_position: QPoint) -> bool:
+        row = self.rows.get(step_id)
+        if row is None or self._drag_row is not None or self._loading or not self._editing_enabled:
+            return False
+        self._drag_row = row
+        self._drag_start_order = self.order()
+        self._drag_offset = row.mapFromGlobal(press_position).y()
+        proxy = QLabel(self)
+        proxy.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        proxy.setPixmap(row.grab())
+        proxy.resize(row.size())
+        effect = QGraphicsOpacityEffect(proxy)
+        effect.setOpacity(0.82)
+        proxy.setGraphicsEffect(effect)
+        self._drag_proxy = proxy
+        row_effect = QGraphicsOpacityEffect(row)
+        row_effect.setOpacity(0)
+        row.setGraphicsEffect(row_effect)
+        return True
+
+    def move_drag(self, step_id: str, global_position: QPoint) -> None:
+        row = self._drag_row
+        if row is None or row.step.id != step_id:
+            return
+        local = self.mapFromGlobal(global_position)
+        proxy = self._drag_proxy
+        if proxy is not None:
+            top = local.y() - self._drag_offset
+            proxy.move(row.x(), max(-proxy.height(), min(top, self.height())))
+            proxy.raise_()
+            proxy.show()
+        center = local.y() - self._drag_offset + row.height() // 2
+        ordered = self._ordered_rows()
+        others = [candidate for candidate in ordered if candidate is not row]
+        index = next(
+            (i for i, candidate in enumerate(others)
+             if center < candidate.y() + candidate.height() // 2),
+            len(others),
+        )
+        if ordered.index(row) != index:
+            self._rows_layout.removeWidget(row)
+            self._rows_layout.insertWidget(index, row)
+            self._rows_layout.activate()
+
+    def _end_drag_visuals(self) -> None:
+        row = self._drag_row
+        if row is not None:
+            row.setGraphicsEffect(None)
+            if isinstance(row.handle, _DragHandle):
+                row.handle.reset_press()
+        if self._drag_proxy is not None:
+            self._drag_proxy.hide()
+            self._drag_proxy.deleteLater()
+            self._drag_proxy = None
+        self._drag_row = None
+
+    def finish_drag(self, *, commit: bool = True) -> None:
+        row = self._drag_row
+        if row is None:
+            return
+        self._end_drag_visuals()
+        ordered_ids = [candidate.step.id for candidate in self._ordered_rows()]
+        if ordered_ids == self._drag_start_order:
+            return
+        if commit:
+            self._save_order(ordered_ids, ORDER_KEY)
+        else:
+            self.reload()
+
+    def cancel_drag(self) -> None:
+        self.finish_drag(commit=False)

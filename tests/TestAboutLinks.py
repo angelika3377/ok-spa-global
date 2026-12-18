@@ -7,7 +7,7 @@ import unittest
 from src.config import config
 
 
-QQ_GROUP_URL = 'https://qm.qq.com/q/MJX2YzO9uS'
+QQ_GROUP_URL = 'https://qm.qq.com/q/gkZUCKG3x6'
 
 
 class TestAboutLinks(unittest.TestCase):

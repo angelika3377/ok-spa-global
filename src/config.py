@@ -50,10 +50,10 @@ config = {
         # Filter by class to avoid querying every top-level window with psutil.
         # Stale windows from exited processes can otherwise cause errors every 0.2 seconds.
         'hwnd_class': 'UnrealWindow',
-        # PostMessage only changes hover state, even in the foreground.
-        # Pynput and PyDirect both selected list items with real foreground input.
-        # Pynput needs no admin rights and takes control of the mouse during clicks.
-        # Only foreground clicks work, so omit window message input methods.
+        # Pynput by default, falling back to PyDirect. Live tests showed that
+        # PostMessage only sends some keyboard input and plain clicks reliably:
+        # it cannot switch the training category tabs and breaks combat assist,
+        # which needs real foreground input. Keep foreground input as the default.
         'interaction': ['Pynput', 'PyDirect'],
         # Prefer WGC capture by window handle. Fall back to GetWindowDC/BitBlt.
         # BitBlt may return stale frames when covered. Keep the game visible without WGC.
@@ -77,7 +77,7 @@ config = {
     'links': {
         'default': {
             'github': 'https://github.com/yiboTvT/ok-spa',
-            'qq_group': 'https://qm.qq.com/q/MJX2YzO9uS',
+            'qq_group': 'https://qm.qq.com/q/gkZUCKG3x6',
             'share': 'Download from https://github.com/yiboTvT/ok-spa',
             'faq': 'https://github.com/yiboTvT/ok-spa#readme',
         }
@@ -99,8 +99,14 @@ config = {
     # then uncomment the resource ID here.
     # 'mirrorchyan_rid': 'ok-spa',
     'my_app': ['src.globals', 'Globals'],
+    # Standalone daily tasks page: toggle every step on one screen, reorder by
+    # dragging or arrow keys, then run.
+    'custom_tabs': [
+        ['src.daily_tasks_page', 'DailyTasksPage'],
+    ],
     'onetime_tasks': [
         ['src.tasks.AutoDailyTask', 'AutoDailyTask'],
+        ['src.tasks.AutoTrainingTask', 'AutoTrainingTask'],
         ['src.tasks.AutoEstateTask', 'AutoEstateTask'],
         ['src.tasks.AutoCardGameTask', 'AutoCardGameTask'],
         ['src.tasks.AutoCoffeeTask', 'AutoCoffeeTask'],

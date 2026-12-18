@@ -9,6 +9,7 @@ from src.estate_reader import REF_HEIGHT, REF_WIDTH, EstateReader
 from src.diagnostic_log import record_diagnostic
 from src.event_log import record_event
 from src.tasks.MyBaseTask import MyBaseTask
+from src.task_icons import task_icon
 from src.tasks.foreground import ForegroundGuard
 
 logger = Logger.get_logger(__name__)
@@ -22,6 +23,7 @@ class AutoEstateTask(ForegroundGuard, MyBaseTask):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.icon = task_icon("estate")
         self.name = "City Estate Income"
         self.description = (
             "From the main screen, open City Trends > Estate, check ordinary income once, "

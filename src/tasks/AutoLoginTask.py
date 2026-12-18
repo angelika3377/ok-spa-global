@@ -4,6 +4,7 @@ from ok import Logger
 from src.diagnostic_log import record_diagnostic
 from src.task_diagnostics import describe_box, record_poll
 from src.tasks.GameTriggerTask import GameTriggerTask
+from src.task_icons import task_icon
 from src.tasks.foreground import ForegroundGuard
 
 logger = Logger.get_logger(__name__)
@@ -19,22 +20,34 @@ class AutoLoginTask(ForegroundGuard, GameTriggerTask):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.icon = task_icon("login")
         self.name = "Auto Login"
         self.description = (
             "Click the screen automatically when the game login screen is detected after launch."
         )
         # 登录界面是静态画面，1 秒轮询一次即可；不占用 OCR，只做一次模板匹配。
+        # 点击冷却默认同样为 1 秒：如果登录画面短暂停留，下一次轮询即可补点。
         self.trigger_interval = 1.0
         self._last_click_at = 0.0
+        self._missing_template_warned = False
         self.default_config.update({
             "_enabled": True,
+            "_cooldown_default_v2": False,
             "Match Threshold": 0.8,
-            "Click Cooldown (s)": 10,
+            "Click Cooldown (s)": 1,
         })
         self.config_description.update({
             "Match Threshold": "Minimum template-matching confidence (0-1) required to accept the login screen.",
             "Click Cooldown (s)": "Minimum seconds between two automatic login clicks.",
         })
+
+    def on_create(self):
+        super().on_create()
+        # 旧版本会把默认的 10 秒写进已有配置；只迁移一次，之后用户仍可手动改回任意合法值。
+        if not self.config.get("_cooldown_default_v2"):
+            if self.config.get("Click Cooldown (s)") == 10:
+                self.config["Click Cooldown (s)"] = 1
+            self.config["_cooldown_default_v2"] = True
 
     def validate_config(self, key, value):
         if key == "Match Threshold":
@@ -53,7 +66,7 @@ class AutoLoginTask(ForegroundGuard, GameTriggerTask):
 
     def run(self):
         # 点击后登录界面可能还要停留片刻，冷却期内不重复点击。
-        cooldown = float(self.config.get("Click Cooldown (s)", 10))
+        cooldown = float(self.config.get("Click Cooldown (s)", 1))
         now = time.monotonic()
         if now - self._last_click_at < cooldown:
             record_poll(
@@ -67,7 +80,19 @@ class AutoLoginTask(ForegroundGuard, GameTriggerTask):
             return False
 
         threshold = float(self.config.get("Match Threshold", 0.8))
-        box = self.find_one(LOGIN_TEMPLATE, threshold=threshold)
+        try:
+            box = self.find_one(LOGIN_TEMPLATE, threshold=threshold)
+        except (KeyError, ValueError) as exc:
+            # 模板重新导出或安装包缺少资源时只提示一次；后续帧继续重试，
+            # 新模板落盘后 FeatureSet 会按源目录签名自动重新加载。
+            if not self._missing_template_warned:
+                logger.warning(
+                    f"Auto login is waiting for template '{LOGIN_TEMPLATE}': {exc}"
+                )
+                self._missing_template_warned = True
+            record_poll(self, "template_missing", interval=1.0, template=LOGIN_TEMPLATE)
+            return False
+        self._missing_template_warned = False
         if not box:
             record_poll(self, "no_match", interval=1.0, threshold=threshold)
             return False
