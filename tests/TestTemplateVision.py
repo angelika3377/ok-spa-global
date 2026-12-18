@@ -153,6 +153,24 @@ class TemplateVisionTests(unittest.TestCase):
         limited = task.find_feature("mark", threshold=0.9, x=0, y=0, to_x=1, to_y=1, limit=1)
         self.assertEqual(len(limited), 1)
 
+    def test_robust_region_limits_only_the_retry(self):
+        rng = np.random.default_rng(5)
+        mark = cv2.GaussianBlur(rng.integers(0, 255, (40, 60, 3), dtype=np.uint8), (0, 0), 2)
+        frame = np.zeros((300, 400, 3), dtype=np.uint8)
+        frame[20:60, 300:360] = mark
+        frame[220:260, 20:80] = mark
+        task = _FeatureTask([])
+        task.ROBUST_REGIONS = {"mark": (0.5, 0.0, 1.0, 0.5)}
+        task.executor = SimpleNamespace(frame=frame, feature_set=SimpleNamespace(
+            width=400, height=300, default_threshold=0.8,
+            default_horizontal_variance=0, default_vertical_variance=0,
+            feature_dict={"mark": SimpleNamespace(mat=mark, mask=None, scaling=1)},
+            ensure_feature=lambda name: None,
+        ))
+        boxes = task.find_feature("mark", threshold=0.9, x=0, y=0, to_x=1, to_y=1)
+        self.assertEqual([(box.x, box.y) for box in boxes], [(300, 20)])
+        self.assertEqual(task.calls[0][1]["to_x"], 1)
+
     def test_mixin_skips_custom_lookups(self):
         task = _FeatureTask([])
         self.assertEqual(task.find_feature("mark", use_gray_scale=True), [])

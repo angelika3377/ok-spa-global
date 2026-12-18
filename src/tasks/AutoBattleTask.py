@@ -291,6 +291,7 @@ class AutoBattleTask(ForegroundGuard, GameTriggerTask):
             self._record_state("waiting_combat_hud", interval=2.0)
 
     def _on_hud_present_locked(self, frame, hud, now):
+        combat_input.mark_combat()
         previous_hud = self._last_hud_at
         continuing_session = (
             self._lock_session_active

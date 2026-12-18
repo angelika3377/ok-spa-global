@@ -4,6 +4,7 @@ import cv2
 import numpy as np
 from ok import Logger
 from ok.feature.Box import Box
+from src.combat_input import combat_input
 from src.diagnostic_log import record_diagnostic
 from src.story_vision import (
     DIALOGUE_STATUS_TEXTS,
@@ -370,6 +371,9 @@ class AutoSkipStoryTask(ForegroundGuard, GameTriggerTask):
         # 只在前台输入：后台游戏等待用户呼出窗口，避免抢焦点或误点。
         if not self._is_foreground():
             record_poll(self, "not_foreground")
+            return False
+        if combat_input.in_combat():
+            record_poll(self, "in_combat")
             return False
 
         threshold = float(self.config.get("Match Threshold", 0.8))

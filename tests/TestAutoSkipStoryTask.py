@@ -7,6 +7,7 @@ from unittest.mock import ANY, Mock, call, patch
 import cv2
 from ok.core.translation import get_translations
 from ok.feature.FeatureSet import FeatureSet
+from src.combat_input import combat_input
 from src.story_vision import STORY_OCR_TEXT_THRESHOLD, STORY_TEXT_PENDING_REGION
 from src.tasks.AutoSkipStoryTask import (
     AutoSkipStoryTask,
@@ -28,6 +29,17 @@ def ocr_word(name, confidence=0.96, x=10, y=10, width=80, height=30):
 
 
 class TestAutoSkipStoryTask(unittest.TestCase):
+    def setUp(self):
+        # Another test may have just seen a combat HUD.
+        combat_input._last_combat_at = None
+
+    def test_fight_skips_the_story_ocr(self):
+        task = self.make_task(frame=self.image("skip_story_screen_16x9.png"))
+        combat_input.mark_combat()
+        self.assertFalse(task.run())
+        task.ocr.assert_not_called()
+        task.send_key.assert_not_called()
+
     def make_task(self, *, frame=None, skip_enabled=False):
         task = AutoSkipStoryTask(Mock(), None)
         task.config = dict(task.default_config)
