@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import cv2
@@ -297,6 +298,23 @@ class TestBattleVision(unittest.TestCase):
         self.assertIsNotNone(hud)
         self.assertGreater(hud.confidence, 0.55)
         self.assertIsNotNone(find_dodge_prompt(frame))
+        self.assertIsNone(find_resolve_prompt(frame))
+
+    def test_smaller_english_shift_keycap_on_other_scenery_is_a_dodge_prompt(self):
+        frame = _read("combat_16x9_dodge_a.png")
+        # Keycap of this 1920x1080 frame, redrawn 3% smaller on new scenery.
+        left, top, right, bottom = 928, 692, 992, 719
+        keycap = cv2.resize(frame[top:bottom, left:right], None, fx=.97, fy=.97,
+                            interpolation=cv2.INTER_AREA)
+        noise = np.random.default_rng(3).integers(0, 255, frame.shape, dtype=np.uint8)
+        frame = cv2.GaussianBlur(noise, (0, 0), 0.4)
+        self.assertIsNone(find_dodge_prompt(frame))
+        frame[top:top + keycap.shape[0], left:left + keycap.shape[1]] = keycap
+        with patch("src.battle_vision._dodge_keycap_templates", return_value=()):
+            self.assertIsNone(find_dodge_prompt(frame))  # The wider templates miss it.
+        found = find_dodge_prompt(frame)
+        self.assertIsNotNone(found)
+        self.assertLess(abs(found.x - left), 4)
         self.assertIsNone(find_resolve_prompt(frame))
 
     def test_prompts_match_by_icon_when_the_label_text_differs(self):
