@@ -1,4 +1,4 @@
-"""English-client Gauntlet options shown with the City Roaming step."""
+"""English-client Gauntlet options shown with the Auto Training step."""
 from __future__ import annotations
 
 from PySide6.QtCore import Signal
@@ -28,7 +28,7 @@ class DailyVitalityOptions(QWidget):
         self.target_combo = ComboBox(parent=self)
         self.target_combo.setObjectName("vitalityDestination")
         self.target_combo.setAccessibleName(_tr("体力目的地", "Gauntlet"))
-        self.target_combo.addItem(_tr("关闭", "Off"), "Off")
+        self.target_combo.addItem(_tr("关闭（使用中文客户端设置）", "Choose a gauntlet"), "Off")
         for category, names in GAUNTLET_CATEGORIES.items():
             for name in names:
                 self.target_combo.addItem(f"{category} · {name}", name)
@@ -51,8 +51,8 @@ class DailyVitalityOptions(QWidget):
 
         form.addRow("", Label(
             _tr("仅限英文客户端。关闭只读预览后会真实消耗体力，每日最多 150，不会补充体力。",
-                "English client only. With Read-only preview off this spends Vitality, "
-                "up to the 150 daily goal, and never refills it."),
+                "Spends Vitality up to the 150 daily goal and never refills it. "
+                "Auto Training switched off: no Vitality is spent."),
             "secondary", self, word_wrap=True))
         self.reload()
 

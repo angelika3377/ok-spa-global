@@ -3,7 +3,7 @@ import time
 
 from ok import Logger
 
-from src.estate import (ESTATE, INCOME, EstateAction, EstateRun)
+from src.estate import (ESTATE, INCOME, UNKNOWN, EstateAction, EstateRun)
 from src.estate_guard import DEFAULT_PATH, EstateGuard
 from src.estate_reader import REF_HEIGHT, REF_WIDTH, EstateReader
 from src.diagnostic_log import record_diagnostic
@@ -99,9 +99,26 @@ class AutoEstateTask(ForegroundGuard, MyBaseTask):
             run.notes.append(f"Receipt verified, but the guard file could not be updated "
                              f"({type(error).__name__}); delete {self._guard.path} after checking.")
 
+    def _wait_released(self, timeout):
+        """Let the player release a held button; the frame is rechecked afterwards."""
+        deadline = self._now() + timeout
+        while (self._input_guard_check().code == "user_busy"
+               and not self.exit_is_set() and self._now() < deadline):
+            self.sleep(0.1)
+
     def _execute(self, action, run):
         """Recheck the action on a brand-new frame, then (and only then) input."""
+        self._wait_released(run.step_timeout)
         fresh = self._observe()
+        # One unreadable frame (the panel is animated) is not another page. Look
+        # again; a recognized different page still stops without input.
+        retry_until = self._now() + min(5.0, run.step_timeout)
+        while (fresh.view.page == UNKNOWN and fresh.reason not in FATAL_READER_REASONS
+               and not fresh.reason.startswith("reader_error")
+               and not self.exit_is_set() and self._now() < retry_until):
+            record_diagnostic(self, "estate_recheck", reason=fresh.reason)
+            self.sleep(0.15)
+            fresh = self._observe()
         if fresh.reason in FATAL_READER_REASONS or fresh.reason.startswith("reader_error"):
             run.abort("reader_error", f"Could not recheck the click on a fresh frame ({fresh.reason}); "
                       "no input was sent.")

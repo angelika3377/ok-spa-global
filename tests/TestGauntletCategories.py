@@ -86,10 +86,11 @@ class TestMapButtons(unittest.TestCase):
 class TestGauntletNavigation(unittest.TestCase):
     def test_after_go_waits_for_the_prompt_and_released_keys(self):
         runner, session = self.runner([])
-        runner.reader.gauntlet_state.side_effect = [None, "approach"] + ["interact"] * 4
-        session.input_ready.side_effect = [(False, "busy", "W")] * 2 + [(True, "", "")] * 2
+        runner.reader.gauntlet_state.side_effect = [None, "approach"] + ["interact"] * 2
+        free, busy = (True, "", ""), (False, "user_busy", "Shift")
+        session.input_ready.side_effect = [free] * 2 + [busy] * 2 + [free] * 4
         runner._await_player_at_gauntlet("Hero's Path")
-        self.assertEqual(runner.reader.gauntlet_state.call_count, 6)
+        self.assertEqual(runner.reader.gauntlet_state.call_count, 4)
         session.press.assert_not_called()
         session.step_forward.assert_not_called()
 

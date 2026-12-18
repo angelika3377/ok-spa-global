@@ -42,7 +42,7 @@ def _step_text(step_id: str) -> tuple[str, str, str, str]:
             "城中漫游奖励",
             "领取已完成任务和 20–100 活跃度的免费奖励。",
             "Roam rewards",
-            "Claim completed-task rewards and the free 20–100 activity tiers.",
+            "Claim completed-task rewards and the free 20–100 activity tiers. Never spends Vitality.",
         ),
         "pass": (
             "侦探行令 · 纪事与行录",
@@ -72,7 +72,7 @@ def _step_text(step_id: str) -> tuple[str, str, str, str]:
             "自动历练",
             "选择副本、模式与倍率后执行；会真实消耗体力并按计划领取奖励，只读预览开启时跳过。",
             "Auto Training",
-            "Run the selected dungeon, mode and multiplier; spends stamina and claims rewards. Skipped in read-only preview.",
+            "Travel to the gauntlet chosen below, fight and claim its rewards with Vitality. Skipped in read-only preview.",
         ),
     }[step_id]
 

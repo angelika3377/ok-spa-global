@@ -295,6 +295,11 @@ class DailyTasksPage(CustomTab):
             return False
         return config_has_changes(task.config, task.default_config, list(_PLAN_KEYS))
 
+    @staticmethod
+    def _chinese_training() -> bool:
+        """Offer the Simplified Chinese client's dungeon settings in that language only."""
+        return bool(_tr("zh", ""))
+
     def _training_selection_missing(self, task) -> bool:
         """Whether a real (non-preview) run would try training without a dungeon."""
         if task is None or self._plan is None:
@@ -303,7 +308,8 @@ class DailyTasksPage(CustomTab):
         return bool(
             not config.get("Read Only (No Claim)", True)
             and config.get("Run Auto Training", False)
-            and training_options.selected(config) is None
+            and config.get("Vitality Destination", "Off") == "Off"
+            and (not self._chinese_training() or training_options.selected(config) is None)
         )
 
     def _selected_step(self, task=None):
@@ -427,7 +433,7 @@ class DailyTasksPage(CustomTab):
         elif self._training_selection_missing(task):
             run_tip = _tr(
                 "已启用自动历练，但还没选好副本。请选择副本分类和具体副本。",
-                "Auto Training is on but no dungeon is ready. Choose a category and dungeon.",
+                "Auto Training is on but no gauntlet is chosen. Click Auto Training and choose one.",
             )
         else:
             run_tip = _tr("按当前顺序运行已启用的步骤。",
@@ -454,8 +460,9 @@ class DailyTasksPage(CustomTab):
 
     def _refresh_detail(self, task) -> None:
         selected = self._selected_step(task)
-        self.training_panel.setVisible(selected is not None and selected.id == "training")
-        self.vitality_panel.setVisible(selected is not None and selected.id == "roam")
+        training = selected is not None and selected.id == "training"
+        self.training_panel.setVisible(training and self._chinese_training())
+        self.vitality_panel.setVisible(training)
         self.overview_row.set_selected(selected is None)
         if selected is None:
             self.detail_title.setText(_tr("日常任务", "Daily Tasks"))

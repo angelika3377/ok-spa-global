@@ -194,6 +194,12 @@ class EstateReader:
                 keys = ((722, "alt"), (889, "f1"), (946, "f2"), (1002, "f3"), (1226, "esc"))
                 if all(english_tile(bar, (x-20, 54, x+20, 86)) == key for x, key in keys):
                     return EstateReading(EstateView(HOME))
+            # The English HUD lists its controls bottom right; menus do not.
+            controls = {re.sub("[^a-z]", "", name.casefold())
+                        for name in self._names(self._scan(image, 1680, 735, 1905, 1065))}
+            if len(controls & {"grab", "inspect", "summon", "mount", "jump", "dash",
+                               "walk", "function", "wheel"}) >= 3:
+                return EstateReading(EstateView(HOME))
             return EstateReading(EstateView(), reason="page_unrecognized")
 
         if "城中动向" in title:

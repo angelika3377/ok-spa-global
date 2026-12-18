@@ -51,6 +51,10 @@ _KEYCAPS = {
 _KEYCAP_MATCH = .80
 
 
+_ENGLISH_CONTROLS = {"grab", "inspect", "summon", "mount", "jump", "dash", "walk",
+                     "function", "wheel"}
+
+
 def _letters(text):
     return re.sub("[^a-z]", "", text.casefold())
 
@@ -219,7 +223,15 @@ class RewardsReader:
         return ""
 
     def world(self, g):
-        return all(self.tpl.world_key(g, key) for key in _KEYCAPS)
+        return (all(self.tpl.world_key(g, key) for key in _KEYCAPS)
+                or self._english_world(g))
+
+    def _english_world(self, g):
+        """The English HUD lists its controls bottom right; no menu or fight does."""
+        if self.task is None:
+            return False
+        found = {_letters(s) for s, _, _ in self.words(g, 1120, 490, 1270, 710, .7, 3)}
+        return len(found & _ENGLISH_CONTROLS) >= 3
 
     def is_menu(self, g):
         return (self.tpl.visible(g, "menu_pass") or self.tpl.visible(g, "menu_plan")

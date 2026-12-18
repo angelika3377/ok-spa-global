@@ -200,12 +200,32 @@ class TestAutoEstateUserBusy(unittest.TestCase):
         run.pending = INCOME
         task._observe = lambda: SimpleNamespace(view=ready, buttons={INCOME: (371, 120)}, reason="")
         task._input_guard_check = lambda: GuardDecision.deny("user_busy", "The user is holding Shift; no synthetic input was sent.")
+        clock = [0.0]
+        task._now = lambda: clock[0]
+        task.sleep = lambda seconds: clock.__setitem__(0, clock[0] + seconds)
         action = EstateAction("click", INCOME, (370, 116), ESTATE)
         self.assertFalse(task._execute(action, run))
         self.assertEqual(run.outcome, "input_guard")
         self.assertIn("Shift", " ".join(run.notes))
         self.assertIsNone(task._guard.pending())
         task.click_relative.assert_not_called()
+
+    def test_released_button_is_followed_by_a_fresh_read_and_the_click(self):
+        from tests.TestAutoEstateTask import reading
+        from src.estate import EstateRun
+        task, ready = self.make_task()
+        run = EstateRun(0, step_timeout=10)
+        run.before = ready
+        run.pending = INCOME
+        events = []
+        answers = [GuardDecision.deny("user_busy", "held")] * 3
+        task._input_guard_check = lambda: (
+            events.append("held") or answers.pop() if answers else GuardDecision.allow())
+        task._observe = lambda: events.append("read") or reading(ready, {INCOME: (371, 120)})
+        action = EstateAction("click", INCOME, (370, 116), ESTATE)
+        self.assertTrue(task._execute(action, run))
+        self.assertEqual(events, ["held"] * 3 + ["read"])
+        task.click_relative.assert_called_once()
 
     def test_stopped_or_background_maps_to_its_own_outcome(self):
         from tests.TestAutoEstateTask import reading

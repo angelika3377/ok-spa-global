@@ -1381,9 +1381,10 @@ msgid "Battle Timeout (s)"
 msgstr "战斗超时（秒）"
 
 msgid ""
-"English client: Detective's Gauntlet to train from the City Roaming step "
-"(Fast Travel, Start Gauntlet). Requires Claim Roam Rewards. Off skips it."
-msgstr "英文客户端：在城中漫游步骤中前往的侦探历练（快速旅行、开始挑战）。需要开启领取城中漫游奖励。选择关闭则跳过。"
+"English client: Detective's Gauntlet that the Auto Training step runs (Fast "
+"Travel or Go, Start Gauntlet). Off uses the Simplified Chinese client "
+"settings instead."
+msgstr "英文客户端：自动历练步骤前往的侦探历练（快速旅行或前往、开始挑战）。选择关闭则使用简体中文客户端的设置。"
 
 msgid ""
 "Preview stops before entry. Auto spends 60 or 30 per claim. x1 spends 30. "

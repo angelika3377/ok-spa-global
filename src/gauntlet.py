@@ -1,5 +1,7 @@
 """English gauntlet OCR, 1280x720. Unknown states never authorize input."""
 import re
+
+import cv2
 import numpy as np
 
 
@@ -33,6 +35,44 @@ def reward_prompt(reader, img):
         return True if text(reader, img, (608,351,662,397)) == "f" else None
 
 
+def reward_marker(reader, raw):
+    """Horizontal offset (1920 px wide) of the visible reward crest, or None.
+
+    The crest without a distance below it means the reward is behind the
+    character, so it never gives a direction.
+    """
+    from src.activity_nav import load_templates
+    from src.training_flow import _reward_distance_visible, normalize_frame
+    frame = normalize_frame(raw)
+    left, top = 50, 100
+    region = frame[top:700, left:1870]
+    templates = load_templates()
+    peaks = []
+    for key in ("training_reward_side", "training_mark_close", "training_mark"):
+        template = templates[key][:, :, :3]
+        height, width = template.shape[:2]
+        scores = np.nan_to_num(cv2.matchTemplate(region, template, cv2.TM_CCOEFF_NORMED))
+        scores[:260-top, :340-left] = 0  # Minimap.
+        for _ in range(3):
+            _, score, _, (x, y) = cv2.minMaxLoc(scores)
+            if score < .5:
+                break
+            peaks.append((score, left + x + width // 2, top + y + height // 2))
+            scores[max(0, y-height):y+height, max(0, x-width):x+width] = 0
+    checked = []
+    for score, x, y in sorted(peaks, reverse=True):
+        if any(abs(x-a) < 30 and abs(y-b) < 30 for a, b in checked):
+            continue
+        checked.append((x, y))
+        if score >= .70 and _reward_distance_visible(frame, x, y):
+            return x - 960
+        label = frame[y+14:y+52, max(0, x-60):x+60]
+        words = reader.words(label, 0, 0, label.shape[1], label.shape[0], .6, 3)
+        if re.fullmatch(r"\d{1,3}m", "".join(w[0] for w in sorted(words, key=lambda w: w[1])).casefold()):
+            return x - 960
+    return None
+
+
 def dialog(reader, img):
     if not text(reader, img, (305,164,730,277)).startswith("claimrewards"):
         return None
@@ -46,8 +86,9 @@ def dialog(reader, img):
     selected = []
     for mult,y in ((1,318),(2,408)):
         line = text(reader, img, (389,y-28,757,y+28))
-        if not re.fullmatch(fr"x{mult}\W{{0,2}}spend[.]?x{30*mult}" +
-                            (r"toobtainrewards\.?" if mult==1 else r"for2.?rewards\.?"), line):
+        # The "x1" badge, the arrow and the Vitality icon around the words can
+        # be missing or read as stray characters ("x1 D Spend"). The price may not.
+        if not re.search(r"spend\D{0,3}30toobtain" if mult==1 else r"spend\D{0,3}60for2", line):
             return None
         # The chosen radio has a bright centre dot (about 160); an empty one is
         # about 18. Anything in between is unknown and never authorizes a claim.

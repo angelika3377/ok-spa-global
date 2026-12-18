@@ -408,7 +408,9 @@ class TestRewardsRunner(unittest.TestCase):
         reader = Mock()
         reader.menu_point.side_effect = [None] * 5 + [(977, 322)]
         reader.is_menu.return_value = False
-        runner = DailyRewardsRunner(Mock(), reader=reader)
+        session = Mock()
+        session.input_ready.return_value = (True, "", "")
+        runner = DailyRewardsRunner(session, reader=reader)
         runner._capture = Mock(return_value=np.zeros((720, 1280, 3), dtype=np.uint8))
         runner._is_world = Mock(return_value=True)
         runner._press, runner._wait, runner._click = Mock(), Mock(), Mock()
