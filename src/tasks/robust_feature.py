@@ -18,6 +18,10 @@ class RobustFeatureMixin:
     inline templates or match methods keep their original behaviour.
     """
 
+    # feature name -> (x, y, to_x, to_y), relative to the frame.  Limits only
+    # the slow robust retry; the ordinary lookup keeps its own search area.
+    ROBUST_REGIONS = {}
+
     def find_feature(
         self,
         feature_name=None,
@@ -124,6 +128,13 @@ class RobustFeatureMixin:
             search_y1 = max(0, round(feature.y - y_offset))
             search_x2 = min(feature_set.width, round(feature.x + feature.width + x_offset))
             search_y2 = min(feature_set.height, round(feature.y + feature.height + y_offset))
+        region = self.ROBUST_REGIONS.get(feature_name)
+        if region is not None:
+            frame_height, frame_width = image.shape[:2]
+            search_x1 = max(search_x1, round(region[0] * frame_width))
+            search_y1 = max(search_y1, round(region[1] * frame_height))
+            search_x2 = min(search_x2, round(region[2] * frame_width))
+            search_y2 = min(search_y2, round(region[3] * frame_height))
         search_x1 = max(0, min(int(search_x1), image.shape[1]))
         search_y1 = max(0, min(int(search_y1), image.shape[0]))
         search_x2 = max(search_x1, min(int(search_x2), image.shape[1]))

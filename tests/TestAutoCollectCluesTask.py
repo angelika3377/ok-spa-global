@@ -7,6 +7,7 @@ from ok import Box
 from ok.core.translation import get_translations
 from ok.feature.FeatureSet import FeatureSet
 
+from src.combat_input import COMBAT_ACTIVE_SECONDS, combat_input
 from src.tasks.AutoCollectCluesTask import (
     CLUE_CORE_TEMPLATE,
     CLUE_INTERFACE_TEMPLATE,
@@ -63,6 +64,30 @@ class TestAutoCollectCluesTask(unittest.TestCase):
     END_OBSERVATION_TWO_BUTTON_GEOMETRY = (1578, 959, 298, 59)
     SEARCH_PROMPT_GEOMETRY = (1726, 974, 160, 67)
     CLUE_CORE_GEOMETRY = (659, 783, 60, 32)
+
+    def setUp(self):
+        # Another test may have just seen a combat HUD.
+        combat_input._last_combat_at = None
+
+    def test_fight_skips_the_slow_search_until_it_is_over(self):
+        task = self.make_task()
+        with patch("src.combat_input.time.monotonic", return_value=100.0):
+            combat_input.mark_combat()
+            self.assertFalse(task.run())
+        task.find_one.assert_not_called()
+        task.find_feature.assert_not_called()
+        with patch("src.combat_input.time.monotonic",
+                   return_value=100.0 + COMBAT_ACTIVE_SECONDS):
+            task.run()
+        task.find_one.assert_called()
+
+    def test_title_region_contains_the_real_title(self):
+        x, y, to_x, to_y = AutoCollectCluesTask.ROBUST_REGIONS[CLUE_INTERFACE_TEMPLATE]
+        left, top, width, height = self.NATIVE_GEOMETRY[CLUE_INTERFACE_TEMPLATE]
+        self.assertLess(x * 1920, left - 200)
+        self.assertLess(y * 1080, top - 100)
+        self.assertGreater(to_x * 1920, left + width + 200)
+        self.assertGreater(to_y * 1080, top + height + 100)
 
     def make_task(self):
         task = AutoCollectCluesTask(Mock(), None)

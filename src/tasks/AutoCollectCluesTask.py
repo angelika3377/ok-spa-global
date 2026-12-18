@@ -2,6 +2,7 @@ import math
 import time
 
 from ok import Logger
+from src.combat_input import combat_input
 from src.diagnostic_log import record_diagnostic
 from src.task_diagnostics import describe_box, record_poll
 from src.tasks.GameTriggerTask import GameTriggerTask
@@ -90,6 +91,10 @@ def deduplicate_clue_boxes(candidates, frame_width, frame_height):
 
 class AutoCollectCluesTask(ForegroundGuard, GameTriggerTask):
     """Trigger task: collect every clue visible on the clue-collection screen."""
+
+    # The title is always in the upper right.  Its scale-tolerant retry over the
+    # whole frame took 0.6-0.9 s and held up the dodge / resolve prompts.
+    ROBUST_REGIONS = {CLUE_INTERFACE_TEMPLATE: (0.5, 0.0, 1.0, 0.35)}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -192,6 +197,9 @@ class AutoCollectCluesTask(ForegroundGuard, GameTriggerTask):
         # 只在前台输入：后台游戏等待用户呼出窗口，避免抢焦点或误点。
         if not self._is_foreground():
             record_poll(self, "not_foreground")
+            return False
+        if combat_input.in_combat():
+            record_poll(self, "in_combat")
             return False
 
         frame = self.executor.frame
