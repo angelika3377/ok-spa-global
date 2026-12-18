@@ -14,7 +14,7 @@ ok-spa turns repetitive in-game actions into tasks you can start, pause, and sto
 
 ## Task guides
 
-- [Daily Automation](daily.md): runs the integrated daily modules: ordinary City Estate income, plus the free rewards on 城中漫游, 侦探行令, and 阶段计划.
+- [Daily Tasks and Auto Training](daily.md): run seven independently switchable steps in your chosen order from the **Daily Tasks** sidebar page: ordinary City Estate income, the free rewards on 城中漫游, 侦探行令, and 阶段计划, and Auto Training (off by default). Training on this page actually runs only after you choose a dungeon and turn its read-only preview off. The separate **Auto Training** manual entry and its own settings are retained for running a selected dungeon on its own; it is experimental and actually spends stamina and claims rewards.
 - [City Estate Income](estate.md): reads the forecast, balance, and cooldown of ordinary income. Preview is the default; claiming is optional.
 - [Coffee Workshop](coffee.md): automates service, drink preparation, and minigames in Daily, Fast, or Peak mode.
 - [Redvine Card Game](cardgame.md): reads your hand and handles plays, discards, in-game shop trades, and settlement. Reward claiming is off by default.
@@ -31,7 +31,7 @@ ok-spa turns repetitive in-game actions into tasks you can start, pause, and sto
 | Operating system | Windows 10 / 11 |
 | Game language | Simplified Chinese |
 | Aspect ratio | Primarily 16:9, with a client resolution of at least 1280×720 |
-| Visibility | Keep the game window visible and in the foreground; current task recognition is calibrated mainly for 16:9 |
+| Operation | Uses real foreground mouse and keyboard input by default. Keep the game in the foreground while tasks run and its window displayed normally. Recognition is calibrated mainly for 16:9 |
 | Data | Settings, task progress, and diagnostic screenshots stay in local folders under the app directory |
 
 ## Before you start

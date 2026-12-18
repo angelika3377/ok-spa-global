@@ -15,19 +15,37 @@ from ok import Logger
 logger = Logger.get_logger(__name__)
 
 
-def send_lock_click(button="middle", hold_seconds=0.045):
-    """Send the configured target-lock click through the desktop input backend.
+def send_lock_click(button="middle", hold_seconds=0.045, interaction=None):
+    """Send the configured target-lock click through the selected input backend.
 
     The lock action is deliberately independent of ok-script's selectable
     foreground backend: PyDirect only exposes left/right buttons and maps a
-    middle-button request to right.  Pynput sends the real mouse button event
-    needed by simplified combat.
+    middle-button request to right.  Pynput sends the real mouse button event;
+    PostMessage posts the button-down/up to the game window without focus.
     """
-    from pynput.mouse import Button, Controller
+    from src.input_guard import is_background_interaction
 
     name = str(button).strip().lower()
     if name not in ("left", "middle", "right"):
         raise ValueError(f"unsupported lock button: {button!r}")
+    if is_background_interaction(interaction):
+        # PostMessage 的 Down 复用上次鼠标位置，先移到画面中央确保有有效坐标。
+        # 真实 ok-script 交互对象把画面尺寸放在 capture 上；width/height 是
+        # 供轻量测试替身直接声明尺寸的兼容路径。
+        capture = getattr(interaction, "capture", None)
+        width = int(getattr(capture, "width", 0) or getattr(interaction, "width", 0) or 0)
+        height = int(getattr(capture, "height", 0) or getattr(interaction, "height", 0) or 0)
+        if width > 0 and height > 0:
+            interaction.move(width // 2, height // 2)
+        interaction.mouse_down(key=name)
+        try:
+            time.sleep(float(hold_seconds))
+        finally:
+            interaction.mouse_up(key=name)
+        return
+
+    from pynput.mouse import Button, Controller
+
     mouse_button = getattr(Button, name)
     mouse = Controller()
     pressed = False
@@ -51,6 +69,8 @@ class CombatInputCoordinator:
         self._lock = RLock()
         self._attacker = None
         self._suspended_attacker = None
+        self._exclusive_owner = None
+        self._exclusive_depth = 0
         self._response_depth = 0
 
     def bind_attacker(self, task):
@@ -67,6 +87,52 @@ class CombatInputCoordinator:
     def is_prompt_response_active(self):
         with self._lock:
             return self._response_depth > 0
+
+    def can_drive(self, owner):
+        """Return whether ``owner`` may send combat input right now.
+
+        A one-shot training run takes exclusive ownership of the simplified
+        combat for the duration of its fight.  Trigger tasks must then yield
+        instead of adding a second attacker (or a second target-lock click).
+        Outside such a run every task may drive as before.
+        """
+        with self._lock:
+            return self._exclusive_owner in (None, owner)
+
+    @contextmanager
+    def exclusive_input(self, owner):
+        """Temporarily make ``owner`` the only combat input driver.
+
+        The lock is not held while the fight runs: it is used only to change
+        ownership and suspend an already-held trigger attack.  Otherwise the
+        trigger loop would block on ``guard()`` and could not observe that it
+        is supposed to yield.  Re-entering from the same owner is harmless.
+        """
+        with self._lock:
+            current = self._exclusive_owner
+            if current is not None and current is not owner:
+                raise RuntimeError("另一个战斗流程正在使用自动战斗输入")
+            first = current is None
+            if first:
+                self._exclusive_owner = owner
+            self._exclusive_depth += 1
+            if first:
+                attacker = self._attacker
+                if attacker is not None and attacker is not owner:
+                    try:
+                        # The trigger starts again from a fresh frame after the
+                        # one-shot fight; do not resume its old hold here.
+                        attacker.suspend_attack_for_prompt()
+                    except Exception:
+                        logger.exception("failed to suspend trigger attack for training")
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._exclusive_depth = max(0, self._exclusive_depth - 1)
+                if self._exclusive_depth == 0:
+                    if self._exclusive_owner is owner:
+                        self._exclusive_owner = None
 
     @contextmanager
     def guard(self):

@@ -11,13 +11,15 @@ import importlib
 import os
 from typing import Callable
 
-from PySide6.QtCore import QCoreApplication, QLocale, QTranslator
-from PySide6.QtWidgets import QHBoxLayout, QLineEdit
+from PySide6.QtCore import QCoreApplication, QLocale, QPoint, QTranslator
+from PySide6.QtGui import QAction
+from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QMenu, QSizePolicy, QWidget
 
 from ok.ui.qt.common.config import cfg
 from ok.ui.qt.kit.buttons import Button
 from ok.ui.qt.kit.dialogs import Dialog, confirm
 from ok.ui.qt.kit.feedback import show_toast
+from ok.ui.qt.kit.icons import icon as kit_icon
 from ok.ui.qt.kit.inputs import ComboBox
 from ok.ui.qt.kit.labels import Label
 from ok.ui.qt.tasks.TemplateTab import TemplateTab
@@ -47,6 +49,13 @@ _ZH_CN = {
     "Delete Group": "删除分组",
     "Assign Selected": "移动所选",
     "Move the selected template to a group": "将所选模板移动到分组",
+    "Manage groups": "管理分组",
+    "Clear filters": "清除筛选",
+    "No matching templates": "没有匹配的模板",
+    "Try a different search, or clear the filters.": "请尝试其他搜索条件，或清除筛选。",
+    "No ungrouped templates": "没有未分组的模板",
+    "All templates are already in a group. Clear the filter to see them all.": "所有模板都已归入分组，清除筛选即可查看全部。",
+    "Choose another group, or clear the filter to see all templates.": "请选择其他分组，或清除筛选查看全部模板。",
     "All groups": "全部分组",
     "No templates in this group": "该分组暂无模板",
     "No templates yet": "暂无模板",
@@ -79,6 +88,9 @@ _GROUP_ERROR_TEMPLATES = {
 }
 
 _GROUP_UI_CONTEXTS = frozenset({"GroupedTemplateTab", "_GroupNameDialog", "_MoveToGroupDialog"})
+# Group values are user text, so the "Ungrouped" filter cannot use a name that
+# a group is allowed to have. NUL is rejected by validate_group_name().
+_UNGROUPED_FILTER = "\x00ungrouped"
 
 
 def _uses_simplified_chinese(locale: QLocale) -> bool:
@@ -195,6 +207,8 @@ class GroupedTemplateTab(TemplateTab):
         self._group_book = TemplateGroupBook(groups_path_for_coco(self._coco_path()))
         self._group_filter: str | None = None
         self._group_bar_ready = False
+        self._toolbar_ready = False
+        self._toolbar_compact = False
         super().__init__(*args, **kwargs)
 
     @staticmethod
@@ -206,65 +220,180 @@ class GroupedTemplateTab(TemplateTab):
     # -- toolbar ---------------------------------------------------------
     def init_ui(self):
         super().init_ui()
-        self._group_bar = QHBoxLayout()
-        self._group_bar.setSpacing(8)
-        self._group_bar.addWidget(Label(self.tr("Group"), "secondary", self))
+        # Keep the title, group filter and template actions on one toolbar.
+        # The group-management verbs used to be a second full-width row, which
+        # made the page header much taller than the content needed. Their icons
+        # are secondary controls now; every one keeps a tooltip and an
+        # accessible name for discoverability.
+        self._group_tools = QWidget(self)
+        self._group_tools.setObjectName("templateGroupTools")
+        self._group_bar = QHBoxLayout(self._group_tools)
+        self._group_bar.setContentsMargins(0, 0, 0, 0)
+        self._group_bar.setSpacing(4)
+        self.group_label = Label(self.tr("Group"), "secondary", self._group_tools)
+        self._group_bar.addWidget(self.group_label)
 
-        self.group_combo = ComboBox(parent=self)
-        self.group_combo.setMinimumWidth(190)
+        self.group_combo = ComboBox(parent=self._group_tools)
+        self.group_combo.setMinimumWidth(104)
+        self.group_combo.setMaximumWidth(160)
+        self.group_combo.setAccessibleName(self.tr("Group"))
         self.group_combo.setToolTip(self.tr("Filter templates by group"))
         self.group_combo.currentIndexChanged.connect(self._on_group_changed)
         self._group_bar.addWidget(self.group_combo)
 
-        self.new_group_btn = Button(self.tr("New Group"), variant="secondary", parent=self)
-        self.new_group_btn.clicked.connect(self._create_group)
-        self._group_bar.addWidget(self.new_group_btn)
+        # Group creation/rename/delete are low-frequency verbs. Keep one
+        # labelled entry point instead of four cryptic icon-only buttons.
+        self.manage_groups_btn = Button(
+            icon="layers", variant="subtle", size="small", parent=self._group_tools
+        )
+        self.manage_groups_btn.setToolTip(self.tr("Manage groups"))
+        self.manage_groups_btn.setAccessibleName(self.tr("Manage groups"))
+        self.manage_groups_menu = QMenu(self.manage_groups_btn)
+        self.new_group_action = QAction(kit_icon("plus"), self.tr("New Group"), self)
+        self.new_group_action.triggered.connect(self._create_group)
+        self.rename_group_action = QAction(kit_icon("pen"), self.tr("Rename Group"), self)
+        self.rename_group_action.triggered.connect(self._rename_group)
+        self.delete_group_action = QAction(kit_icon("trash"), self.tr("Delete Group"), self)
+        self.delete_group_action.triggered.connect(self._delete_group)
+        self.manage_groups_menu.addAction(self.new_group_action)
+        self.manage_groups_menu.addSeparator()
+        self.manage_groups_menu.addAction(self.rename_group_action)
+        self.manage_groups_menu.addAction(self.delete_group_action)
+        self.manage_groups_btn.clicked.connect(self._open_group_menu)
+        self._group_bar.addWidget(self.manage_groups_btn)
 
-        self.rename_group_btn = Button(self.tr("Rename"), variant="subtle", parent=self)
-        self.rename_group_btn.clicked.connect(self._rename_group)
-        self._group_bar.addWidget(self.rename_group_btn)
-
-        self.delete_group_btn = Button(self.tr("Delete Group"), variant="subtle", parent=self)
-        self.delete_group_btn.clicked.connect(self._delete_group)
-        self._group_bar.addWidget(self.delete_group_btn)
-
-        self.assign_group_btn = Button(self.tr("Assign Selected"), variant="secondary", parent=self)
-        self.assign_group_btn.setToolTip(self.tr("Move the selected template to a group"))
+        self.assign_group_btn = Button(
+            self.tr("Assign Selected"), "folder", "secondary", "small", parent=self._group_tools
+        )
+        self.assign_group_btn.setToolTip(self.tr("Assign Selected") + " — " + self.tr("Move the selected template to a group"))
+        self.assign_group_btn.setAccessibleName(self.tr("Assign Selected"))
         self.assign_group_btn.clicked.connect(self._assign_selected)
         self._group_bar.addWidget(self.assign_group_btn)
-        self._group_bar.addStretch(1)
 
-        # Place groups directly below the title/search/actions toolbar.
-        self.layout().insertLayout(1, self._group_bar)
+        # Upstream toolbar item 0 is [title + count, stretch, search, actions].
+        # Put the compact group tools between the title and the stretch so the
+        # search box can contract as the content area narrows.
+        toolbar = self._template_toolbar = self.layout().itemAt(0).layout()
+        toolbar.insertWidget(1, self._group_tools)
+        title_layout = toolbar.itemAt(0).layout()
+        self._template_title_widgets = [
+            title_layout.itemAt(i).widget()
+            for i in range(title_layout.count())
+            if title_layout.itemAt(i).widget() is not None
+        ]
+        self._compact_label_buttons = [
+            (button, button.text(), button.toolTip())
+            for button in (self.delete_btn, self.markup_btn, self.save_btn, self.screenshot_btn)
+        ]
+        self.search_box.setMinimumWidth(100)
+        self.search_box.setMaximumWidth(220)
+        self.search_box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+        self._empty_hint_label = next(
+            label
+            for label in self.empty_widget.findChildren(Label)
+            if label is not self.empty_label
+        )
+        self._empty_guidance = self._empty_hint_label.text()
+        self.clear_filters_btn = Button(
+            self.tr("Clear filters"), "x", "secondary", "small"
+        )
+        self.clear_filters_btn.clicked.connect(self.clear_filters)
+        self.empty_widget.layout().addWidget(
+            self.clear_filters_btn, alignment=self.empty_widget.layout().alignment()
+        )
+        self.clear_filters_btn.hide()
+
         self._group_bar_ready = True
+        self._toolbar_ready = True
         self._refresh_group_controls()
         self._update_selection_buttons()
+        self._sync_template_toolbar_compact()
+
+    def _open_group_menu(self):
+        self.manage_groups_menu.exec(
+            self.manage_groups_btn.mapToGlobal(
+                QPoint(0, self.manage_groups_btn.height())
+            )
+        )
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self._toolbar_ready:
+            self._sync_template_toolbar_compact()
+
+    def _sync_template_toolbar_compact(self, *_args):
+        """Make secondary toolbar actions yield room before anything clips.
+
+        The group filter and the explicit Move action keep their labels. The
+        secondary verbs become icon-only with tooltips, then the decorative
+        row title yields to the navigation label and the lowest-frequency
+        management/save actions step out on very narrow windows.
+        """
+        if not self._toolbar_ready:
+            return
+        width = self.width()
+        compact = width < 900
+        self._toolbar_compact = compact
+        self.group_label.setVisible(not compact)
+        for button, text, tooltip in self._compact_label_buttons:
+            button.setText("" if compact else text)
+            button.setToolTip(tooltip or text)
+            button.setAccessibleName(text)
+            button.updateGeometry()
+        for widget in self._template_title_widgets:
+            widget.setVisible(not compact or width >= 760)
+        self.manage_groups_btn.setVisible(width >= 600)
+        self.save_btn.setVisible(width >= 600)
+        self.group_combo.setMinimumWidth(104 if compact else 136)
+        self.group_combo.setMaximumWidth(140 if compact else 190)
+        self.search_box.setMaximumWidth(180 if compact else 260)
+        self._template_toolbar.invalidate()
+        self._template_toolbar.activate()
+
+    def clear_filters(self):
+        """Leave both the search and the group filter without flashing a card."""
+        self.search_timer.stop()
+        self.search_box.blockSignals(True)
+        self.search_box.clear()
+        self.search_box.blockSignals(False)
+        self._group_filter = None
+        self._refresh_group_controls()
+        self.apply_filter()
 
     def _refresh_group_controls(self):
         if not self._group_bar_ready:
             return
         if self._group_filter not in self._group_book:
-            self._group_filter = None
+            if self._group_filter != _UNGROUPED_FILTER:
+                self._group_filter = None
         self.group_combo.blockSignals(True)
         self.group_combo.clear()
         self.group_combo.addItem(self.tr("All groups"), None)
+        self.group_combo.addItem(self.tr("Ungrouped"), _UNGROUPED_FILTER)
         for group in self._group_book.groups():
             self.group_combo.addItem(group, group)
         index = self.group_combo.findData(self._group_filter)
         self.group_combo.setCurrentIndex(index if index >= 0 else 0)
         self.group_combo.blockSignals(False)
-        has_group = self._group_filter is not None
-        self.rename_group_btn.setEnabled(has_group)
-        self.delete_group_btn.setEnabled(has_group)
+        has_group = self._selected_group() is not None
+        self.rename_group_action.setEnabled(has_group)
+        self.delete_group_action.setEnabled(has_group)
         self._update_group_action_buttons()
+
+    def _selected_group(self) -> str | None:
+        if self._group_filter in (None, _UNGROUPED_FILTER):
+            return None
+        return self._group_filter
 
     def _update_group_action_buttons(self):
         if not self._group_bar_ready:
             return
         editable = not self._grid_loading and self.markup_window is None and not self._capturing
-        self.new_group_btn.setEnabled(editable)
-        self.rename_group_btn.setEnabled(editable and self._group_filter is not None)
-        self.delete_group_btn.setEnabled(editable and self._group_filter is not None)
+        has_group = self._selected_group() is not None
+        self.new_group_action.setEnabled(editable)
+        self.rename_group_action.setEnabled(editable and has_group)
+        self.delete_group_action.setEnabled(editable and has_group)
         self.assign_group_btn.setEnabled(editable and self.selected_image is not None)
 
     def _update_selection_buttons(self):
@@ -277,22 +406,63 @@ class GroupedTemplateTab(TemplateTab):
             return False
         if self._group_filter is None:
             return True
+        if self._group_filter == _UNGROUPED_FILTER:
+            return self._group_book.group_of(image_path) is None
         return self._group_book.group_of(image_path) == self._group_filter
 
     def apply_filter(self):
         super().apply_filter()
-        if self._group_filter is not None and not self._visible_image_paths:
-            self.empty_label.setText(self.tr("No templates in this group"))
-        elif hasattr(self, "empty_label"):
-            self.empty_label.setText(self.tr("No templates yet"))
+        if getattr(self, "_grid_loading", False):
+            return
+        self._refresh_empty_state()
         self._update_group_action_buttons()
+
+    def _refresh_empty_state(self):
+        """Say why the grid is empty and never invite misfiled screenshots."""
+        if not hasattr(self, "clear_filters_btn"):
+            return
+        total = len(self._image_items)
+        visible = len(self._visible_image_paths)
+        has_query = bool(self.search_box.text().strip())
+        has_group = self._group_filter is not None
+        if total == 0:
+            self.empty_label.setText(self.tr("No templates yet"))
+            self._empty_hint_label.setText(self._empty_guidance)
+            self.center_screenshot_btn.show()
+            self.clear_filters_btn.hide()
+        elif visible == 0:
+            self.center_screenshot_btn.hide()
+            self.clear_filters_btn.show()
+            if has_query:
+                self.empty_label.setText(self.tr("No matching templates"))
+                self._empty_hint_label.setText(
+                    self.tr("Try a different search, or clear the filters.")
+                )
+            elif self._group_filter == _UNGROUPED_FILTER:
+                self.empty_label.setText(self.tr("No ungrouped templates"))
+                self._empty_hint_label.setText(
+                    self.tr(
+                        "All templates are already in a group. Clear the filter to see them all."
+                    )
+                )
+            else:
+                self.empty_label.setText(self.tr("No templates in this group"))
+                self._empty_hint_label.setText(
+                    self.tr(
+                        "Choose another group, or clear the filter to see all templates."
+                    )
+                )
+        else:
+            self.center_screenshot_btn.hide()
+            self.clear_filters_btn.hide()
 
     def _on_group_changed(self, _index):
         if not self._group_bar_ready:
             return
         self._group_filter = self.group_combo.currentData()
-        self.rename_group_btn.setEnabled(self._group_filter is not None)
-        self.delete_group_btn.setEnabled(self._group_filter is not None)
+        has_group = self._selected_group() is not None
+        self.rename_group_action.setEnabled(has_group)
+        self.delete_group_action.setEnabled(has_group)
         self.apply_filter()
 
     # -- group actions ---------------------------------------------------
@@ -322,7 +492,7 @@ class GroupedTemplateTab(TemplateTab):
 
     def _rename_group(self):
         old = self._group_filter
-        if old is None:
+        if self._selected_group() is None:
             return
         dialog = _GroupNameDialog(
             self,
@@ -348,7 +518,7 @@ class GroupedTemplateTab(TemplateTab):
 
     def _delete_group(self):
         name = self._group_filter
-        if name is None:
+        if self._selected_group() is None:
             return
         if not confirm(
             self,

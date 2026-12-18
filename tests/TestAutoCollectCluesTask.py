@@ -8,13 +8,23 @@ from ok.core.translation import get_translations
 from ok.feature.FeatureSet import FeatureSet
 
 from src.tasks.AutoCollectCluesTask import (
+    CLUE_CORE_TEMPLATE,
     CLUE_INTERFACE_TEMPLATE,
+    CLUE_SEARCH_TEMPLATES,
     CLUE_TEMPLATES,
     END_OBSERVATION_REARM_SECONDS,
     END_OBSERVATION_SEARCH_X,
     END_OBSERVATION_SEARCH_Y,
     END_OBSERVATION_TEMPLATE,
+    END_OBSERVATION_TEMPLATES,
+    END_OBSERVATION_TWO_BUTTON_TEMPLATE,
     SAME_CLUE_REARM_SECONDS,
+    SEARCH_MOVE_HOLD_SECONDS,
+    SEARCH_MOVE_KEY,
+    SEARCH_MOVE_SETTLE_SECONDS,
+    SEARCH_PROMPT_SEARCH_X,
+    SEARCH_PROMPT_SEARCH_Y,
+    SEARCH_PROMPT_TEMPLATE,
     AutoCollectCluesTask,
     deduplicate_clue_boxes,
 )
@@ -50,23 +60,33 @@ class TestAutoCollectCluesTask(unittest.TestCase):
         CLUE_TEMPLATES[2]: (857, 466, 67, 49),
     }
     END_OBSERVATION_GEOMETRY = (1412, 959, 321, 59)
+    END_OBSERVATION_TWO_BUTTON_GEOMETRY = (1578, 959, 298, 59)
+    SEARCH_PROMPT_GEOMETRY = (1726, 974, 160, 67)
+    CLUE_CORE_GEOMETRY = (659, 783, 60, 32)
 
     def make_task(self):
         task = AutoCollectCluesTask(Mock(), None)
         task.config = dict(task.default_config)
         task.executor.frame = Mock(shape=(1080, 1920, 3))
         task.click_box = Mock()
+        task.send_key = Mock()
         task.info_set = Mock()
         task.log_info = Mock()
         task._is_foreground = lambda: True
         task._test_interface_box = Mock(confidence=0.97)
+        task._test_search_prompt_box = None
         task._test_end_box = None
+        task._test_two_button_end_box = None
         task.find_one = Mock(
             side_effect=lambda name, **kwargs: (
                 task._test_interface_box
                 if name == CLUE_INTERFACE_TEMPLATE
+                else task._test_search_prompt_box
+                if name == SEARCH_PROMPT_TEMPLATE
                 else task._test_end_box
                 if name == END_OBSERVATION_TEMPLATE
+                else task._test_two_button_end_box
+                if name == END_OBSERVATION_TWO_BUTTON_TEMPLATE
                 else None
             )
         )
@@ -90,19 +110,33 @@ class TestAutoCollectCluesTask(unittest.TestCase):
                 to_y=1,
                 limit=0,
             )
-            for name in CLUE_TEMPLATES
+            for name in CLUE_SEARCH_TEMPLATES
         ]
 
     def find_one_calls(self, task, name):
         return [item for item in task.find_one.call_args_list if item.args[0] == name]
 
-    def end_observation_call(self, frame, threshold=0.8):
+    def end_observation_calls(self, frame, threshold=0.8):
+        return [
+            call(
+                template,
+                threshold=threshold,
+                frame=frame,
+                x=END_OBSERVATION_SEARCH_X,
+                y=END_OBSERVATION_SEARCH_Y,
+                to_x=1,
+                to_y=1,
+            )
+            for template in END_OBSERVATION_TEMPLATES
+        ]
+
+    def search_prompt_call(self, frame, threshold=0.8):
         return call(
-            END_OBSERVATION_TEMPLATE,
+            SEARCH_PROMPT_TEMPLATE,
             threshold=threshold,
             frame=frame,
-            x=END_OBSERVATION_SEARCH_X,
-            y=END_OBSERVATION_SEARCH_Y,
+            x=SEARCH_PROMPT_SEARCH_X,
+            y=SEARCH_PROMPT_SEARCH_Y,
             to_x=1,
             to_y=1,
         )
@@ -126,8 +160,8 @@ class TestAutoCollectCluesTask(unittest.TestCase):
         self.assertEqual(tr(task.name), "自动收集线索")
         self.assertEqual(
             tr(task.description),
-            "识别到线索收集界面时自动点击画面中的线索，线索全部消失后点击结束观察，"
-            "仅在游戏窗口处于前台时生效。",
+            "识别到线索收集界面时自动点击画面中的线索；没有可见线索时按住 S 移动镜头继续搜索，"
+            "线索收集完成后点击结束观察，仅在游戏窗口处于前台时生效。",
         )
         for text in (*task.config_description.keys(), *task.config_description.values()):
             self.assertNotEqual(tr(text), text)
@@ -152,7 +186,7 @@ class TestAutoCollectCluesTask(unittest.TestCase):
         self.assertIsNotNone(task.validate_config("Clue Click Interval (s)", "2"))
         self.assertIsNone(task.validate_config("unknown", "ignored"))
 
-    def test_without_interface_only_checks_end_observation_not_clue_markers(self):
+    def test_without_interface_checks_prompt_then_end_without_searching_clue_markers(self):
         task = self.make_task()
         frame = task.executor.frame
         task._test_interface_box = None
@@ -170,24 +204,104 @@ class TestAutoCollectCluesTask(unittest.TestCase):
                     to_x=1,
                     to_y=1,
                 ),
-                self.end_observation_call(frame),
+                self.search_prompt_call(frame),
+                *self.end_observation_calls(frame),
             ],
         )
         task.find_feature.assert_not_called()
         task.click_box.assert_not_called()
+        task.send_key.assert_not_called()
         self.assertEqual(task._last_click_at, 0.0)
         self.assertEqual(task._recent_clicks, [])
 
-    def test_does_not_click_when_interface_has_no_visible_clue(self):
+    def test_interface_without_visible_clue_or_end_button_holds_s_to_keep_searching(self):
         task = self.make_task()
         frame = task.executor.frame
         with patch("src.tasks.AutoCollectCluesTask.time.monotonic", return_value=100.0):
-            self.assertFalse(task.run())
+            self.assertTrue(task.run())
         self.assertEqual(task.find_feature.call_args_list, self.full_frame_calls(task, frame))
         self.assertEqual(
-            self.find_one_calls(task, END_OBSERVATION_TEMPLATE),
-            [self.end_observation_call(frame)],
+            task.find_one.call_args_list,
+            [
+                call(
+                    CLUE_INTERFACE_TEMPLATE,
+                    threshold=0.8,
+                    frame=frame,
+                    x=0,
+                    y=0,
+                    to_x=1,
+                    to_y=1,
+                ),
+                *self.end_observation_calls(frame),
+            ],
         )
+        self.assertEqual(
+            task.send_key.call_args_list,
+            [call(SEARCH_MOVE_KEY, down_time=SEARCH_MOVE_HOLD_SECONDS, after_sleep=SEARCH_MOVE_SETTLE_SECONDS)],
+        )
+        task.click_box.assert_not_called()
+        self.assertEqual(task._last_click_at, 0.0)
+        self.assertEqual(task._recent_clicks, [])
+
+    def test_search_prompt_alone_marks_active_search_and_holds_s(self):
+        task = self.make_task()
+        frame = task.executor.frame
+        task._test_interface_box = None
+        task._test_search_prompt_box = Mock(confidence=0.93)
+        with patch("src.tasks.AutoCollectCluesTask.time.monotonic", return_value=100.0):
+            self.assertTrue(task.run())
+        self.assertEqual(
+            task.find_one.call_args_list,
+            [
+                call(
+                    CLUE_INTERFACE_TEMPLATE,
+                    threshold=0.8,
+                    frame=frame,
+                    x=0,
+                    y=0,
+                    to_x=1,
+                    to_y=1,
+                ),
+                self.search_prompt_call(frame),
+                *self.end_observation_calls(frame),
+            ],
+        )
+        self.assertEqual(task.find_feature.call_args_list, self.full_frame_calls(task, frame))
+        task.send_key.assert_called_once_with(
+            SEARCH_MOVE_KEY,
+            down_time=SEARCH_MOVE_HOLD_SECONDS,
+            after_sleep=SEARCH_MOVE_SETTLE_SECONDS,
+        )
+        task.click_box.assert_not_called()
+
+    def test_search_prompt_alone_still_collects_a_visible_clue(self):
+        task = self.make_task()
+        task._test_interface_box = None
+        task._test_search_prompt_box = Mock(confidence=0.93)
+        clue = Box(500, 300, 105, 81, 0.99, CLUE_TEMPLATES[1])
+        self.set_candidates(task, {CLUE_TEMPLATES[1]: [clue]})
+        with patch("src.tasks.AutoCollectCluesTask.time.monotonic", return_value=100.0):
+            self.assertTrue(task.run())
+        task.click_box.assert_called_once_with(clue, after_sleep=0.1)
+        task.send_key.assert_not_called()
+
+    def test_end_observation_takes_priority_over_search_move(self):
+        task = self.make_task()
+        task._test_interface_box = None
+        task._test_search_prompt_box = Mock(confidence=0.93)
+        end_box = Box(1412, 959, 321, 59, 0.95, END_OBSERVATION_TEMPLATE)
+        task._test_end_box = end_box
+        with patch("src.tasks.AutoCollectCluesTask.time.monotonic", return_value=100.0):
+            self.assertTrue(task.run())
+        task.click_box.assert_called_once_with(end_box, after_sleep=0.1)
+        task.send_key.assert_not_called()
+
+    def test_drops_search_move_when_focus_changes_during_match(self):
+        task = self.make_task()
+        task._is_foreground = Mock(side_effect=[True, False])
+        with patch("src.tasks.AutoCollectCluesTask.time.monotonic", return_value=100.0):
+            self.assertFalse(task.run())
+        task.send_key.assert_not_called()
         task.click_box.assert_not_called()
         self.assertEqual(task._last_click_at, 0.0)
         self.assertEqual(task._recent_clicks, [])
@@ -390,7 +504,7 @@ class TestAutoCollectCluesTask(unittest.TestCase):
         self.assertEqual(task.find_feature.call_count, clue_lookups)
         self.assertEqual(
             self.find_one_calls(task, END_OBSERVATION_TEMPLATE),
-            [self.end_observation_call(frame)],
+            [self.end_observation_calls(frame)[0]],
         )
         self.assertEqual(
             task.click_box.call_args_list,
@@ -410,6 +524,29 @@ class TestAutoCollectCluesTask(unittest.TestCase):
         with patch("src.tasks.AutoCollectCluesTask.time.monotonic", return_value=100.0):
             self.assertTrue(task.run())
         task.click_box.assert_called_once_with(end_box, after_sleep=0.1)
+
+    def test_two_button_completion_clicks_end_observation_with_alternate_template(self):
+        task = self.make_task()
+        frame = task.executor.frame
+        task._test_interface_box = None
+        end_box = Box(
+            1578, 959, 298, 59, 0.99, END_OBSERVATION_TWO_BUTTON_TEMPLATE
+        )
+        task._test_two_button_end_box = end_box
+        with patch("src.tasks.AutoCollectCluesTask.time.monotonic", return_value=100.0):
+            self.assertTrue(task.run())
+        self.assertEqual(
+            self.find_one_calls(task, END_OBSERVATION_TEMPLATE),
+            [self.end_observation_calls(frame)[0]],
+        )
+        self.assertEqual(
+            self.find_one_calls(task, END_OBSERVATION_TWO_BUTTON_TEMPLATE),
+            [self.end_observation_calls(frame)[1]],
+        )
+        task.click_box.assert_called_once_with(end_box, after_sleep=0.1)
+        self.assertEqual(task._last_click_at, 100.0)
+        self.assertEqual(task._last_end_click_at, 100.0)
+        self.assertEqual(task.info_set.call_args.args, ("Last Match", "0.99"))
 
     def test_end_observation_retries_after_rearm_but_never_rapid_clicks(self):
         task = self.make_task()
@@ -493,7 +630,7 @@ class TestAutoCollectCluesTask(unittest.TestCase):
 
     def all_clue_hits(self, feature_set, frame, threshold):
         hits = []
-        for name in CLUE_TEMPLATES:
+        for name in CLUE_SEARCH_TEMPLATES:
             hits.extend(
                 feature_set.find_feature(
                     frame,
@@ -580,7 +717,7 @@ class TestAutoCollectCluesTask(unittest.TestCase):
         for filename in self.NEGATIVE_IMAGES:
             negative = cv2.imread(str(root / "tests" / "images" / filename))
             self.assertIsNotNone(negative)
-            for name in self.NATIVE_GEOMETRY:
+            for name in CLUE_SEARCH_TEMPLATES:
                 boxes = feature_set.find_feature(
                     negative,
                     name,
@@ -592,6 +729,74 @@ class TestAutoCollectCluesTask(unittest.TestCase):
                     limit=1,
                 )
                 self.assertEqual(boxes, [], f"{filename} unexpectedly matched {name}")
+
+    def test_exported_clue_core_template_matches_new_appearance_and_scales(self):
+        root, feature_set = self.make_feature_set()
+        source = cv2.imread(str(root / "ok_templates" / "3.png"))
+        if source is None:
+            self.skipTest("local ok_templates/3.png fixture is unavailable")
+        self.assertIsNotNone(source)
+        self.assertEqual(source.shape[:2], (1080, 1920))
+
+        # 新外观的外围光芒变化较大，但中心白色靶心与旧线索相同，能够独立命中。
+        boxes = feature_set.find_feature(
+            source, CLUE_CORE_TEMPLATE, threshold=0.8,
+            x=0, y=0, to_x=1, to_y=1, limit=1,
+        )
+        self.assertEqual(len(boxes), 1)
+        box = boxes[0]
+        self.assertGreater(box.confidence, 0.99)
+        self.assertEqual((box.x, box.y, box.width, box.height), self.CLUE_CORE_GEOMETRY)
+
+        # 核心模板会随游戏画面缩放，16:9 的支持分辨率都应稳定高于默认阈值。
+        for (width, height), geometry in {
+            (1280, 720): (439, 522, 40, 21),
+            (1600, 900): (549, 652, 50, 27),
+            (2304, 1296): (791, 940, 72, 38),
+            (2560, 1440): (879, 1044, 80, 43),
+        }.items():
+            scaled = cv2.resize(source, (width, height), interpolation=cv2.INTER_AREA)
+            boxes = feature_set.find_feature(
+                scaled, CLUE_CORE_TEMPLATE, threshold=0.8,
+                x=0, y=0, to_x=1, to_y=1, limit=1,
+            )
+            self.assertEqual(len(boxes), 1, f"{width}x{height}")
+            self.assertGreater(boxes[0].confidence, 0.9, f"{width}x{height}")
+            self.assertEqual(
+                (boxes[0].x, boxes[0].y, boxes[0].width, boxes[0].height),
+                geometry,
+                f"{width}x{height}",
+            )
+
+        # 旧画面只有一个或五个线索时，核心模板的命中只是旧模板命中的重复，去重数量不变。
+        original = cv2.imread(str(root / "tests" / "images" / self.CLUE_SOURCE_IMAGE))
+        self.assertIsNotNone(original)
+        unique = deduplicate_clue_boxes(
+            self.all_clue_hits(feature_set, original, 0.8), 1920, 1080
+        )
+        self.assertEqual(len(unique), 3)
+
+        # 已集齐画面、普通界面和寻找线索提示画面都不应误命中核心模板。
+        for filename in (
+            *self.NEGATIVE_IMAGES,
+            "exit_confirm_dialog.png",
+            self.CLUE_COMPLETE_IMAGE,
+        ):
+            negative = cv2.imread(str(root / "tests" / "images" / filename))
+            self.assertIsNotNone(negative)
+            boxes = feature_set.find_feature(
+                negative, CLUE_CORE_TEMPLATE, threshold=0.8,
+                x=0, y=0, to_x=1, to_y=1, limit=1,
+            )
+            self.assertEqual(boxes, [], f"{filename} unexpectedly matched core")
+
+        prompt_without_clues = cv2.imread(str(root / "ok_templates" / "2.png"))
+        self.assertIsNotNone(prompt_without_clues)
+        boxes = feature_set.find_feature(
+            prompt_without_clues, CLUE_CORE_TEMPLATE, threshold=0.8,
+            x=0, y=0, to_x=1, to_y=1, limit=1,
+        )
+        self.assertEqual(boxes, [])
 
     def test_real_frame_supports_one_or_five_visible_clues(self):
         root, feature_set = self.make_feature_set()
@@ -649,7 +854,7 @@ class TestAutoCollectCluesTask(unittest.TestCase):
 
         # 新截图是「线索已集齐」界面：线索收集界面模板和线索图标模板都不再命中，
         # 但右下角 ROI 内可以命中本次标注导出的「结束观察」按钮。
-        for name in self.NATIVE_GEOMETRY:
+        for name in CLUE_SEARCH_TEMPLATES:
             self.assertEqual(
                 feature_set.find_feature(
                     complete, name, threshold=0.8,
@@ -706,6 +911,156 @@ class TestAutoCollectCluesTask(unittest.TestCase):
             )
             self.assertEqual(
                 boxes, [], f"{filename} unexpectedly matched End Observation"
+            )
+
+    def test_exported_two_button_end_observation_template_matches_only_the_right_button(self):
+        root, feature_set = self.make_feature_set()
+        source = cv2.imread(str(root / "ok_templates" / "4.png"))
+        if source is None:
+            self.skipTest("local ok_templates/4.png fixture is unavailable")
+        self.assertIsNotNone(source)
+
+        # 「线索已集齐」双按钮画面的右侧才是「结束观察」，左侧是「继续观察」。
+        for name in CLUE_SEARCH_TEMPLATES:
+            self.assertEqual(
+                feature_set.find_feature(
+                    source, name, threshold=0.8,
+                    x=0, y=0, to_x=1, to_y=1, limit=1,
+                ),
+                [],
+                f"dual-button completion screen unexpectedly matched {name}",
+            )
+        self.assertEqual(
+            feature_set.find_feature(
+                source, END_OBSERVATION_TEMPLATE, threshold=0.8,
+                x=END_OBSERVATION_SEARCH_X, y=END_OBSERVATION_SEARCH_Y,
+                to_x=1, to_y=1, limit=0,
+            ),
+            [],
+        )
+        boxes = feature_set.find_feature(
+            source, END_OBSERVATION_TWO_BUTTON_TEMPLATE, threshold=0.8,
+            x=END_OBSERVATION_SEARCH_X, y=END_OBSERVATION_SEARCH_Y,
+            to_x=1, to_y=1, limit=0,
+        )
+        self.assertEqual(len(boxes), 1)
+        box = boxes[0]
+        self.assertGreater(box.confidence, 0.99)
+        self.assertEqual(
+            (box.x, box.y, box.width, box.height),
+            self.END_OBSERVATION_TWO_BUTTON_GEOMETRY,
+        )
+
+        # 双按钮排布下按钮更窄，右下角仍须在常见 16:9 分辨率稳定命中。
+        for (width, height), geometry in {
+            (1280, 720): (1052, 639, 199, 39),
+            (1600, 900): (1315, 799, 248, 49),
+            (2304, 1296): (1893, 1151, 358, 71),
+            (2560, 1440): (2104, 1278, 397, 79),
+        }.items():
+            scaled = cv2.resize(source, (width, height), interpolation=cv2.INTER_AREA)
+            boxes = feature_set.find_feature(
+                scaled, END_OBSERVATION_TWO_BUTTON_TEMPLATE, threshold=0.8,
+                x=END_OBSERVATION_SEARCH_X, y=END_OBSERVATION_SEARCH_Y,
+                to_x=1, to_y=1, limit=1,
+            )
+            self.assertEqual(len(boxes), 1, f"{width}x{height}")
+            box = boxes[0]
+            self.assertGreater(box.confidence, 0.9, f"{width}x{height}")
+            self.assertEqual(
+                (box.x, box.y, box.width, box.height), geometry, f"{width}x{height}"
+            )
+
+        # 单按钮完成画面、旧标注画面及其它场景均不能被双按钮模板误命中。
+        old_complete = cv2.imread(
+            str(root / "tests" / "images" / self.CLUE_COMPLETE_IMAGE)
+        )
+        self.assertIsNotNone(old_complete)
+        for frame, label in (
+            (old_complete, self.CLUE_COMPLETE_IMAGE),
+            *(
+                (
+                    cv2.imread(str(root / "tests" / "images" / filename)),
+                    filename,
+                )
+                for filename in (
+                    *self.NEGATIVE_IMAGES,
+                    "exit_confirm_dialog.png",
+                    self.CLUE_SOURCE_IMAGE,
+                )
+            ),
+        ):
+            self.assertIsNotNone(frame, label)
+            boxes = feature_set.find_feature(
+                frame, END_OBSERVATION_TWO_BUTTON_TEMPLATE, threshold=0.8,
+                x=END_OBSERVATION_SEARCH_X, y=END_OBSERVATION_SEARCH_Y,
+                to_x=1, to_y=1, limit=0,
+            )
+            self.assertEqual(
+                boxes, [], f"{label} unexpectedly matched two-button End Observation"
+            )
+
+    def test_exported_search_prompt_template_matches_bottom_right_prompt_only(self):
+        root, feature_set = self.make_feature_set()
+        source = cv2.imread(str(root / "ok_templates" / "2.png"))
+        if source is None:
+            self.skipTest("local ok_templates/2.png fixture is unavailable")
+        self.assertIsNotNone(source)
+
+        # 新素材是仍在寻找线索的暗屏画面，没有任何可点击线索；右下角整组操作提示
+        # 本身也能独立判定仍在搜索界面，并在标题失配时驱动按 S 移动镜头。
+        for name in CLUE_SEARCH_TEMPLATES:
+            boxes = feature_set.find_feature(
+                source, name, threshold=0.8,
+                x=0, y=0, to_x=1, to_y=1, limit=1,
+            )
+            self.assertEqual(boxes, [], f"new search frame unexpectedly matched {name}")
+        boxes = feature_set.find_feature(
+            source, SEARCH_PROMPT_TEMPLATE, threshold=0.8,
+            x=SEARCH_PROMPT_SEARCH_X, y=SEARCH_PROMPT_SEARCH_Y,
+            to_x=1, to_y=1, limit=1,
+        )
+        self.assertEqual(len(boxes), 1)
+        box = boxes[0]
+        self.assertGreater(box.confidence, 0.99)
+        self.assertEqual((box.x, box.y, box.width, box.height), self.SEARCH_PROMPT_GEOMETRY)
+
+        # 16:9 各支持分辨率下提示随画面缩放；最低和较小的中间档也必须达到默认 0.8。
+        for (width, height), geometry in {
+            (1280, 720): (1151, 649, 107, 45),
+            (1600, 900): (1438, 812, 133, 56),
+            (2304, 1296): (2071, 1169, 192, 80),
+            (2560, 1440): (2302, 1299, 213, 89),
+        }.items():
+            scaled = cv2.resize(source, (width, height), interpolation=cv2.INTER_AREA)
+            boxes = feature_set.find_feature(
+                scaled, SEARCH_PROMPT_TEMPLATE, threshold=0.8,
+                x=SEARCH_PROMPT_SEARCH_X, y=SEARCH_PROMPT_SEARCH_Y,
+                to_x=1, to_y=1, limit=1,
+            )
+            self.assertEqual(len(boxes), 1, f"{width}x{height}")
+            box = boxes[0]
+            self.assertGreater(box.confidence, 0.8, f"{width}x{height}")
+            self.assertEqual(
+                (box.x, box.y, box.width, box.height), geometry, f"{width}x{height}"
+            )
+
+        # 普通战斗/收集画面和完成画面右下角不能误命中寻找线索提示。
+        for filename in (
+            *self.NEGATIVE_IMAGES,
+            "exit_confirm_dialog.png",
+            self.CLUE_SOURCE_IMAGE,
+            self.CLUE_COMPLETE_IMAGE,
+        ):
+            negative = cv2.imread(str(root / "tests" / "images" / filename))
+            self.assertIsNotNone(negative)
+            boxes = feature_set.find_feature(
+                negative, SEARCH_PROMPT_TEMPLATE, threshold=0.8,
+                x=SEARCH_PROMPT_SEARCH_X, y=SEARCH_PROMPT_SEARCH_Y,
+                to_x=1, to_y=1, limit=1,
+            )
+            self.assertEqual(
+                boxes, [], f"{filename} unexpectedly matched the search prompt"
             )
 
 

@@ -1,5 +1,7 @@
+import json
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 import cv2
@@ -24,7 +26,8 @@ class TestAutoLoginTask(unittest.TestCase):
         self.assertIn(["src.tasks.AutoLoginTask", "AutoLoginTask"], config["trigger_tasks"])
         task = self.make_task()
         self.assertTrue(task.default_config["_enabled"])
-        self.assertGreater(task.trigger_interval, 0)
+        self.assertEqual(task.trigger_interval, 1.0)
+        self.assertEqual(task.default_config["Click Cooldown (s)"], 1)
         self.assertIn("template_matching", config)
 
     def test_compiled_task_list_translation(self):
@@ -45,6 +48,30 @@ class TestAutoLoginTask(unittest.TestCase):
         self.assertIsNotNone(task.validate_config("Click Cooldown (s)", 61))
         self.assertIsNone(task.validate_config("unknown", "ignored"))
 
+    def test_legacy_ten_second_saved_default_is_migrated_once(self):
+        with TemporaryDirectory() as folder:
+            config_file = Path(folder) / "AutoLoginTask.json"
+            config_file.write_text(json.dumps({
+                "_enabled": True,
+                "Match Threshold": 0.8,
+                "Click Cooldown (s)": 10,
+            }), encoding="utf-8")
+            with patch("ok.util.config.Config.config_folder", folder):
+                task = AutoLoginTask(Mock(), None)
+                task.load_config()
+                task.on_create()
+                self.assertEqual(task.config["Click Cooldown (s)"], 1)
+                self.assertTrue(task.config["_cooldown_default_v2"])
+                saved = json.loads(config_file.read_text(encoding="utf-8"))
+                self.assertEqual(saved["Click Cooldown (s)"], 1)
+
+                # 迁移标记已落盘，用户之后主动设置 10 秒不会在重载时被覆盖。
+                task.config["Click Cooldown (s)"] = 10
+                task.load_config()
+                task.on_create()
+                self.assertEqual(task.config["Click Cooldown (s)"], 10)
+                self.assertTrue(task.config["_cooldown_default_v2"])
+
     def test_clicks_screen_once_when_login_screen_matches(self):
         task = self.make_task()
         box = Mock(confidence=0.99)
@@ -57,11 +84,15 @@ class TestAutoLoginTask(unittest.TestCase):
         task.log_info.assert_called_once()
         self.assertEqual(task.info_set.call_args.args, ("Last Match", "0.99"))
 
-        # 冷却期内不重复点击，即使登录画面仍然停留。
-        with patch("src.tasks.AutoLoginTask.time.monotonic", return_value=105.0):
+        # 默认冷却 1 秒：冷却期内不重复点击，冷却结束后若登录画面仍停留可补点一次。
+        with patch("src.tasks.AutoLoginTask.time.monotonic", return_value=100.5):
             self.assertFalse(task.run())
         self.assertEqual(task.find_one.call_count, 1)
         self.assertEqual(task.click_relative.call_count, 1)
+        with patch("src.tasks.AutoLoginTask.time.monotonic", return_value=101.0):
+            self.assertTrue(task.run())
+        self.assertEqual(task.find_one.call_count, 2)
+        self.assertEqual(task.click_relative.call_count, 2)
 
     def test_skips_without_match_or_foreground(self):
         task = self.make_task()
@@ -88,7 +119,73 @@ class TestAutoLoginTask(unittest.TestCase):
         task.click_relative.assert_not_called()
         self.assertEqual(task._last_click_at, 0.0)
 
-    def test_exported_template_matches_login_screenshot(self):
+    def test_missing_template_waits_without_raising_or_spamming(self):
+        task = self.make_task()
+        task.find_one = Mock(side_effect=ValueError(
+            f"FeatureSet: {LOGIN_TEMPLATE} not found in featureDict"
+        ))
+        with patch("src.tasks.AutoLoginTask.time.monotonic", return_value=100.0), \
+                patch("src.tasks.AutoLoginTask.logger.warning") as warning:
+            self.assertFalse(task.run())
+            self.assertFalse(task.run())
+        self.assertEqual(task.find_one.call_count, 2)
+        warning.assert_called_once()
+        task.click_relative.assert_not_called()
+        self.assertEqual(task._last_click_at, 0.0)
+
+    def test_exported_template_matches_new_and_existing_login_screenshots(self):
+        root = Path(__file__).resolve().parents[1]
+        cases = [("tests/images/login_screen.png", 0.92)]
+        # ok_templates holds optional local annotation sources and is ignored.
+        if (root / "ok_templates" / "5.png").is_file():
+            cases.insert(0, ("ok_templates/5.png", 0.999))
+        for relative_path, minimum_confidence in cases:
+            with self.subTest(relative_path=relative_path):
+                feature_set = FeatureSet(
+                    False,
+                    None,
+                    0.002,
+                    0.002,
+                    default_threshold=0.8,
+                    template_folder=str(root / "assets" / "templates"),
+                )
+                frame = cv2.imread(str(root / relative_path))
+                self.assertIsNotNone(frame)
+                boxes = feature_set.find_feature(frame, LOGIN_TEMPLATE, threshold=0.8, limit=1)
+                self.assertEqual(len(boxes), 1)
+                self.assertGreater(boxes[0].confidence, minimum_confidence)
+                self.assertEqual((boxes[0].x, boxes[0].y, boxes[0].width, boxes[0].height),
+                                 (735, 428, 422, 137))
+
+    def test_exported_template_matches_supported_16_9_resolutions(self):
+        root = Path(__file__).resolve().parents[1]
+        frame = cv2.imread(str(root / "ok_templates" / "5.png"))
+        if frame is None:
+            self.skipTest("local ok_templates/5.png fixture is unavailable")
+        self.assertIsNotNone(frame)
+        for width, height, minimum_confidence in (
+                (1280, 720, 0.95),
+                (2304, 1296, 0.98)):
+            with self.subTest(width=width, height=height):
+                feature_set = FeatureSet(
+                    False,
+                    None,
+                    0.002,
+                    0.002,
+                    default_threshold=0.8,
+                    template_folder=str(root / "assets" / "templates"),
+                )
+                resized = cv2.resize(
+                    frame, (width, height),
+                    interpolation=cv2.INTER_AREA if width < 1920 else cv2.INTER_CUBIC,
+                )
+                boxes = feature_set.find_feature(resized, LOGIN_TEMPLATE, threshold=0.8, limit=1)
+                self.assertEqual(len(boxes), 1)
+                self.assertGreater(boxes[0].confidence, minimum_confidence)
+                self.assertLessEqual(abs(boxes[0].x - 735 * width / 1920), 2)
+                self.assertLessEqual(abs(boxes[0].y - 428 * height / 1080), 2)
+
+    def test_exported_template_does_not_match_other_game_screens(self):
         root = Path(__file__).resolve().parents[1]
         feature_set = FeatureSet(
             False,
@@ -98,13 +195,18 @@ class TestAutoLoginTask(unittest.TestCase):
             default_threshold=0.8,
             template_folder=str(root / "assets" / "templates"),
         )
-        frame = cv2.imread(str(root / "tests" / "images" / "login_screen.png"))
-        self.assertIsNotNone(frame)
-        boxes = feature_set.find_feature(frame, LOGIN_TEMPLATE, threshold=0.8, limit=1)
-        self.assertEqual(len(boxes), 1)
-        self.assertGreater(boxes[0].confidence, 0.99)
-        self.assertEqual((boxes[0].x, boxes[0].y, boxes[0].width, boxes[0].height),
-                         (735, 428, 422, 137))
+        checked = 0
+        for path in (root / "tests" / "images").iterdir():
+            if path.name == "login_screen.png" or path.suffix.lower() not in (".png", ".jpg"):
+                continue
+            frame = cv2.imread(str(path))
+            if frame is None or frame.shape[:2] != (1080, 1920):
+                continue
+            checked += 1
+            with self.subTest(path=path.name):
+                boxes = feature_set.find_feature(frame, LOGIN_TEMPLATE, threshold=0.8, limit=1)
+                self.assertEqual(boxes, [])
+        self.assertGreater(checked, 0)
 
 
 if __name__ == "__main__":

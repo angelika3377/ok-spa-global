@@ -17,6 +17,7 @@ from src.tasks.AutoEstateTask import AutoEstateTask
 from src.tasks.AutoLoginTask import AutoLoginTask
 from src.tasks.AutoResolveTask import AutoResolveTask
 from src.tasks.AutoSkipStoryTask import AutoSkipStoryTask
+from src.tasks.AutoTrainingTask import AutoTrainingTask
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -31,6 +32,7 @@ TASKS = (
     AutoLoginTask,
     AutoResolveTask,
     AutoSkipStoryTask,
+    AutoTrainingTask,
 )
 
 
@@ -66,7 +68,13 @@ class TestTaskUiI18n(unittest.TestCase):
                 for source in visible:
                     with self.subTest(source=source):
                         translated = localize_task_text(source)
-                        self.assertNotEqual(translated, source)
+                        # Dungeon option values are Simplified Chinese game names
+                        # because the live UI is Simplified Chinese. Their
+                        # correct Chinese display text is intentionally
+                        # unchanged; sentinel ASCII/translated labels still have
+                        # to differ, and every visible string must be Chinese.
+                        if not all("\u4e00" <= char <= "\u9fff" for char in source):
+                            self.assertNotEqual(translated, source)
                         self.assertRegex(translated, r"[\u4e00-\u9fff]")
 
     def test_static_labels_and_dynamic_notifications(self):

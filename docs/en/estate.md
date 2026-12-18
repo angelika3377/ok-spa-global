@@ -30,7 +30,9 @@ If the screen is not the expected one, a required number cannot be read, the cla
 
 Before clicking to claim, the task writes a record to `configs/estate-guard.json`. This prevents claiming again while the result of an earlier claim is still unconfirmed.
 
-The Daily Automation reward sections (城中漫游, 侦探行令, 阶段计划) use a separate `configs/daily-guard.json` in the same directory under the same rules: while a pending record exists, the reward part does not run and the report is marked Blocked. Check the matching in-game page first, then delete the matching file; the estate guard and the reward guard do not replace each other.
+The reward sections on the **Daily Tasks** page (城中漫游, 侦探行令, 阶段计划) use a separate `configs/daily-guard.json` in the same directory under the same rules: while a pending record exists, the reward part does not run and the report is marked Blocked. Check the matching in-game page first, then delete the matching file; the estate guard and the reward guard do not replace each other.
+
+Auto Training uses `configs/training-guard.json` to protect charges and settlement: while a pending record exists, training does not run through the Daily Tasks step, the standalone Auto Training entry, or even a read-only preview. Confirm the actual stamina and reward state on the dungeon claim page first, then handle that file. It does not replace the estate or reward guard.
 
 The record is kept when:
 
@@ -38,7 +40,7 @@ The record is kept when:
 - the balance changes differently from expected, or the claim result cannot be confirmed;
 - the claim click fails, or the task is stopped or crashes during the claim phase.
 
-While a claim guard exists, City Estate Income and Daily Automation refuse to run and send no game input.
+While a claim guard exists, City Estate Income and the Daily Tasks page refuse to run and send no game input.
 
 ### How to resolve it
 
@@ -53,7 +55,7 @@ Do not delete the guard just to make the warning go away. When in doubt, verify 
 
 ### Why didn't it claim?
 
-`Read Only (No Claim)` is on by default. Make sure you changed the settings of the task you actually ran: City Estate Income and Daily Automation each use their own configuration.
+`Read Only (No Claim)` is on by default. Make sure you changed the settings of the task you actually ran: City Estate Income and the Daily Tasks page each use their own configuration. Standalone Auto Training has no `Read Only` setting: once a dungeon is selected and it is started, it runs real training.
 
 ### Why is there a balance mismatch?
 
@@ -61,7 +63,7 @@ Keep `Accept One Extra Column` off and compare the forecast with the received ba
 
 ### The task stays on one screen.
 
-Check that the game is still in the foreground, not covered or minimized, and uses a 16:9 picture. Look in the task report and `screenshots/` for any diagnostic captures.
+Check that the game window is displayed normally, is not minimized or fully covered, and uses a 16:9 picture. Look in the task report and `screenshots/` for any diagnostic captures.
 
 ### It stopped recognizing the screen after a game update.
 

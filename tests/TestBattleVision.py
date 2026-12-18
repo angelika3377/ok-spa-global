@@ -308,6 +308,29 @@ class TestBattleVision(unittest.TestCase):
         self.assertIsNone(find_dodge_prompt(resolve))
         self.assertIsNotNone(find_dodge_prompt(dodge))
         self.assertIsNone(find_resolve_prompt(dodge))
+    def test_combat_hud_detects_shifted_legend_and_combat_effect_status_layout(self):
+        # Real 1920x1080 capture of a boss fight.  The legend is 73 canvas
+        # pixels to the right of the original layout, and combat effects repaint
+        # the lower part of the player strip.  The old full-template matches
+        # scored legend 0.05 and status 0.40, so AutoBattle waited forever.
+        frame = _read("combat_16x9_shifted_hud.png")
+        hud = find_combat_hud(frame)
+        self.assertIsNotNone(hud)
+        self.assertGreater(hud.confidence, 0.85)
+        self.assertEqual({anchor for anchor, _ in hud.scores}, {"legend", "status"})
+        self.assertEqual(hud.preprocess, "normal")
+        self.assertEqual((hud.frame_width, hud.frame_height), (1920, 1080))
+
+        small = cv2.resize(frame, (1280, 720), interpolation=cv2.INTER_AREA)
+        hud = find_combat_hud(small)
+        self.assertIsNotNone(hud)
+        self.assertGreater(hud.confidence, 0.78)
+        self.assertEqual((hud.frame_width, hud.frame_height), (1280, 720))
+
+        dark = (frame.astype(np.float32) * 0.40).clip(0, 255).astype(np.uint8)
+        hud = find_combat_hud(dark)
+        self.assertIsNotNone(hud)
+        self.assertGreater(hud.confidence, 0.85)
 
     def test_combat_hud_survives_720p_downscale_and_legacy_16x10(self):
         for name in (

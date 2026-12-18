@@ -11,6 +11,8 @@ if __name__ == '__main__':
     disable_auto_start_game(ok)
     from src.task_ui_i18n import install_task_ui_i18n
     from src.template_groups_ui import install_template_groups
+    from src.ui_polish import install_ui_polish
     install_task_ui_i18n()
     install_template_groups()
+    install_ui_polish()
     ok.start()

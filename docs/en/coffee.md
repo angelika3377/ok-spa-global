@@ -7,7 +7,7 @@ Start the task from the open world or main menu and it navigates to the Coffee W
 ## Before starting
 
 - Coffee Workshop is unlocked; you can start from the open world or main menu, or already be on its service screen.
-- The game uses Simplified Chinese UI, a resolution of at least 1280×720, and a 16:9 picture in the foreground.
+- The game uses Simplified Chinese UI, a resolution of at least 1280×720, and a 16:9 picture. Its window must be displayed normally, not minimized or fully covered.
 - You have enough stamina for the number of rounds you plan to run. If you only want to finish remaining attempts, check your current state first.
 - Do not use the mouse or keyboard while the task runs, and do not run another one-time task at the same time.
 
@@ -35,13 +35,13 @@ In every mode, the task never clicks to buy stamina, refill stamina, or exchange
 - Recognizes the Coffee Workshop menu, customer orders, drink recipes, service progress, settlement, and reward screens.
 - Prepares and delivers drinks according to orders, including heat, milk-foam, and similar minigames that normally require manual input.
 - Claims available rewards after a round and decides whether to continue based on the selected mode.
-- Releases any keys held by the task, such as Space during a long-press minigame, when execution is paused or stopped or the game loses focus.
+- Releases any keys held by the task, such as Space during a long-press minigame, when execution is paused or stopped, the game window becomes invalid, the input safety check fails, or the picture stops updating.
 
 ## When the task stops
 
 The following are not treated as normal completion. The task stops or waits for manual review:
 
-- the game loses the foreground, is minimized, or no longer shows the expected service screen;
+- the game is minimized, its window becomes invalid, the picture stops updating, or it no longer shows the expected service screen;
 - you pause the executor or turn off the Coffee Workshop task;
 - stamina runs low or a refill prompt appears;
 - the screen stops changing for a long time, actions keep failing, or a key screen or order cannot be recognized reliably;

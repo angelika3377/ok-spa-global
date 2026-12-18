@@ -8,7 +8,7 @@ dependencies = []
 
 [project.urls]
 Homepage = "https://github.com/yiboTvT/ok-spa"
-Documentation = "https://yibotvt.github.io/ok-spa/"
+Documentation = "https://yibotvt.github.io/docs/"
 Source = "https://github.com/yiboTvT/ok-spa"
 
 [project.optional-dependencies]

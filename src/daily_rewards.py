@@ -80,6 +80,9 @@ class TaskRewardsSession:
             raise RewardsError("Enable Auto Battle before starting a gauntlet.")
         return [enabled[name] for name in names if name in enabled]
 
+    def scroll(self, x, y, count):
+        self.task.scroll_relative(x / WIDTH, y / HEIGHT, count)
+
     def sleep(self, seconds):
         self.task.sleep(seconds)
 
@@ -89,12 +92,15 @@ class TaskRewardsSession:
     def foreground(self):
         return bool(self.task._is_foreground())
 
-    def input_ready(self):
+    def input_ready(self, *, owned_controls=()):
         """Ask the task's shared input guard (stop / foreground / keys held)."""
         probe = getattr(type(self.task), "_input_guard_check", None)
         if probe is None:
             return True, "", ""
-        decision = probe(self.task)
+        if owned_controls:
+            decision = probe(self.task, owned_controls=owned_controls)
+        else:
+            decision = probe(self.task)
         return decision.ok, decision.code, decision.detail
 
     def world_hint(self, frame):
@@ -121,7 +127,7 @@ class DailyRewardsRunner:
     SECTION_LABELS = {"roam": "城中漫游", "pass": "侦探行令", "plan": "阶段计划"}
 
     def __init__(self, session, reader=None, stability_timeout=7.0, poll=0.13, sections=None,
-                 gateway=None):
+                 gateway=None, report_unselected=True):
         self.session = session
         self.reader = reader if reader is not None else RewardsReader(
             task=getattr(session, "task", None))
@@ -130,12 +136,17 @@ class DailyRewardsRunner:
         if sections is None:
             chosen = self.SECTIONS
         else:
-            requested = set(sections)
-            unknown = requested.difference(self.SECTIONS)
+            requested = tuple(sections)
+            unknown = set(requested).difference(self.SECTIONS)
             if unknown:
                 raise ValueError("Unknown reward sections: " + ", ".join(sorted(unknown)))
-            chosen = tuple(name for name in self.SECTIONS if name in requested)
-        #: Sections this runner is allowed to open, in canonical execution order.
+            duplicates = sorted({name for name in requested if requested.count(name) > 1})
+            if duplicates:
+                raise ValueError("Duplicate reward sections: " + ", ".join(duplicates))
+            # Keep the caller's order: the daily plan decides which page to
+            # open first, rather than silently restoring the old fixed order.
+            chosen = requested
+        #: Sections this runner is allowed to open, in requested execution order.
         self.enabled_sections = chosen
         self.vitality_target = "Off"
         self.vitality_mode = "Preview"
@@ -143,6 +154,10 @@ class DailyRewardsRunner:
         self.loading_timeout = 180
         self.battle_timeout = 300
         self.minimum_wait = 0
+        # A multi-pass daily plan can call the same runner more than once.  In
+        # that case a section outside this call is not "disabled"; the caller
+        # only needs the results for the steps in this pass.
+        self.report_unselected = bool(report_unselected)
         self.report = RewardsReport()
         #: Optional ActionGateway; when present every claim is armed before its
         #: click and only a proven receipt opens the gate again.
@@ -154,7 +169,7 @@ class DailyRewardsRunner:
         self.report.notes.append(text)
         self.session.log(text)
 
-    def _check(self):
+    def _check(self, *, owned_controls=()):
         if self.session.stopped():
             raise RewardsError("The task was stopped; no further input was sent.", code="stopped")
         if not self.session.foreground():
@@ -163,7 +178,10 @@ class DailyRewardsRunner:
         ready = getattr(self.session, "input_ready", None)
         if ready is not None:
             try:
-                ok, code, detail = ready()
+                if owned_controls:
+                    ok, code, detail = ready(owned_controls=owned_controls)
+                else:
+                    ok, code, detail = ready()
             except Exception as exc:
                 raise RewardsError(
                     f"The input guard check failed ({type(exc).__name__}); no input was sent.",
@@ -637,14 +655,16 @@ class DailyRewardsRunner:
             self.report.reason = (
                 "A previous reward claim has not been verified. No input was sent. "
                 f"Check the rewards in game, then delete {self.gateway.journal.path} to unlock.")
-            for name in self.SECTIONS:
-                self.report.sections[name] = "blocked" if name in self.enabled_sections else "disabled"
+            for name in self.enabled_sections:
+                self.report.sections[name] = "blocked"
+            if self.report_unselected:
+                for name in self.SECTIONS:
+                    if name not in self.enabled_sections:
+                        self.report.sections[name] = "disabled"
             self.report.notes.append(self.report.reason)
             return self.report
         try:
-            for name in self.SECTIONS:
-                if name not in self.enabled_sections:
-                    continue
+            for name in self.enabled_sections:
                 getattr(self, f"_{name}")()
                 if self._leave_map_open:
                     break
@@ -684,11 +704,13 @@ class DailyRewardsRunner:
         # Record the switches that were off only after the outcome is decided,
         # so a run that failed before its first enabled section still says failed.
         ordered = {}
-        for name in self.SECTIONS:
+        for name in self.enabled_sections:
             if name in self.report.sections:
                 ordered[name] = self.report.sections[name]
-            elif name not in self.enabled_sections:
-                ordered[name] = "disabled"
+        if self.report_unselected:
+            for name in self.SECTIONS:
+                if name not in self.enabled_sections:
+                    ordered[name] = "disabled"
         self.report.sections = ordered
         return self.report
 

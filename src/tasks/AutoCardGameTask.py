@@ -8,6 +8,7 @@ from src.cardgame.adapter import CardSession
 from src.cardgame.runner import CardGameExit, CardGameRunner
 from src.diagnostic_log import record_diagnostic
 from src.tasks.MyBaseTask import MyBaseTask
+from src.task_icons import task_icon
 from src.tasks.foreground import ForegroundGuard
 
 logger = Logger.get_logger(__name__)
@@ -18,6 +19,7 @@ class AutoCardGameTask(ForegroundGuard, MyBaseTask):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.icon = task_icon("cardgame")
         self.name = "Redvine Card Game"
         self.description = (
             "Automatically plays the Redvine card campaign: recognises your own hand, "

@@ -36,6 +36,12 @@ CONTINUE_TEXTS = frozenset((
     "继续对话", "点击继续", "点击屏幕继续", "点击空白处继续", "下一句", "点击推进",
 ))
 CONFIRM_TEXTS = frozenset(("确定", "确认", "确认跳过"))
+# 首次点击跳过按钮后，游戏会先进入“剧情梗概”页；该页右下方同样有明确的
+# “跳过剧情”按钮，左边则保留“继续观看”。它和“确定/确认”弹窗是两种不同的
+# 二次确认界面，不能只认 CONFIRM_TEXTS。
+SYNOPSIS_TITLE_TEXTS = frozenset(("剧情梗概",))
+SYNOPSIS_CONTINUE_TEXTS = frozenset(("继续观看",))
+SYNOPSIS_SKIP_TEXTS = frozenset(("跳过剧情",))
 UNSAFE_STORY_TEXT = re.compile(r"支付|购买|消耗|解锁|充值|兑换")
 
 STORY_OCR_TEXT_THRESHOLD = 0.83
@@ -47,7 +53,12 @@ STORY_TEXT_TOP_REGIONS = (
 )
 STORY_TEXT_BOTTOM_REGION = (340, 1020, 2540, 1440, 0.69)
 STORY_TEXT_MID_REGION = (1340, 490, 2480, 1030, 0.65)
-STORY_TEXT_PENDING_REGION = (500, 390, 2060, 1110, 0.75)
+# 二次确认阶段需要完整覆盖“剧情梗概”标题（y≈368..431）和下方按钮
+# （y≈1098..1152）。旧区域上下都截断了按钮/标题，导致真实确认页读不到目标。
+STORY_TEXT_PENDING_REGION = (480, 320, 2100, 1210, 0.75)
+# “跳过剧情”确认按钮在画布右下方；用位置约束排除标题、正文或首次跳过提示。
+SYNOPSIS_SKIP_MIN_X = int(STORY_CANVAS_WIDTH * 0.55)
+SYNOPSIS_SKIP_MIN_Y = int(STORY_CANVAS_HEIGHT * 0.65)
 
 # filename, (left, top, right, bottom) search window in normalized pixels.
 _ANCHOR_SPECS = {
@@ -257,6 +268,30 @@ def classify_story_texts(
             return StoryTextDecision(
                 _word_target("confirm", confirmed[0], "skip confirmation OCR click"),
                 "confirm_skip_story",
+            )
+        # 真实跳过流程的第二页是“剧情梗概”：上方有标题，下方并排“继续观看”
+        # 与“跳过剧情”。按钮文字本身就是“跳过剧情”，并不属于 CONFIRM_TEXTS；
+        # 旧逻辑因此会一直等待，绿色点击框随后消失，剧情停在梗概页。
+        synopsis_skip_hits = [
+            word for text, word in middle
+            if text in SYNOPSIS_SKIP_TEXTS
+            and word.x >= SYNOPSIS_SKIP_MIN_X
+            and word.y >= SYNOPSIS_SKIP_MIN_Y
+        ]
+        synopsis_context = any(
+            text in SYNOPSIS_TITLE_TEXTS or text in SYNOPSIS_CONTINUE_TEXTS
+            for text, _ in middle
+        )
+        if (
+            synopsis_context
+            and len(synopsis_skip_hits) == 1
+            and not UNSAFE_STORY_TEXT.search(message)
+        ):
+            return StoryTextDecision(
+                _word_target(
+                    "confirm", synopsis_skip_hits[0], "story synopsis skip OCR click",
+                ),
+                "confirm_skip_story_synopsis",
             )
         return StoryTextDecision(None, "waiting_for_skip_confirmation")
 

@@ -23,6 +23,7 @@ from src.story_vision import (
 )
 from src.task_diagnostics import describe_box, record_poll
 from src.tasks.GameTriggerTask import GameTriggerTask
+from src.task_icons import task_icon
 from src.tasks.foreground import ForegroundGuard
 
 logger = Logger.get_logger(__name__)
@@ -36,8 +37,13 @@ SKIP_STORY_CONFIRM_BUTTON_TEMPLATE = "skip_story_confirm_button"
 
 # 点击一次剧情跳过按钮后，等待并仅接受“确认跳过剧情”的时间窗口（秒）。
 SKIP_CONFIRM_PENDING_SECONDS = 4.0
+# 时间窗只是下限；至少完成两次确认阶段的观察，避免主循环卡顿错过短暂弹窗。
+SKIP_CONFIRM_PENDING_POLLS = 2
 # OCR 只做视觉锚点未命中时的兜底，按此最小间隔节流，降低常驻轮询开销。
 STORY_OCR_MIN_INTERVAL = 0.6
+# 前台点击前让真实鼠标产生一点相对位移，唤醒游戏自动隐藏的指针。
+CURSOR_WAKE_DISTANCE_PX = 2
+CURSOR_WAKE_SETTLE_SECONDS = 0.03
 
 
 class AutoSkipStoryTask(ForegroundGuard, GameTriggerTask):
@@ -45,6 +51,7 @@ class AutoSkipStoryTask(ForegroundGuard, GameTriggerTask):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.icon = task_icon("story")
         self.name = "Auto Advance Story"
         self.description = (
             "Automatically advances story dialogue by clicking the advance prompt or sending Space. "
@@ -56,6 +63,7 @@ class AutoSkipStoryTask(ForegroundGuard, GameTriggerTask):
         self._last_click_at = 0.0
         self._last_ocr_at = float("-inf")
         self._skip_pending_until = 0.0
+        self._skip_pending_polls = 0
         self._story_vision = StoryVision()
         self.default_config.update({
             "_enabled": True,
@@ -107,6 +115,7 @@ class AutoSkipStoryTask(ForegroundGuard, GameTriggerTask):
         return self.find_one(SKIP_STORY_CONFIRM_BUTTON_TEMPLATE, threshold=threshold)
 
     def _normalized_frame(self):
+        """Return the normalized story canvas together with the original frame shape."""
         try:
             frame = self.frame
         except Exception as error:  # frame source may be unavailable while loading.
@@ -116,12 +125,13 @@ class AutoSkipStoryTask(ForegroundGuard, GameTriggerTask):
             record_poll(self, "no_frame")
             return None
         try:
-            return normalize_story_frame(frame)
+            return normalize_story_frame(frame), frame.shape[:2]
         except Exception as error:
             record_poll(self, "invalid_frame", error=str(error))
             return None
 
     def _box_from_target(self, target, frame_shape):
+        """Convert a 2560x1440-canvas target into a Box in original frame pixels."""
         height, width = frame_shape[:2]
         sx = width / STORY_CANVAS_WIDTH
         sy = height / STORY_CANVAS_HEIGHT
@@ -201,13 +211,21 @@ class AutoSkipStoryTask(ForegroundGuard, GameTriggerTask):
             f"Story {stage} detected: {box} kind={kind} conf={box.confidence:.2f}"
         )
         # 点击后移开光标，避免悬停高亮改变按钮外观，导致下一幕或确认阶段无法再次匹配。
-        self.click_box(box, after_sleep=0.1, move_back=True)
+        # 游戏会在鼠标静止几秒后隐藏指针并忽略点击；每次前台点击前都重新唤醒它。
+        original_cursor = self._wake_cursor(box)
+        try:
+            self.click_box(box, after_sleep=0.1, move_back=True)
+        finally:
+            if original_cursor is not None:
+                self._restore_cursor(original_cursor)
         clicked_at = time.monotonic()
         self._last_click_at = clicked_at
         if kind == "skip":
             self._skip_pending_until = clicked_at + SKIP_CONFIRM_PENDING_SECONDS
+            self._skip_pending_polls = SKIP_CONFIRM_PENDING_POLLS
         elif kind == "confirm":
             self._skip_pending_until = 0.0
+            self._skip_pending_polls = 0
         event = "skip_clicked" if kind in ("skip", "confirm") else "advance_clicked"
         record_diagnostic(
             self, event,
@@ -242,6 +260,52 @@ class AutoSkipStoryTask(ForegroundGuard, GameTriggerTask):
         self.log_info(message, notify=notify)
         return True
 
+    def _wake_cursor(self, box):
+        """Wake an auto-hidden foreground game cursor and return its prior position."""
+        if self._uses_background_input():
+            return None
+        try:
+            import win32api
+            import win32con
+
+            original = win32api.GetCursorPos()
+            target_x = int(round(box.x + box.width / 2.0))
+            target_y = int(round(box.y + box.height / 2.0))
+            # 绝对定位让游戏窗口内的指针落到目标附近；再发相对移动事件唤醒自动隐藏状态。
+            self.move(target_x, target_y)
+            cursor_x, _ = win32api.GetCursorPos()
+            delta_x = CURSOR_WAKE_DISTANCE_PX
+            if cursor_x + delta_x >= win32api.GetSystemMetrics(0) or cursor_x - delta_x < 0:
+                delta_x = -delta_x
+            win32api.mouse_event(win32con.MOUSEEVENTF_MOVE, delta_x, 0, 0, 0)
+            time.sleep(CURSOR_WAKE_SETTLE_SECONDS)
+            win32api.mouse_event(win32con.MOUSEEVENTF_MOVE, -delta_x, 0, 0, 0)
+            time.sleep(CURSOR_WAKE_SETTLE_SECONDS)
+            record_diagnostic(
+                self, "cursor_woken", box=describe_box(box),
+                target=[target_x, target_y],
+            )
+            return original
+        except Exception as error:
+            record_diagnostic(
+                self, "cursor_wake_failed", box=describe_box(box),
+                error=f"{type(error).__name__}: {error}",
+            )
+            return None
+
+    def _restore_cursor(self, position):
+        if position is None or self._uses_background_input():
+            return
+        try:
+            import win32api
+
+            win32api.SetCursorPos(position)
+        except Exception as error:
+            record_diagnostic(
+                self, "cursor_restore_failed", position=list(position),
+                error=f"{type(error).__name__}: {error}",
+            )
+
     def _send_advance_space(self, target, *, stage):
         if not self._is_foreground():
             record_poll(self, "focus_lost_after_match", stage=stage, kind=target.kind)
@@ -253,6 +317,7 @@ class AutoSkipStoryTask(ForegroundGuard, GameTriggerTask):
         clicked_at = time.monotonic()
         self._last_click_at = clicked_at
         self._skip_pending_until = 0.0
+        self._skip_pending_polls = 0
         record_diagnostic(
             self, "advance_clicked",
             stage=stage,
@@ -269,8 +334,9 @@ class AutoSkipStoryTask(ForegroundGuard, GameTriggerTask):
         self.log_info(message)
         return True
 
-    def _click_target(self, target, normalized):
-        box = self._box_from_target(target, normalized.shape)
+    def _click_target(self, target, frame_shape):
+        # target 使用标准化剧情画布坐标，点击必须按原始帧尺寸换算回截图坐标。
+        box = self._box_from_target(target, frame_shape)
         stage = target.stage or target.kind
         if target.kind == "space":
             return self._send_advance_space(target, stage=stage)
@@ -288,7 +354,12 @@ class AutoSkipStoryTask(ForegroundGuard, GameTriggerTask):
         skip_enabled = self.config.get("Skip Story", False) is True
         if not skip_enabled:
             self._skip_pending_until = 0.0
-        elif self._skip_pending_until and now >= self._skip_pending_until:
+            self._skip_pending_polls = 0
+        elif (
+            self._skip_pending_until
+            and now >= self._skip_pending_until
+            and self._skip_pending_polls <= 0
+        ):
             self._skip_pending_until = 0.0
         if now - self._last_click_at < cooldown:
             record_poll(
@@ -311,21 +382,25 @@ class AutoSkipStoryTask(ForegroundGuard, GameTriggerTask):
                     confirm_box, kind="confirm", stage="confirmation button", notify=True,
                 )
 
-            pending = now < self._skip_pending_until
+            pending = self._skip_pending_polls > 0 or now < self._skip_pending_until
             if pending:
-                normalized = self._normalized_frame()
-                if normalized is None:
+                story_frame = self._normalized_frame()
+                if story_frame is None:
                     record_poll(self, "awaiting_skip_confirmation", reason="no_frame")
                     return False
+                normalized, frame_shape = story_frame
                 self._last_ocr_at = time.monotonic()
                 decision = self._ocr_story_decision(
                     normalized, skip_enabled=True, pending=True,
                 )
                 if decision.target is not None:
-                    return self._click_target(decision.target, normalized)
+                    return self._click_target(decision.target, frame_shape)
+                if self._skip_pending_polls > 0:
+                    self._skip_pending_polls -= 1
                 record_poll(
                     self, "awaiting_skip_confirmation", label=decision.label,
                     remaining=round(max(0.0, self._skip_pending_until - now), 3),
+                    polls=self._skip_pending_polls,
                 )
                 return False
 
@@ -337,9 +412,10 @@ class AutoSkipStoryTask(ForegroundGuard, GameTriggerTask):
         else:
             pending = False
 
-        normalized = self._normalized_frame()
-        if normalized is None:
+        story_frame = self._normalized_frame()
+        if story_frame is None:
             return False
+        normalized, frame_shape = story_frame
 
         if not pending and time.monotonic() - self._last_ocr_at < STORY_OCR_MIN_INTERVAL:
             record_poll(
@@ -354,7 +430,7 @@ class AutoSkipStoryTask(ForegroundGuard, GameTriggerTask):
             record_poll(self, "exploration_ui", scores=visual.scores)
             return False
         if visual.target is not None:
-            return self._click_target(visual.target, normalized)
+            return self._click_target(visual.target, frame_shape)
 
         if not pending:
             self._last_ocr_at = time.monotonic()
@@ -362,7 +438,7 @@ class AutoSkipStoryTask(ForegroundGuard, GameTriggerTask):
             normalized, skip_enabled=skip_enabled, pending=pending,
         )
         if decision.target is not None:
-            return self._click_target(decision.target, normalized)
+            return self._click_target(decision.target, frame_shape)
         record_poll(
             self, "no_action", label=decision.label, threshold=threshold,
             scores=visual.scores,

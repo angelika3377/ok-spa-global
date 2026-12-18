@@ -8,6 +8,7 @@ from src.coffee.adapter import CoffeeSession
 from src.coffee.engine import CoffeeEngine, CoffeeExit
 from src.diagnostic_log import record_diagnostic
 from src.tasks.MyBaseTask import MyBaseTask
+from src.task_icons import task_icon
 from src.tasks.foreground import ForegroundGuard
 
 logger = Logger.get_logger(__name__)
@@ -18,6 +19,7 @@ class AutoCoffeeTask(ForegroundGuard, MyBaseTask):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.icon = task_icon("coffee")
         self.name = "Coffee Workshop"
         self.description = (
             "Automatically serves customers in Coffee Workshop (Simplified Chinese UI, "

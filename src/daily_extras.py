@@ -19,12 +19,12 @@ class DailyExtrasRunner(DailyRewardsRunner):
     SECTION_LABELS = {"signin": "开幕签到", "mail": "邮件"}
 
     def __init__(self, session, reader=None, stability_timeout=8.0, poll=.35,
-                 sections=None, gateway=None):
+                 sections=None, gateway=None, report_unselected=True):
         if reader is None:
             reader = DailyExtrasReader(task=getattr(session, "task", None))
         super().__init__(
             session, reader=reader, stability_timeout=stability_timeout, poll=poll,
-            sections=sections, gateway=gateway,
+            sections=sections, gateway=gateway, report_unselected=report_unselected,
         )
 
     # ---- navigation -------------------------------------------------

@@ -5,6 +5,7 @@ from ok import Logger
 from src.diagnostic_log import record_diagnostic
 from src.task_diagnostics import describe_box, record_poll
 from src.tasks.GameTriggerTask import GameTriggerTask
+from src.task_icons import task_icon
 from src.tasks.foreground import ForegroundGuard
 
 logger = Logger.get_logger(__name__)
@@ -14,13 +15,28 @@ logger = Logger.get_logger(__name__)
 # 每次画面上可以出现任意数量，命中的外观样本由 deduplicate_clue_boxes 合并。
 CLUE_INTERFACE_TEMPLATE = "线索收集界面"
 CLUE_TEMPLATES = ("线索1", "线索2", "线索3")
+# 线索的光芒会随动画变化，但中心白色靶心较稳定；补充它以便识别新的光线外观。
+CLUE_CORE_TEMPLATE = "线索核心"
+CLUE_SEARCH_TEMPLATES = (*CLUE_TEMPLATES, CLUE_CORE_TEMPLATE)
 # 最后一个线索消失后，画面会切换为「线索已集齐」并出现右下角的「结束观察」按钮。
 END_OBSERVATION_TEMPLATE = "结束观察"
+# 「线索已集齐」也可能同时显示「继续观察」和「结束观察」两个按钮，右侧按钮较窄、位置偏右。
+END_OBSERVATION_TWO_BUTTON_TEMPLATE = "结束观察双按钮"
+END_OBSERVATION_TEMPLATES = (END_OBSERVATION_TEMPLATE, END_OBSERVATION_TWO_BUTTON_TEMPLATE)
 # 只在右下角查找结束按钮：避免其它界面上的同名文字或相似按钮误触发。
 END_OBSERVATION_SEARCH_X = 0.70
 END_OBSERVATION_SEARCH_Y = 0.80
 # 点击后若界面尚未关闭，至少等待这么久再重试，避免连点。
 END_OBSERVATION_REARM_SECONDS = 5.0
+
+# 寻找线索时右下角会显示缩放/移动镜头提示；即使界面标题没识别到，也据此确认仍在寻找线索。
+SEARCH_PROMPT_TEMPLATE = "寻找线索操作提示"
+SEARCH_PROMPT_SEARCH_X = 0.70
+SEARCH_PROMPT_SEARCH_Y = 0.80
+# 当前没有可点击线索时，短按移动镜头键并等画面稳定后再检查，避免镜头刚转动就截到旧画面。
+SEARCH_MOVE_KEY = "s"
+SEARCH_MOVE_HOLD_SECONDS = 0.8
+SEARCH_MOVE_SETTLE_SECONDS = 0.2
 
 # 同一线索会被多个外观模板命中；归一化中心相距很近或检测框高度重叠时视为同一个线索。
 SAME_CLUE_CENTER_DISTANCE = 0.025
@@ -77,10 +93,12 @@ class AutoCollectCluesTask(ForegroundGuard, GameTriggerTask):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.icon = task_icon("clues")
         self.name = "Auto Collect Clues"
         self.description = (
-            "Automatically click visible clue markers only while the clue-collection screen is detected "
-            "and the game window is foreground, then click End Observation once no clues remain."
+            "Automatically click visible clue markers while the clue-collection screen is detected and the "
+            "game window is foreground; when no clues are visible, hold S to move the camera and keep "
+            "searching, then click End Observation once clues are exhausted."
         )
         # 线索图标可能短暂停留，半秒检查一次；点击后进入冷却，避免连点。
         self.trigger_interval = 0.5
@@ -101,7 +119,7 @@ class AutoCollectCluesTask(ForegroundGuard, GameTriggerTask):
         self.config_description.update({
             "Match Threshold": (
                 "Minimum template-matching confidence (0-1) required to accept the clue-collection screen "
-                "and clue markers or the End Observation button."
+                "or the bottom-right search prompt, clue markers, and the End Observation button."
             ),
             "Click Cooldown (s)": "Minimum seconds between two automatic clue or End Observation clicks.",
             "Clue Click Interval (s)": (
@@ -135,7 +153,7 @@ class AutoCollectCluesTask(ForegroundGuard, GameTriggerTask):
         """在整帧内找出全部线索实例，并合并多个模板对同一图标的重复命中。"""
         frame_height, frame_width = frame.shape[:2]
         candidates = []
-        for template in CLUE_TEMPLATES:
+        for template in CLUE_SEARCH_TEMPLATES:
             # 每个模板都搜完整画面且不限制命中数量：线索可能在任意位置，数量也可能多于三个。
             candidates.extend(
                 self.find_feature(
@@ -182,7 +200,7 @@ class AutoCollectCluesTask(ForegroundGuard, GameTriggerTask):
             return False
 
         threshold = float(self.config.get("Match Threshold", 0.8))
-        # 先在整帧确认「线索收集」界面标记；找不到标记时绝不搜索或点击线索图标。
+        # 先在整帧确认「线索收集」界面标记；标题没识别到时，用右下角的寻找线索操作提示兜底。
         interface_box = self.find_one(
             CLUE_INTERFACE_TEMPLATE,
             threshold=threshold,
@@ -192,7 +210,19 @@ class AutoCollectCluesTask(ForegroundGuard, GameTriggerTask):
             to_x=1,
             to_y=1,
         )
+        search_prompt_box = None
         if not interface_box:
+            search_prompt_box = self.find_one(
+                SEARCH_PROMPT_TEMPLATE,
+                threshold=threshold,
+                frame=frame,
+                x=SEARCH_PROMPT_SEARCH_X,
+                y=SEARCH_PROMPT_SEARCH_Y,
+                to_x=1,
+                to_y=1,
+            )
+        searching_interface = interface_box or search_prompt_box
+        if not searching_interface:
             # 已离开线索收集界面，清空记忆；下次进入时同一个位置的新线索仍可点击。
             self._recent_clicks.clear()
         else:
@@ -234,11 +264,12 @@ class AutoCollectCluesTask(ForegroundGuard, GameTriggerTask):
                 record_diagnostic(
                     self, "match",
                     visible=len(boxes), available=len(available),
-                    interface_box=describe_box(interface_box), box=describe_box(box),
+                    interface_box=describe_box(searching_interface), box=describe_box(box),
                 )
+                interface_confidence = float(searching_interface.confidence)
                 logger.info(
                     f"{len(boxes)} unique clue(s) visible on clue-collection screen "
-                    f"(interface conf={interface_box.confidence:.2f}): next={box} conf={box.confidence:.2f}"
+                    f"(interface conf={interface_confidence:.2f}): next={box} conf={box.confidence:.2f}"
                 )
                 if not self._is_foreground():  # 匹配期间切到其他窗口则丢弃结果。
                     record_poll(
@@ -286,23 +317,43 @@ class AutoCollectCluesTask(ForegroundGuard, GameTriggerTask):
 
         # 结束时界面标题会从「点击收集线索」变为「线索已集齐」，线索收集界面标记可能同时消失；
         # 因此结束观察不依赖该标记，但仍要求画面上没有可见线索，且只在右下角搜索。
-        end_box = self.find_one(
-            END_OBSERVATION_TEMPLATE,
-            threshold=threshold,
-            frame=frame,
-            x=END_OBSERVATION_SEARCH_X,
-            y=END_OBSERVATION_SEARCH_Y,
-            to_x=1,
-            to_y=1,
-        )
+        end_box = None
+        for template in END_OBSERVATION_TEMPLATES:
+            end_box = self.find_one(
+                template,
+                threshold=threshold,
+                frame=frame,
+                x=END_OBSERVATION_SEARCH_X,
+                y=END_OBSERVATION_SEARCH_Y,
+                to_x=1,
+                to_y=1,
+            )
+            if end_box:
+                break
         if not end_box:
-            if interface_box:
-                record_poll(
-                    self, "no_clues", interval=1.0, threshold=threshold,
-                    interface_box=describe_box(interface_box),
+            if searching_interface:
+                # 标题或右下提示确认还在寻找线索，但没有可见线索，也未出现结束按钮：按住 S 转动镜头继续找。
+                if not self._is_foreground():
+                    record_poll(self, "focus_lost_before_search_move")
+                    return False
+                self.send_key(
+                    SEARCH_MOVE_KEY,
+                    down_time=SEARCH_MOVE_HOLD_SECONDS,
+                    after_sleep=SEARCH_MOVE_SETTLE_SECONDS,
                 )
-            else:
-                record_poll(self, "interface_miss", interval=1.0, threshold=threshold)
+                record_diagnostic(
+                    self, "search_move",
+                    key=SEARCH_MOVE_KEY,
+                    hold_seconds=SEARCH_MOVE_HOLD_SECONDS,
+                    settle_seconds=SEARCH_MOVE_SETTLE_SECONDS,
+                    interface_source="title" if interface_box else "prompt",
+                )
+                logger.info(
+                    f"No visible clues on the active clue search screen; held '{SEARCH_MOVE_KEY}' for "
+                    f"{SEARCH_MOVE_HOLD_SECONDS:.1f}s to move the camera and will scan again."
+                )
+                return True
+            record_poll(self, "interface_miss", interval=1.0, threshold=threshold)
             return False
 
         record_diagnostic(

@@ -1,37 +1,84 @@
-"""Directly launch Silver Palace without the official launcher.
+"""Launch Silver Palace through the official launcher.
 
-The game verifies a launch token created by ``SilverPalaceLauncherCN.exe`` in
-local shared memory.  A plain ``SilverPalaceClient-Win64-Shipping.exe`` launch
-therefore exits silently a few seconds after start.  This module reproduces the
-launcher's local handshake and then lets ok-script's normal startup flow wait
-for the game window.
-
-The handshake format is based on WGecy/SilverPalaceQuickLaunch (MIT):
-https://github.com/WGecy/SilverPalaceQuickLaunch
+The game verifies a launch token created by the official launcher, so ok-spa no
+longer starts the Shipping executable directly.  Instead it starts
+``Launcher.exe`` (or reuses an already running launcher), finds the launcher's
+"开始游戏" button through Windows UI Automation, brings the launcher to the
+foreground and performs a real mouse click.  When the launcher needs an update
+it clicks the update button (or resumes a paused update) and waits for the
+update to finish before clicking "开始游戏".  ok-script's normal startup flow
+then waits for the game window.
 """
 from __future__ import annotations
 
-import base64
-import ctypes
-import json
 import os
-import shlex
 import subprocess
 import threading
 import time
-import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
-from ctypes import wintypes
 
 from ok import Logger
 from ok.core.events import communicate
 from ok.core.icons import Icon
 from ok.util.config import ConfigOption
 
+from src.mcp_context import is_mcp_execution
+
 logger = Logger.get_logger(__name__)
 
 SHIPPING_EXE_NAME = 'SilverPalaceClient-Win64-Shipping.exe'
-GAME_ROOT_DIR = os.path.join('SilverPalace', 'Binaries', 'Win64', SHIPPING_EXE_NAME)
+LAUNCHER_EXE_NAME = 'Launcher.exe'
+LAUNCHER_UI_EXE_NAME = 'SilverPalaceLauncherCN.exe'
+GAME_WINDOW_CLASS = 'UnrealWindow'
+LAUNCHER_WINDOW_TITLE = '白银之城'
+START_BUTTON_TEXT = '开始游戏'
+RUNNING_BUTTON_TEXT = '游戏运行中'
+
+# The official launcher can change its main button to an update prompt.  These
+# labels are normalized (all whitespace removed) before classification.
+UPDATE_ACTION_TEXTS = frozenset({
+    '更新', '更新游戏', '立即更新', '现在更新', '开始更新', '下载更新', '更新资源',
+    '更新客户端', '更新版本', '版本更新', '检查更新', '获取更新', '安装更新',
+    '应用更新', '重启并更新', '更新并重启', '立即安装', '安装', '升级', '立即升级',
+    '升级游戏', '更新补丁', '安装补丁', '下载补丁', '应用补丁', '继续', '继续更新',
+    '继续下载', '恢复下载', '继续下载更新', '继续更新下载', '重启', '重启启动器',
+    '重启以更新', '重启并安装', '重试', '重试更新', '重新更新', '重新下载',
+})
+UPDATE_FAILURE_KEYWORDS = (
+    '失败', '出错', '错误', '异常', '无法更新', '无法下载', '无法安装',
+    '磁盘空间不足', '网络异常', '校验不通过',
+)
+# While an update is running the main button may offer to pause or cancel it.
+# Those labels must never be clicked as if they started/resumed the update.
+UPDATE_NON_ACTION_KEYWORDS = (
+    '停止更新', '取消更新', '暂停更新', '停止下载', '取消下载', '暂停下载',
+    '停止安装', '取消安装', '暂停安装', '停止解压', '取消解压', '暂停解压',
+    '停止校验', '取消校验', '暂停校验',
+)
+UPDATE_POSTPONE_KEYWORDS = ('稍后更新', '稍后安装', '稍后下载', '暂不更新', '暂不升级')
+UPDATE_PROGRESS_MARKERS = (
+    '正在', '中', '%', '％', '…', '...', '完成', '准备', '等待', '排队', '暂停',
+)
+UPDATE_PROGRESS_WORDS = (
+    '更新', '升级', '下载', '校验', '验证', '检查', '解压', '安装', '应用', '补丁',
+    '资源', '版本', '重启', '修复',
+)
+
+LAUNCHER_WINDOW_TIMEOUT = 30.0
+LAUNCHER_BUTTON_TIMEOUT = 90.0
+LAUNCHER_POLL_INTERVAL = 0.5
+LAUNCHER_UPDATE_TIMEOUT = 12 * 60 * 60.0
+LAUNCHER_UPDATE_PROGRESS_INTERVAL = 5.0
+LAUNCHER_UPDATE_LOG_INTERVAL = 30.0
+LAUNCHER_UPDATE_CLICK_RETRY = 10.0
+LAUNCHER_UPDATE_MAX_CLICKS = 2
+LAUNCHER_RESTART_GRACE = 15.0
+LAUNCHER_MAX_RESTARTS = 2
+LAUNCH_CONFIRM_TIMEOUT = 30.0
+LAUNCH_CONFIRM_POLL_INTERVAL = 0.25
+
 # A closing game process can linger for a few seconds after its window is gone.
 # Wait for it to exit (then launch once) or for a starting window to appear
 # (then restore it) instead of giving up or starting a duplicate process.
@@ -45,28 +92,19 @@ game_launch_option = ConfigOption(
     {GAME_PATH_KEY: '', AUTO_START_KEY: True},
     config_type={GAME_PATH_KEY: {'type': 'line_edit', 'minimum_width': 480, 'maximum_width': 800}},
     config_description={
-        GAME_PATH_KEY: '《白银之城》SilverPalaceClient-Win64-Shipping.exe 或游戏根目录的完整路径；留空自动查找。',
+        GAME_PATH_KEY: '《白银之城》官方启动器 Launcher.exe、其安装目录或游戏目录的完整路径；留空自动查找。',
         AUTO_START_KEY: '检测到游戏窗口可用（未最小化、未移出屏幕）时自动启动右上角的 ok-spa 总开关；关闭后只手动启动。',
     },
     icon=Icon.GAME,
 )
 
-# Mirrored from the official launcher handshake (see upstream project above).
-_SECTION_SIZE = 0x800
-_TICKET_TAIL = 'dnMwVTlKbzFJejNUcEVmblRPUkhtN0Vo'
-_KEY = base64.b64decode('dnMwVTlKbzFJejNUcEVmblRPUkhtN0Vo')  # AES-192
-_IV = base64.b64decode('MWFPUkZnNXRDMkFUNU1CTQ==')
-
-PAGE_READWRITE = 0x04
-FILE_MAP_ALL_ACCESS = 0x000F001F
-
-_GAME_PATH_NOT_FOUND = (
-    '无法启动《白银之城》：没有找到 SilverPalaceClient-Win64-Shipping.exe。'
-    '请在 设置 → Game Launch → Game Path 填写游戏路径（Shipping.exe 或游戏根目录）。'
+_LAUNCHER_PATH_NOT_FOUND = (
+    '无法启动《白银之城》：没有找到官方启动器 Launcher.exe。'
+    '请在 设置 → Game Launch → Game Path 填写官方启动器 Launcher.exe 或其安装目录。'
 )
-_GAME_PATH_INVALID = (
+_LAUNCHER_PATH_INVALID = (
     '无法启动《白银之城》：设置中的 Game Path 无效：{path}。'
-    '请填写 SilverPalaceClient-Win64-Shipping.exe 或游戏根目录。'
+    '请填写官方启动器 Launcher.exe 或其安装目录。'
 )
 
 
@@ -74,79 +112,54 @@ class QuickLaunchError(RuntimeError):
     """A launch could not be prepared or started; the message is user-facing."""
 
 
+class _LaunchCancelled(Exception):
+    """The user cancelled the current start from ok-script's run bar."""
+
+
+# Set by install_game_launch() while a StartController start is in progress.
+# StartController._cancelled() reports the cancel button, logs the cancellation
+# and finishes the run bar's "starting" state, so all launcher waits just need
+# to unwind quietly without showing an error.
+_cancel_check: ContextVar = ContextVar('quick_launch_cancel_check', default=None)
+
+
+def _raise_if_cancelled() -> None:
+    check = _cancel_check.get()
+    if check is None:
+        return
+    try:
+        cancelled = bool(check())
+    except Exception as e:
+        logger.debug(f'failed to read the start cancellation state: {e}')
+        return
+    if cancelled:
+        raise _LaunchCancelled()
+
+
+@contextmanager
+def _cancellation_scope(controller):
+    check = getattr(controller, '_cancelled', None)
+    if not callable(check):
+        yield
+        return
+    token = _cancel_check.set(check)
+    try:
+        yield
+    finally:
+        _cancel_check.reset(token)
+
+
 @dataclass(frozen=True)
-class LaunchPlan:
-    exe_path: str
-    game_dir: str
-    section_name: str
-    payload: bytes
-    key_arg: str
+class LauncherButton:
+    text: str
+    left: int
+    top: int
+    right: int
+    bottom: int
 
     @property
-    def argv(self):
-        return [self.exe_path, 'SilverPalace', '-Key=' + self.key_arg]
-
-
-def _encrypt(data: bytes) -> bytes:
-    """AES-CBC + PKCS7, then base64 (same as the official launcher)."""
-    from cryptography.hazmat.primitives import padding
-    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-
-    padder = padding.PKCS7(128).padder()
-    padded = padder.update(data) + padder.finalize()
-    encryptor = Cipher(algorithms.AES(_KEY), modes.CBC(_IV)).encryptor()
-    cipher = encryptor.update(padded) + encryptor.finalize()
-    return base64.b64encode(cipher)
-
-
-def derive_game_dir(exe_path: str) -> str:
-    """Return the install root from ``...\\SilverPalace\\Binaries\\Win64\\X.exe``."""
-    directory = os.path.abspath(exe_path)
-    for _ in range(4):
-        directory = os.path.dirname(directory)
-    return directory if os.path.isdir(directory) else os.path.dirname(os.path.abspath(exe_path))
-
-
-def _find_shipping_in_dir(root: str, max_depth: int = 5) -> str | None:
-    root = os.path.abspath(root)
-    direct = (
-        os.path.join(root, GAME_ROOT_DIR),
-        os.path.join(root, SHIPPING_EXE_NAME),
-    )
-    for candidate in direct:
-        if os.path.isfile(candidate):
-            return candidate
-    if not os.path.isdir(root):
-        return None
-    base_depth = root.rstrip('\\/').count(os.sep)
-    for dirpath, dirnames, filenames in os.walk(root):
-        if dirpath.count(os.sep) - base_depth >= max_depth:
-            dirnames[:] = []
-        for filename in filenames:
-            if filename.casefold() == SHIPPING_EXE_NAME.casefold():
-                return os.path.join(dirpath, filename)
-    return None
-
-
-def normalize_game_exe(raw: str | os.PathLike | None) -> str | None:
-    """Accept the Shipping exe, the game root, or ``SilverPalaceClient.exe``."""
-    if not raw:
-        return None
-    path = os.path.expandvars(os.path.expanduser(str(raw).strip().strip('"')))
-    if not path:
-        return None
-    path = os.path.abspath(path)
-    if os.path.isdir(path):
-        return _find_shipping_in_dir(path)
-    if not os.path.isfile(path):
-        return None
-    if os.path.basename(path).casefold() == SHIPPING_EXE_NAME.casefold():
-        return path
-    basename = os.path.basename(path).casefold()
-    if basename in ('silverpalaceclient.exe', 'silverpalacelaunchercn.exe'):
-        parent = os.path.dirname(path)
-        return _find_shipping_in_dir(parent) or _find_shipping_in_dir(os.path.dirname(parent))
-    return None
+    def center(self) -> tuple[int, int]:
+        return (self.left + self.right) // 2, (self.top + self.bottom) // 2
 
 
 def running_game_exe() -> str | None:
@@ -189,7 +202,14 @@ def _game_process_ids() -> set[int]:
 
 
 def find_game_window() -> int:
-    """Return the game's top-level window even when it is minimized or hidden."""
+    """Return the game's real Unreal window even when it is minimized or hidden.
+
+    A running Shipping process can own hidden helper/message windows (for
+    example ``Base_PowerMessageWindow`` or ``ClassRGH36APC``).  Those are not
+    the game window; passing one to ShowWindow/SetForegroundWindow can block
+    the start thread indefinitely and prevents the official launcher from
+    ever being opened.  Only ``UnrealWindow`` is a real game window.
+    """
     if os.name != 'nt':
         return 0
     pids = _game_process_ids()
@@ -201,15 +221,15 @@ def find_game_window() -> int:
     except Exception as e:
         logger.debug(f'failed to import win32 window helpers: {e}')
         return 0
-    candidates: list[tuple[int, int]] = []
+    candidates: list[int] = []
 
     def collect(hwnd, _):
         try:
             _, pid = win32process.GetWindowThreadProcessId(hwnd)
             if pid in pids:
                 class_name = win32gui.GetClassName(hwnd)
-                if class_name != 'ConsoleWindowClass':
-                    candidates.append((0 if class_name == 'UnrealWindow' else 1, hwnd))
+                if class_name == GAME_WINDOW_CLASS:
+                    candidates.append(hwnd)
         except Exception:
             pass
         return True
@@ -218,36 +238,31 @@ def find_game_window() -> int:
         win32gui.EnumWindows(collect, None)
     except Exception as e:
         logger.debug(f'failed to enumerate game windows: {e}')
-    candidates.sort()
-    return candidates[0][1] if candidates else 0
+    return min(candidates) if candidates else 0
 
 
-def restore_game_window(*, quiet: bool = False) -> int:
-    """Restore and bring the running game's window to the front; return its hwnd."""
-    if os.name != 'nt':
-        return 0
+def _ensure_window_visible(hwnd) -> None:
+    import win32con
+    import win32gui
+
+    if not win32gui.IsWindowVisible(hwnd):
+        win32gui.ShowWindow(hwnd, win32con.SW_SHOW)
+    if win32gui.IsIconic(hwnd):
+        win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+
+
+def _activate_window(hwnd) -> bool:
+    """Restore a window and bring it to the foreground; return whether it worked."""
     try:
         import win32con
         import win32gui
-    except Exception as e:
-        logger.debug(f'failed to import win32 window helpers: {e}')
-        return 0
-    hwnd = find_game_window()
-    if not hwnd:
-        if not quiet:
-            logger.warning('Silver Palace is running but its window could not be found')
-        return 0
-    try:
-        if win32gui.IsIconic(hwnd):
-            win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
-        elif not win32gui.IsWindowVisible(hwnd):
-            win32gui.ShowWindow(hwnd, win32con.SW_SHOW)
+
+        _ensure_window_visible(hwnd)
         try:
             win32gui.BringWindowToTop(hwnd)
             win32gui.SetForegroundWindow(hwnd)
             if win32gui.GetForegroundWindow() == hwnd:
-                logger.info(f'restored the running Silver Palace window {hwnd}')
-                return hwnd
+                return True
         except Exception:
             pass
         # Windows blocks SetForegroundWindow from a background process unless it
@@ -265,16 +280,33 @@ def restore_game_window(*, quiet: bool = False) -> int:
             win32gui.SetWindowPos(hwnd, win32con.HWND_NOTOPMOST, 0, 0, 0, 0, flags)
         except Exception:
             pass
-        win32gui.BringWindowToTop(hwnd)
-        win32gui.SetForegroundWindow(hwnd)
-        logger.info(f'restored the running Silver Palace window {hwnd}')
-        return hwnd
+        try:
+            win32gui.BringWindowToTop(hwnd)
+            win32gui.SetForegroundWindow(hwnd)
+            return win32gui.GetForegroundWindow() == hwnd
+        except Exception:
+            return False
     except Exception as e:
-        if quiet:
-            logger.debug(f'failed to restore the running game window: {e}')
-        else:
-            logger.error(f'failed to restore the running game window: {e}', e)
+        logger.debug(f'failed to activate window {hwnd}: {e}')
+        return False
+
+
+def restore_game_window(*, quiet: bool = False) -> int:
+    """Restore and bring the running game's window to the front; return its hwnd."""
+    if os.name != 'nt':
         return 0
+    hwnd = find_game_window()
+    if not hwnd:
+        if not quiet:
+            logger.warning('Silver Palace is running but its window could not be found')
+        return 0
+    if _activate_window(hwnd):
+        logger.info(f'restored the running Silver Palace window {hwnd}')
+    elif quiet:
+        logger.debug(f'could not bring the running Silver Palace window {hwnd} to the front')
+    else:
+        logger.warning(f'could not bring the running Silver Palace window {hwnd} to the front')
+    return hwnd
 
 
 def _registry_install_roots() -> list[str]:
@@ -346,16 +378,118 @@ def _default_install_roots() -> list[str]:
     return roots
 
 
-def discover_game_exe(device_exe: str | None = None) -> str | None:
-    """Find the game from config/env/running process/registry/default folders."""
-    candidates = [os.environ.get('SILVER_PALACE_GAME_PATH'), device_exe]
-    running = running_game_exe()
-    if running:
-        candidates.append(running)
+def _launcher_in_install_root(root: str) -> str | None:
+    """Return Launcher.exe (or the versioned UI exe) under an install root."""
+    root = os.path.abspath(root)
+    direct = os.path.join(root, LAUNCHER_EXE_NAME)
+    if os.path.isfile(direct):
+        return direct
+    if not os.path.isdir(root):
+        return None
+    try:
+        with os.scandir(root) as entries:
+            for entry in entries:
+                if not entry.is_dir():
+                    continue
+                candidate = os.path.join(entry.path, LAUNCHER_UI_EXE_NAME)
+                if os.path.isfile(candidate):
+                    return candidate
+    except OSError:
+        pass
+    return None
+
+
+def normalize_launcher_exe(raw: str | os.PathLike | None) -> str | None:
+    """Accept Launcher.exe, the install root, a versioned launcher exe, or a game path."""
+    if not raw:
+        return None
+    path = os.path.expandvars(os.path.expanduser(str(raw).strip().strip('"')))
+    if not path:
+        return None
+    path = os.path.abspath(path)
+    if os.path.isfile(path):
+        basename = os.path.basename(path).casefold()
+        if basename == LAUNCHER_EXE_NAME.casefold():
+            return path
+        if basename == LAUNCHER_UI_EXE_NAME.casefold():
+            parent = os.path.dirname(path)
+            for candidate in (os.path.join(os.path.dirname(parent), LAUNCHER_EXE_NAME),
+                              os.path.join(parent, LAUNCHER_EXE_NAME)):
+                if os.path.isfile(candidate):
+                    return candidate
+            return path
+        directory = os.path.dirname(path)
+    elif os.path.isdir(path):
+        directory = path
+    else:
+        return None
+    # Walk up from a game folder or versioned launcher folder to the install root.
+    for _ in range(6):
+        found = _launcher_in_install_root(directory)
+        if found:
+            return found
+        parent = os.path.dirname(directory)
+        if parent == directory:
+            break
+        directory = parent
+    return None
+
+
+def _launcher_process_ids() -> set[int]:
+    pids: set[int] = set()
+    try:
+        import psutil
+        for process in psutil.process_iter(['name', 'pid', 'exe']):
+            try:
+                info = process.info
+                name = (info.get('name') or '').casefold()
+                exe = info.get('exe') or ''
+                if name == LAUNCHER_UI_EXE_NAME.casefold():
+                    pids.add(info['pid'])
+                elif name == LAUNCHER_EXE_NAME.casefold() and 'silverpalace' in exe.casefold():
+                    pids.add(info['pid'])
+            except Exception:
+                continue
+    except Exception as e:
+        logger.debug(f'failed to get launcher process ids: {e}')
+    return pids
+
+
+def running_launcher_exe() -> str | None:
+    """Return the executable path of a running official launcher, if any."""
+    try:
+        import psutil
+    except Exception:
+        return None
+    try:
+        for process in psutil.process_iter(['name', 'exe']):
+            info = process.info
+            name = (info.get('name') or '').casefold()
+            exe = info.get('exe') or ''
+            if name == LAUNCHER_UI_EXE_NAME.casefold():
+                return os.path.abspath(exe) if exe and os.path.isfile(exe) else ''
+            if name == LAUNCHER_EXE_NAME.casefold() and 'silverpalace' in exe.casefold():
+                if exe and os.path.isfile(exe):
+                    return os.path.abspath(exe)
+                return ''
+    except Exception as e:
+        logger.debug(f'failed to inspect running launcher process: {e}')
+    return None
+
+
+def discover_launcher_exe(device_exe: str | None = None) -> str | None:
+    """Find the official launcher from env/running process/registry/default folders."""
+    candidates = [
+        os.environ.get('SILVER_PALACE_LAUNCHER_PATH'),
+        os.environ.get('SILVER_PALACE_GAME_PATH'),
+        running_launcher_exe(),
+        running_game_exe(),
+        device_exe,
+    ]
     candidates.extend(_registry_install_roots())
     candidates.extend(_default_install_roots())
     for candidate in candidates:
-        exe = normalize_game_exe(candidate)
+        exe = normalize_launcher_exe(candidate)
         if exe:
             return exe
     return None
@@ -371,165 +505,464 @@ def _configured_game_path() -> str:
         return ''
 
 
-def resolve_game_exe(device: dict | None = None) -> str:
-    """Resolve the Shipping exe, preferring the explicit Game Path setting."""
+def resolve_launcher_exe(device: dict | None = None) -> str:
+    """Resolve Launcher.exe, preferring the explicit Game Path setting."""
     raw = _configured_game_path()
     if raw:
-        exe = normalize_game_exe(raw)
+        exe = normalize_launcher_exe(raw)
         if not exe:
-            raise QuickLaunchError(_GAME_PATH_INVALID.format(path=raw))
+            raise QuickLaunchError(_LAUNCHER_PATH_INVALID.format(path=raw))
         return exe
-    exe = discover_game_exe(device_exe=(device or {}).get('full_path'))
+    exe = discover_launcher_exe(device_exe=(device or {}).get('full_path'))
     if not exe:
-        raise QuickLaunchError(_GAME_PATH_NOT_FOUND)
+        raise QuickLaunchError(_LAUNCHER_PATH_NOT_FOUND)
     return exe
 
 
-def build_payload(game_dir: str, ticket: str, click_id: str, device_udid: str) -> bytes:
-    obj = {
-        'InstallDir': game_dir,
-        'Ticket': ticket,
-        'env': 'official_cn_release',
-        'account': '',
-        'SubPlatform': 'windows_release',
-        'TrackId': '',
-        'DeviceUDID': device_udid,
-        'IpcPipeName': '',
-        'ClickId': click_id,
-        'heEpicEnv': '',
-    }
-    data = json.dumps(obj, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
-    if len(data) + 16 > _SECTION_SIZE:
-        raise QuickLaunchError(f'launch payload is too large: {len(data)} bytes')
-    return _encrypt(data)
+def find_launcher_window() -> int:
+    """Return the official launcher's real top-level UI window.
 
-
-def build_launch_plan(exe_path: str, now: float | None = None, new_id=None) -> LaunchPlan:
-    exe_path = os.path.abspath(exe_path)
-    if not os.path.isfile(exe_path):
-        raise QuickLaunchError(f'游戏程序不存在：{exe_path}')
-    game_dir = derive_game_dir(exe_path)
-    new_id = new_id or (lambda: uuid.uuid4().hex)
-    timestamp = str(int(time.time() if now is None else now))
-    ticket = '|'.join((timestamp, new_id(), new_id(), new_id(), _TICKET_TAIL))
-    click_id = new_id()
-    device_udid = new_id()
-    section_name = 'SilverPalace_' + new_id()
-    payload = build_payload(game_dir, ticket, click_id, device_udid)
-    key_arg = _encrypt(section_name.encode('utf-8')).decode('ascii')
-    return LaunchPlan(exe_path, game_dir, section_name, payload, key_arg)
-
-
-def _kernel32():
-    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-    kernel.CreateFileMappingW.restype = wintypes.HANDLE
-    kernel.CreateFileMappingW.argtypes = [
-        wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD,
-        wintypes.DWORD, wintypes.DWORD, wintypes.LPCWSTR,
-    ]
-    kernel.MapViewOfFile.restype = ctypes.c_void_p
-    kernel.MapViewOfFile.argtypes = [
-        wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD,
-        wintypes.DWORD, ctypes.c_size_t,
-    ]
-    kernel.UnmapViewOfFile.argtypes = [ctypes.c_void_p]
-    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-    return kernel
-
-
-def create_game_section(section_name: str, payload: bytes):
-    """Create and fill the launcher shared memory section; keep it alive."""
-    kernel = _kernel32()
-    invalid_handle = wintypes.HANDLE(-1).value
-    hmap = kernel.CreateFileMappingW(
-        invalid_handle, None, PAGE_READWRITE, 0, _SECTION_SIZE, section_name)
-    if not hmap:
-        raise QuickLaunchError(f'CreateFileMappingW 失败：{ctypes.get_last_error()}')
-    view = kernel.MapViewOfFile(hmap, FILE_MAP_ALL_ACCESS, 0, 0, _SECTION_SIZE)
-    if not view:
-        error = ctypes.get_last_error()
-        kernel.CloseHandle(hmap)
-        raise QuickLaunchError(f'MapViewOfFile 失败：{error}')
-    ctypes.memset(view, 0, _SECTION_SIZE)
-    ctypes.memmove(view, payload, len(payload))
-    return kernel, hmap, view
-
-
-def close_game_section(kernel, hmap, view):
+    Qt creates several internal top-level helper windows in the launcher
+    process.  In particular ``QTrayIconMessageWindow`` is a hidden message
+    window; calling ShowWindow on it turns it into a large blank white window.
+    Only real ``QWindow`` UI windows are eligible here, and any tray helper that
+    was previously shown is restored to its hidden state.
+    """
+    if os.name != 'nt':
+        return 0
+    pids = _launcher_process_ids()
+    if not pids:
+        return 0
     try:
-        if view:
-            kernel.UnmapViewOfFile(view)
-        if hmap:
-            kernel.CloseHandle(hmap)
+        import win32gui
+        import win32process
     except Exception as e:
-        logger.debug(f'failed to close launch section: {e}')
+        logger.debug(f'failed to import win32 window helpers: {e}')
+        return 0
+    candidates: list[tuple[int, int, int, int]] = []
+    tray_helpers: list[int] = []
 
-
-class LaunchSession:
-    """Own the shared memory section until the launched game process exits."""
-
-    def __init__(self, process, kernel, hmap, view, section_name):
-        self.process = process
-        self.section_name = section_name
-        self._kernel = kernel
-        self._hmap = hmap
-        self._view = view
-        self._closed = False
-        self._lock = threading.Lock()
-        self._thread = threading.Thread(target=self._wait_for_exit, name='QuickLaunchCleanup', daemon=True)
-
-    def start_cleanup(self):
-        self._thread.start()
-
-    def _wait_for_exit(self):
+    def collect(hwnd, _):
         try:
-            self.process.wait()
+            _, pid = win32process.GetWindowThreadProcessId(hwnd)
+            if pid not in pids:
+                return True
+            class_name = win32gui.GetClassName(hwnd) or ''
+            if class_name == 'ConsoleWindowClass':
+                return True
+            title = win32gui.GetWindowText(hwnd) or ''
+            if 'TrayIcon' in class_name or 'TrayIcon' in title:
+                if win32gui.IsWindowVisible(hwnd):
+                    tray_helpers.append(hwnd)
+                return True
+            if 'QWindow' not in class_name:
+                return True
+            rect = win32gui.GetWindowRect(hwnd)
+            width = max(0, rect[2] - rect[0])
+            height = max(0, rect[3] - rect[1])
+            # Qt creates hidden 1x1 placeholder QWindows before the real UI is
+            # ready; they are not the launcher window and must never be shown.
+            if width <= 1 or height <= 1:
+                return True
+            area = width * height
+            visible = 1 if win32gui.IsWindowVisible(hwnd) else 0
+            candidates.append((
+                0 if title == LAUNCHER_WINDOW_TITLE else 1,
+                -visible,
+                -area,
+                hwnd,
+            ))
+        except Exception:
+            pass
+        return True
+
+    try:
+        win32gui.EnumWindows(collect, None)
+    except Exception as e:
+        logger.debug(f'failed to enumerate launcher windows: {e}')
+    for helper in tray_helpers:
+        try:
+            logger.info(f'hiding the official launcher tray helper window {helper}')
+            win32gui.ShowWindow(helper, 0)
         except Exception as e:
-            logger.debug(f'waiting for game process failed: {e}')
-        finally:
-            self.close()
-
-    def close(self):
-        with self._lock:
-            if self._closed:
-                return
-            self._closed = True
-            close_game_section(self._kernel, self._hmap, self._view)
-            with _sessions_lock:
-                _sessions.pop(self.process.pid, None)
+            logger.debug(f'failed to hide launcher tray helper window {helper}: {e}')
+    candidates.sort()
+    return candidates[0][3] if candidates else 0
 
 
-_sessions: dict[int, LaunchSession] = {}
-_sessions_lock = threading.Lock()
+_uia_lock = threading.Lock()
+_uia_thread_local = threading.local()
 
 
-def launch_game(exe_path: str, arguments: str | None = None) -> LaunchSession:
-    """Start the game with a valid launch-token handshake and keep it alive."""
-    plan = build_launch_plan(exe_path)
-    argv = plan.argv + (shlex.split(arguments) if arguments else [])
-    kernel, hmap, view = create_game_section(plan.section_name, plan.payload)
+def _get_uia():
+    cached = getattr(_uia_thread_local, 'value', None)
+    if cached is not None:
+        return cached
+    with _uia_lock:
+        import comtypes
+        import comtypes.client
+        try:
+            comtypes.CoInitialize()
+        except Exception as e:
+            # Another component may already have initialized COM with a different
+            # threading model; UIA can still be used from this thread.
+            logger.debug(f'COM initialization note: {e}')
+        comtypes.client.GetModule('UIAutomationCore.dll')
+        from comtypes.gen import UIAutomationClient as UIA
+        uia = comtypes.client.CreateObject(UIA.CUIAutomation, interface=UIA.IUIAutomation)
+    value = (uia, UIA)
+    _uia_thread_local.value = value
+    return value
+
+
+def _find_status_button(uia, UIA, root) -> LauncherButton | None:
+    """Find the text/rect of the launcher's status button (开始游戏/游戏运行中/...)."""
+    walker = uia.ControlViewWalker
+    elements = root.FindAll(UIA.TreeScope_Descendants, uia.CreateTrueCondition())
+    count = elements.Length
+    found: list[LauncherButton] = []
+    for index in range(count):
+        element = elements.GetElement(index)
+        text = (element.CurrentName or '').strip()
+        if not text:
+            continue
+        parent = walker.GetParentElement(element)
+        if not parent or parent.CurrentClassName != 'GameStatusButton':
+            continue
+        rect = parent.CurrentBoundingRectangle
+        if rect.right <= rect.left or rect.bottom <= rect.top:
+            continue
+        found.append(LauncherButton(text, int(rect.left), int(rect.top),
+                                    int(rect.right), int(rect.bottom)))
+    for button in found:
+        if button.text == START_BUTTON_TEXT:
+            return button
+    if found:
+        return found[0]
+    # Fallback: some launcher builds expose the text directly on the button.
+    for index in range(count):
+        element = elements.GetElement(index)
+        if element.CurrentClassName != 'GameStatusButton':
+            continue
+        text = (element.CurrentName or '').strip()
+        if not text:
+            continue
+        rect = element.CurrentBoundingRectangle
+        if rect.right > rect.left and rect.bottom > rect.top:
+            return LauncherButton(text, int(rect.left), int(rect.top),
+                                  int(rect.right), int(rect.bottom))
+    return None
+
+
+def launcher_status(hwnd) -> LauncherButton | None:
+    """Read the launcher's current status button through UI Automation."""
+    if os.name != 'nt' or not hwnd:
+        return None
+    uia, UIA = _get_uia()
+    try:
+        root = uia.ElementFromHandle(hwnd)
+        return _find_status_button(uia, UIA, root)
+    except Exception as e:
+        logger.debug(f'failed to read official launcher UI state: {e}')
+        return None
+
+
+def launch_launcher(exe_path: str) -> subprocess.Popen:
+    """Start the official launcher bootstrap process."""
+    if not os.path.isfile(exe_path):
+        raise QuickLaunchError(f'官方启动器不存在：{exe_path}')
     try:
         process = subprocess.Popen(
-            argv,
-            cwd=os.path.dirname(plan.exe_path),
+            [exe_path],
+            cwd=os.path.dirname(exe_path),
             close_fds=True,
         )
     except Exception as e:
-        close_game_section(kernel, hmap, view)
-        raise QuickLaunchError(f'启动游戏进程失败：{e}') from e
-    session = LaunchSession(process, kernel, hmap, view, plan.section_name)
-    with _sessions_lock:
-        _sessions[process.pid] = session
-    session.start_cleanup()
-    logger.info(f'started Silver Palace without launcher: {plan.exe_path}, pid {process.pid}')
-    return session
+        raise QuickLaunchError(f'启动官方启动器失败：{e}') from e
+    logger.info(f'started official Silver Palace launcher: {exe_path}, pid {process.pid}')
+    return process
+
+
+def _wait_for_launcher_window(timeout: float | None = None) -> int:
+    timeout = LAUNCHER_WINDOW_TIMEOUT if timeout is None else timeout
+    deadline = time.monotonic() + timeout
+    while True:
+        _raise_if_cancelled()
+        hwnd = find_launcher_window()
+        if hwnd:
+            return hwnd
+        if time.monotonic() >= deadline:
+            return 0
+        time.sleep(LAUNCHER_POLL_INTERVAL)
+
+
+def _normalize_status_text(text: str) -> str:
+    """Remove whitespace/newlines that Qt may insert into UIA label text."""
+    return ''.join((text or '').split())
+
+
+def _classify_launcher_status(text: str) -> str:
+    """Classify the launcher's main button text into a startup state.
+
+    Returns ``start``, ``running``, ``update_action``, ``updating``, ``failed``
+    or ``unknown``.  The launcher's exact update wording is not documented, so
+    classification is deliberately keyword based instead of matching one label.
+    """
+    normalized = _normalize_status_text(text)
+    if normalized == START_BUTTON_TEXT:
+        return 'start'
+    if normalized == RUNNING_BUTTON_TEXT:
+        return 'running'
+    if any(keyword in normalized for keyword in UPDATE_FAILURE_KEYWORDS):
+        return 'failed'
+    if any(keyword in normalized for keyword in UPDATE_NON_ACTION_KEYWORDS):
+        return 'updating'
+    if any(keyword in normalized for keyword in UPDATE_POSTPONE_KEYWORDS):
+        return 'unknown'
+    if normalized in UPDATE_ACTION_TEXTS:
+        return 'update_action'
+    if normalized in ('暂停', '已暂停', '下载暂停', '下载已暂停', '更新暂停', '更新已暂停'):
+        return 'updating'
+    if any(marker in normalized for marker in UPDATE_PROGRESS_MARKERS):
+        if any(word in normalized for word in UPDATE_PROGRESS_WORDS):
+            return 'updating'
+    if any(word in normalized for word in ('更新', '升级')):
+        if any(word in normalized for word in ('校验', '解压', '安装', '应用', '补丁', '资源')):
+            return 'updating'
+        return 'update_action'
+    if any(word in normalized for word in ('校验', '解压', '补丁')):
+        return 'updating'
+    return 'unknown'
+
+
+def _emit_update_progress(remaining: float) -> None:
+    """Keep the ok-script run bar alive while an update exceeds a normal launch."""
+    try:
+        communicate.starting_emulator.emit(False, None, max(1, int(remaining)))
+    except Exception as e:
+        logger.debug(f'failed to report official launcher update progress: {e}')
+
+
+def _mouse_click_button(button: LauncherButton, label: str) -> None:
+    x, y = button.center
+    try:
+        import win32api
+        import win32con
+        win32api.SetCursorPos((x, y))
+        time.sleep(0.05)
+        win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+        try:
+            time.sleep(0.05)
+        finally:
+            win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+    except Exception as e:
+        raise QuickLaunchError(f'点击官方启动器的「{label}」按钮失败：{e}') from e
+    logger.info(f'clicked the official launcher button 「{label}」 at ({x}, {y})')
+
+
+def _click_update_button(hwnd) -> None:
+    """Bring the launcher forward and click its update/resume button."""
+    _raise_if_cancelled()
+    if not _activate_window(hwnd):
+        raise QuickLaunchError(
+            '官方启动器需要更新，但无法将启动器切换到前台。请手动切到官方启动器并点击更新。')
+    button = launcher_status(hwnd)
+    if button is None:
+        raise QuickLaunchError('无法读取官方启动器的更新按钮，请重试。')
+    if _classify_launcher_status(button.text) != 'update_action':
+        logger.info(f'official launcher state changed before clicking update: 「{button.text}」')
+        return
+    logger.info(f'official launcher update button detected: 「{button.text}」')
+    _mouse_click_button(button, button.text)
+
+
+def _wait_for_start_button(timeout: float | None = None, update_timeout: float | None = None,
+                           launcher_exe: str | None = None) -> tuple[int, LauncherButton]:
+    """Wait until the launcher is ready to start, driving its update flow if needed."""
+    timeout = LAUNCHER_BUTTON_TIMEOUT if timeout is None else timeout
+    update_timeout = LAUNCHER_UPDATE_TIMEOUT if update_timeout is None else update_timeout
+    started = time.monotonic()
+    deadline = started + timeout
+    update_deadline = None
+    update_started = False
+    update_clicks: dict[str, int] = {}
+    update_click_times: dict[str, float] = {}
+    last_text = ''
+    last_log_time = 0.0
+    last_progress_emit = 0.0
+    missing_since = None
+    launcher_restarts = 0
+    while True:
+        _raise_if_cancelled()
+        now = time.monotonic()
+        hwnd = find_launcher_window()
+        if hwnd:
+            missing_since = None
+            try:
+                _ensure_window_visible(hwnd)
+            except Exception as e:
+                logger.debug(f'failed to show official launcher window: {e}')
+            button = launcher_status(hwnd)
+            if button:
+                last_text = button.text
+                kind = _classify_launcher_status(button.text)
+                if kind == 'start':
+                    return hwnd, button
+                if kind == 'failed':
+                    raise QuickLaunchError(
+                        f'官方启动器更新失败（当前状态：{button.text}）。请手动处理更新后重试。')
+                if kind == 'update_action':
+                    if not update_started:
+                        update_started = True
+                        update_deadline = now + update_timeout
+                        logger.info(
+                            f'official launcher needs an update before start: 「{button.text}」')
+                    label = _normalize_status_text(button.text)
+                    clicks = update_clicks.get(label, 0)
+                    last_click = update_click_times.get(label, 0.0)
+                    if clicks >= LAUNCHER_UPDATE_MAX_CLICKS:
+                        if now - last_click >= LAUNCHER_UPDATE_CLICK_RETRY:
+                            raise QuickLaunchError(
+                                f'官方启动器更新操作未生效（当前按钮：{button.text}）。'
+                                '请手动处理更新后重试。')
+                    elif clicks == 0 or now - last_click >= LAUNCHER_UPDATE_CLICK_RETRY:
+                        _raise_if_cancelled()
+                        _click_update_button(hwnd)
+                        update_clicks[label] = clicks + 1
+                        update_click_times[label] = time.monotonic()
+                        last_progress_emit = 0.0
+                elif kind == 'updating':
+                    if not update_started:
+                        update_started = True
+                        update_deadline = now + update_timeout
+                        logger.info(
+                            f'official launcher is updating before start: 「{button.text}」')
+                    # A new update phase (download -> verify -> install) may show
+                    # the same action label again; allow it to be clicked afresh.
+                    update_clicks.clear()
+                    update_click_times.clear()
+                    if now - last_log_time >= LAUNCHER_UPDATE_LOG_INTERVAL:
+                        logger.info(f'official launcher update in progress: 「{button.text}」')
+                        last_log_time = now
+                    if now - last_progress_emit >= LAUNCHER_UPDATE_PROGRESS_INTERVAL:
+                        _emit_update_progress(update_deadline - now)
+                        last_progress_emit = now
+        elif update_started and launcher_exe:
+            if missing_since is None:
+                missing_since = now
+            elif (now - missing_since >= LAUNCHER_RESTART_GRACE
+                  and launcher_restarts < LAUNCHER_MAX_RESTARTS
+                  and not _launcher_process_ids()):
+                logger.info('official launcher exited during update, restarting it')
+                launch_launcher(launcher_exe)
+                launcher_restarts += 1
+                missing_since = None
+        now = time.monotonic()
+        if update_started:
+            if now >= update_deadline:
+                state = f'当前状态：{last_text}。' if last_text else '未读取到启动器按钮。'
+                raise QuickLaunchError(
+                    f'官方启动器仍在更新，等待 {int(now - started)} 秒后仍未完成。{state}'
+                    '请等待更新完成后再启动游戏。')
+        elif now >= deadline:
+            break
+        time.sleep(LAUNCHER_POLL_INTERVAL)
+    if last_text == RUNNING_BUTTON_TEXT:
+        raise QuickLaunchError('官方启动器显示「游戏运行中」，但没有检测到游戏进程。请稍后重试或重启官方启动器。')
+    state = f'当前按钮：{last_text}。' if last_text else '未读取到启动按钮。'
+    raise QuickLaunchError(
+        f'官方启动器未出现「{START_BUTTON_TEXT}」按钮。{state}请确认启动器已完成更新并已登录。')
+
+
+def click_start_button(hwnd) -> bool:
+    """Bring the launcher forward and click its 开始游戏 button with real mouse input.
+
+    Returns ``True`` when a real click was sent, or ``False`` when the
+    launcher already reports that the game is running and no click was needed.
+    """
+    _raise_if_cancelled()
+    if not _activate_window(hwnd):
+        raise QuickLaunchError('无法将官方启动器切换到前台，请手动切到官方启动器后重试。')
+    button = launcher_status(hwnd)
+    if button is None:
+        raise QuickLaunchError('无法读取官方启动器的启动按钮，请重试。')
+    kind = _classify_launcher_status(button.text)
+    if kind == 'running':
+        logger.info('official launcher reports the game is already running; skip clicking')
+        return False
+    if kind in ('update_action', 'updating'):
+        raise QuickLaunchError(
+            f'官方启动器正在更新或需要更新（当前按钮：{button.text}），请等待更新完成后重试。')
+    if button.text != START_BUTTON_TEXT:
+        raise QuickLaunchError(f'官方启动器当前按钮为「{button.text}」，暂时无法启动游戏。')
+    _raise_if_cancelled()
+    _mouse_click_button(button, START_BUTTON_TEXT)
+    return True
+
+
+def _wait_for_game_process(timeout: float | None = None, existing_pids: set[int] | None = None,
+                           require_window: bool = False) -> bool:
+    """Wait for the game to appear after clicking the launcher button.
+
+    ``existing_pids`` are game processes that were already alive before the
+    click (for example a stale, windowless Shipping process).  They must not
+    count as confirmation of the new launch; wait for a new PID or a real
+    game window instead.  ``require_window`` is used when the launcher said
+    the game was already running and no click was sent.
+    """
+    timeout = LAUNCH_CONFIRM_TIMEOUT if timeout is None else timeout
+    deadline = time.monotonic() + timeout
+    while True:
+        _raise_if_cancelled()
+        if require_window:
+            if find_game_window():
+                return True
+        elif existing_pids:
+            if find_game_window() or (_game_process_ids() - existing_pids):
+                return True
+        elif is_game_running():
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(LAUNCH_CONFIRM_POLL_INTERVAL)
+
+
+def launch_via_official_launcher(device: dict | None = None) -> int:
+    """Start the official launcher if needed, click 开始游戏, and confirm the game process."""
+    _raise_if_cancelled()
+    launcher_exe = resolve_launcher_exe(device)
+    existing_game_pids = _game_process_ids()
+    hwnd = find_launcher_window()
+    if hwnd:
+        logger.info('official Silver Palace launcher is already running, reusing its window')
+    else:
+        launch_launcher(launcher_exe)
+        hwnd = _wait_for_launcher_window()
+        if not hwnd:
+            raise QuickLaunchError('官方启动器已启动，但没有找到启动器窗口。请手动打开官方启动器后重试。')
+    hwnd, _button = _wait_for_start_button(launcher_exe=launcher_exe)
+    _raise_if_cancelled()
+    clicked = click_start_button(hwnd)
+    if clicked:
+        if existing_game_pids:
+            confirmed = _wait_for_game_process(existing_pids=existing_game_pids)
+        else:
+            confirmed = _wait_for_game_process()
+    else:
+        confirmed = _wait_for_game_process(require_window=True)
+    if not confirmed:
+        if clicked:
+            raise QuickLaunchError(
+                f'已点击官方启动器的「{START_BUTTON_TEXT}」，但没有检测到游戏进程启动。请检查启动器状态后重试。')
+        raise QuickLaunchError(
+            '官方启动器显示「游戏运行中」，但没有找到游戏窗口。'
+            '可能存在残留的游戏进程，请关闭后重试。')
+    logger.info('Silver Palace was started through the official launcher')
+    return hwnd
 
 
 def _launch_for_device(controller, device):
-    exe_path = resolve_game_exe(device)
-    arguments = (controller._launch_arguments(device)
-                 if hasattr(controller, '_launch_arguments') else None)
-    launch_game(exe_path, arguments)
+    launch_via_official_launcher(device)
 
 
 def _restore_running_game(grace: float | None = None) -> str:
@@ -540,6 +973,7 @@ def _restore_running_game(grace: float | None = None) -> str:
     ``'running'`` when a process is still alive without a restorable window
     after ``grace`` seconds.
     """
+    _raise_if_cancelled()
     if restore_game_window():
         logger.info('Silver Palace is already running, restored its window')
         return 'restored'
@@ -547,12 +981,15 @@ def _restore_running_game(grace: float | None = None) -> str:
         grace = _RUNNING_GAME_RESTORE_GRACE
     deadline = time.monotonic() + grace
     while is_game_running():
+        _raise_if_cancelled()
         if restore_game_window(quiet=True):
             logger.info('Silver Palace is already running, restored its window')
             return 'restored'
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            logger.info('Silver Palace is still running without a restorable window, waiting for it')
+            logger.info(
+                'Silver Palace process is running but has no restorable game window; '
+                'falling back to the official launcher')
             return 'running'
         time.sleep(min(_RUNNING_GAME_RESTORE_POLL, remaining))
     logger.info('Silver Palace exited while restoring its window, launching a new instance')
@@ -566,7 +1003,7 @@ def _is_taskless_controller_start(controller):
 
 
 def install_game_launch(controller):
-    """Route the app's normal Windows start action through the quick launcher."""
+    """Route the app's normal Windows start action through the official launcher."""
     original_start_device = controller.start_device
 
     def start_device(initial_refresh_done=False):
@@ -576,6 +1013,14 @@ def install_game_launch(controller):
         uses_child_session = getattr(manager, 'uses_child_session', lambda: False)()
         if not device or device.get('device') != 'windows' or uses_child_session:
             return original_start_device(initial_refresh_done=initial_refresh_done)
+        if is_mcp_execution(getattr(og, 'executor', None)):
+            # MCP screenshots and code probes use the normal start/prepare path
+            # before running.  They are not a user request to launch the game,
+            # restore its window, or move focus away from the current app.
+            if not device.get('connected'):
+                logger.info('MCP probe will not launch or restore the game window')
+                return False
+            return original_start_device(initial_refresh_done=initial_refresh_done)
         taskless_start = _is_taskless_controller_start(controller)
         if device.get('connected'):
             # Resuming the executor or opening the app must not pull the game
@@ -583,34 +1028,43 @@ def install_game_launch(controller):
             if not taskless_start and is_game_running():
                 restore_game_window()
             return original_start_device(initial_refresh_done=initial_refresh_done)
-        try:
-            # The top-right run switch calls start() without a task. When the
-            # game is not connected, pressing that switch is an explicit request
-            # to launch it; do not skip the quick launcher just because no
-            # one-time task was selected.
-            if is_game_running():
-                # The game can lose its window handle when minimized; never start
-                # a duplicate while it lives.  If the old process is shutting down
-                # and exits while we wait, launch a fresh instance afterwards.
-                if _restore_running_game() == 'exited':
+        with _cancellation_scope(controller):
+            try:
+                _raise_if_cancelled()
+                # The top-right run switch calls start() without a task. When the
+                # game is not connected, pressing that switch is an explicit request
+                # to launch it; do not skip the official launcher just because no
+                # one-time task was selected.
+                if is_game_running():
+                    # The game can lose its window handle when minimized; never start
+                    # a duplicate while it lives.  If the old process is shutting down
+                    # and exits while we wait, launch a fresh instance afterwards.
+                    # A stale process without a real UnrealWindow must not stop the
+                    # official launcher from being opened either.
+                    if _restore_running_game() != 'restored':
+                        _launch_for_device(controller, device)
+                else:
                     _launch_for_device(controller, device)
-            else:
-                _launch_for_device(controller, device)
-        except QuickLaunchError as e:
-            logger.error(f'quick launch failed: {e}')
-            communicate.starting_emulator.emit(True, str(e), 0)
-            return False
-        except Exception as e:
-            logger.error(f'quick launch unexpected error: {e}', e)
-            communicate.starting_emulator.emit(True, f'启动游戏失败：{e}', 0)
-            return False
-        if not controller._wait_until_started_window_stable():
-            return False
-        if not controller._wait_until_device_ready():
-            return False
-        controller.resize_to_requested_size()
-        communicate.starting_emulator.emit(True, None, 0)
-        return True
+            except _LaunchCancelled:
+                # controller._cancelled() has already finished the run bar's
+                # starting state and logged the cancellation.
+                logger.info('official launcher start cancelled by user')
+                return False
+            except QuickLaunchError as e:
+                logger.error(f'official launcher failed: {e}')
+                communicate.starting_emulator.emit(True, str(e), 0)
+                return False
+            except Exception as e:
+                logger.error(f'official launcher unexpected error: {e}', e)
+                communicate.starting_emulator.emit(True, f'启动游戏失败：{e}', 0)
+                return False
+            if not controller._wait_until_started_window_stable():
+                return False
+            if not controller._wait_until_device_ready():
+                return False
+            controller.resize_to_requested_size()
+            communicate.starting_emulator.emit(True, None, 0)
+            return True
 
     controller.start_device = start_device
     return start_device

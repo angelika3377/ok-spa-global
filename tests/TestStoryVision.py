@@ -131,6 +131,53 @@ class TestStoryTextClassifier(unittest.TestCase):
                     [], [], middle, skip_enabled=True, pending=True,
                 ).target)
 
+    def test_synopsis_page_confirms_its_skip_story_button_only_with_context_and_safe_position(self):
+        # Coordinates are the centers OCR returns for the real 2560x1440
+        # "剧情梗概" screenshot in tests/images.
+        title = self.word("剧情梗概", x=1268, y=400, width=206, height=63, confidence=0.99)
+        continue_watching = self.word(
+            "继续观看", x=862, y=1126, width=131, height=45, confidence=0.99,
+        )
+        skip_story = self.word(
+            "跳过剧情", x=1671, y=1125, width=132, height=54, confidence=0.99,
+        )
+        middle = [title, continue_watching, skip_story]
+        decision = classify_story_texts([], [], middle, skip_enabled=True, pending=True)
+        self.assertEqual(decision.label, "confirm_skip_story_synopsis")
+        self.assertIsNotNone(decision.target)
+        self.assertEqual(decision.target.kind, "confirm")
+        self.assertEqual((decision.target.x, decision.target.y), (1671, 1125))
+        self.assertIn("synopsis", decision.target.stage)
+
+        self.assertIsNone(classify_story_texts(
+            [], [], middle, skip_enabled=False, pending=True,
+        ).target)
+
+        invalid_cases = {
+            # Without the synopsis title / "继续观看" context this could be the
+            # first-step skip control or unrelated story text.
+            "no_context": [skip_story],
+            # A first-step top-right prompt must never be accepted as confirm.
+            "top_right_prompt": [
+                title, continue_watching,
+                self.word("跳过剧情", x=2380, y=104, width=160, height=50),
+            ],
+            # An ordinary top/middle dialogue option is not the bottom-right button.
+            "left_side_button": [
+                title, continue_watching,
+                self.word("跳过剧情", x=500, y=1125, width=132, height=54),
+            ],
+            # Ambiguous OCR output with two candidate buttons must not be clicked.
+            "duplicate_buttons": [title, continue_watching, skip_story, skip_story],
+            # Spending-related text anywhere in the confirmation still vetoes it.
+            "unsafe_text": [title, continue_watching, skip_story, self.word("消耗", x=800, y=600)],
+        }
+        for reason, case in invalid_cases.items():
+            with self.subTest(reason=reason):
+                self.assertIsNone(classify_story_texts(
+                    [], [], case, skip_enabled=True, pending=True,
+                ).target)
+
     def test_skip_ocr_target_requires_enabled_switch_and_exactly_one_candidate(self):
         top = [self.word("跳过剧情", x=2300, y=100)]
         enabled = classify_story_texts(top, [], [], skip_enabled=True)

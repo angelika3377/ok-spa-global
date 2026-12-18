@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from ok import Logger, og
 
+from src.input_guard import is_background_interaction
+
 logger = Logger.get_logger(__name__)
 
 
@@ -16,6 +18,10 @@ def focus_game_window(executor=None):
     """Ask the current input backend to bring the game window to the front."""
     executor = executor if executor is not None else getattr(og, 'executor', None)
     interaction = getattr(executor, 'interaction', None)
+    if is_background_interaction(interaction):
+        # PostMessage 直接向游戏窗口投递消息，不抢占用户当前窗口焦点。
+        logger.info('focus_game_window skipped: PostMessage input runs in the background')
+        return False
     on_run = getattr(interaction, 'on_run', None)
     if not callable(on_run):
         logger.warning('focus_game_window skipped: no interaction on_run')

@@ -45,7 +45,9 @@ class FakeSession:
 class TestActivityTemplates(unittest.TestCase):
     def test_all_navigation_templates_are_loaded(self):
         templates = activity_nav.load_templates()
-        self.assertEqual(len(templates), 51)
+        # 51 navigation templates plus 124 training/combat templates copied from
+        # the same ok-sp 1920x1080 calibration set.
+        self.assertEqual(len(templates), 175)
         self.assertEqual(activity_nav.missing_templates("coffee"), [])
         self.assertEqual(activity_nav.missing_templates("vine"), [])
 
