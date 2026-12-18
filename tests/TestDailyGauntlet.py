@@ -29,12 +29,24 @@ class TestDailyGauntlet(unittest.TestCase):
             img[316:321, 873:879] = one
             img[406:411, 873:879] = two
             return img
+        arrow = reader("x2> Spend x60 for 2x rewards.")
+        self.assertEqual(gauntlet.dialog(arrow, frame(18, 163)), (240, 2))
         good = reader("x2 Spend x60 for 2\ufffd rewards.")
         self.assertEqual(gauntlet.dialog(good, frame(163, 18)), (240, 1))
         self.assertEqual(gauntlet.dialog(good, frame(18, 163)), (240, 2))
         for one, two in ((18, 18), (163, 163), (163, 80)):
             self.assertIsNone(gauntlet.dialog(good, frame(one, two)))
         self.assertIsNone(gauntlet.dialog(reader("x2 Spend x90 for 2x rewards."), frame(163, 18)))
+
+    def test_entry_accepts_the_vitality_icon_but_only_a_cost_of_30(self):
+        for cost, expected in (("Cost:30", 163), ("Cost:.30", 163), ("Cost:4.30", 163),
+                               ("Cost:60", None), ("Cost:130", None), ("Cost:.60", None),
+                               ("30", None), ("", None)):
+            fake = Mock()
+            fake.gauntlet_menu.return_value = True
+            fake.words.side_effect = lambda img, x, y, *a, cost=cost: (
+                [("163/240", 1110, 40)] if y < 100 else [(cost, 1113, 618)])
+            self.assertEqual(gauntlet.entry(fake, None, "Combat Training"), expected, cost)
 
     def runner(self, remaining=90):
         session = Mock()

@@ -23,6 +23,7 @@ from src.daily_plan import (
 )
 from src.daily_plan_panel import DailyPlanPanel, DailyOverviewRow, Separator, _tr
 from src.daily_training_panel import DailyTrainingOptions
+from src.daily_vitality_panel import DailyVitalityOptions
 from src.task_icons import task_icon
 from src import training_options
 from src.ui_polish import _confirm_dialog, config_has_changes
@@ -160,6 +161,10 @@ class DailyTasksPage(CustomTab):
         self.training_panel.value_changed.connect(self._on_training_changed)
         self.training_panel.hide()
         detail.addWidget(self.training_panel)
+        self.vitality_panel = DailyVitalityOptions({}, self.detail_card)
+        self.vitality_panel.value_changed.connect(self._refresh)
+        self.vitality_panel.hide()
+        detail.addWidget(self.vitality_panel)
         detail.addStretch(1)
 
         self.read_only_checkbox = QCheckBox(
@@ -254,6 +259,7 @@ class DailyTasksPage(CustomTab):
         self._plan.step_selected.connect(self._on_plan_selected)
         self.plan_host_layout.addWidget(self._plan)
         self.training_panel.set_config(config)
+        self.vitality_panel.set_config(config)
 
     @staticmethod
     def _is_pending(task) -> bool:
@@ -341,6 +347,7 @@ class DailyTasksPage(CustomTab):
             )
         plan.set_editing_enabled(editing, lock_reason)
         self.training_panel.set_editing_enabled(editing, lock_reason)
+        self.vitality_panel.set_editing_enabled(editing, lock_reason)
         self._syncing_read_only = True
         try:
             blocker = QSignalBlocker(self.read_only_checkbox)
@@ -448,6 +455,7 @@ class DailyTasksPage(CustomTab):
     def _refresh_detail(self, task) -> None:
         selected = self._selected_step(task)
         self.training_panel.setVisible(selected is not None and selected.id == "training")
+        self.vitality_panel.setVisible(selected is not None and selected.id == "roam")
         self.overview_row.set_selected(selected is None)
         if selected is None:
             self.detail_title.setText(_tr("日常任务", "Daily Tasks"))

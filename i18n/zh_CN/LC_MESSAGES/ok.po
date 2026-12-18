@@ -1381,9 +1381,9 @@ msgid "Battle Timeout (s)"
 msgstr "战斗超时（秒）"
 
 msgid ""
-"English client: Daily Routine activity to train from the City Roaming step "
+"English client: Detective's Gauntlet to train from the City Roaming step "
 "(Fast Travel, Start Gauntlet). Requires Claim Roam Rewards. Off skips it."
-msgstr "英文客户端：在城中漫游步骤中前往的日常筹备历练（快速旅行、开始挑战）。需要开启领取城中漫游奖励。选择关闭则跳过。"
+msgstr "英文客户端：在城中漫游步骤中前往的侦探历练（快速旅行、开始挑战）。需要开启领取城中漫游奖励。选择关闭则跳过。"
 
 msgid ""
 "Preview stops before entry. Auto spends 60 or 30 per claim. x1 spends 30. "
@@ -1418,3 +1418,54 @@ msgstr "动机分析"
 
 msgid "Funds Gathering"
 msgstr "资金筹集"
+
+msgid "Experimentum Ignis"
+msgstr "燃烧实验"
+
+msgid "Experimentum Glaciei"
+msgstr "凝结实验"
+
+msgid "Experimentum Fulminis"
+msgstr "电激实验"
+
+msgid "Experimentum Gravitatis"
+msgstr "重力实验"
+
+msgid "Experimentum Radiationis"
+msgstr "辐射实验"
+
+msgid "Experimentum Albi"
+msgstr "纯化实验"
+
+msgid "Experimentum Ferruginis"
+msgstr "腐化实验"
+
+msgid "Wolf King's Hunt"
+msgstr "狼王的狩猎"
+
+msgid "Superintendence"
+msgstr "督察的管制"
+
+msgid "Rebels' Turmoil"
+msgstr "乱党的骚动"
+
+msgid "Stonefall Artillery"
+msgstr "滚石的炮火"
+
+msgid "Hero's Path"
+msgstr "英雄的道路"
+
+msgid "Guardian's Resilience"
+msgstr "护卫的刚韧"
+
+msgid "Outlaw's Determination"
+msgstr "凶手的执意"
+
+msgid "Victim's Decree"
+msgstr "亡者的谕示"
+
+msgid "Saviour's Aid"
+msgstr "救星的援手"
+
+msgid "Witness's Verdict"
+msgstr "证人的裁决"
