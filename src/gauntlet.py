@@ -22,7 +22,9 @@ def wallet(reader, img, rect):
 
 
 def entry(reader, img, target):
-    if reader.gauntlet_menu(img, target) and text(reader, img, (1030,594,1210,637)) == "cost:30":
+    # OCR can turn the Vitality icon before the number into a dot or "4.".
+    if reader.gauntlet_menu(img, target) and re.fullmatch(
+            r"cost:\W*(?:\d\.)?30", text(reader, img, (1030,594,1210,637))):
         return wallet(reader, img, (1040,15,1180,64))
 
 
@@ -44,7 +46,7 @@ def dialog(reader, img):
     selected = []
     for mult,y in ((1,318),(2,408)):
         line = text(reader, img, (389,y-28,757,y+28))
-        if not re.fullmatch(fr"x{mult}spend[.]?x{30*mult}" +
+        if not re.fullmatch(fr"x{mult}\W{{0,2}}spend[.]?x{30*mult}" +
                             (r"toobtainrewards\.?" if mult==1 else r"for2.?rewards\.?"), line):
             return None
         # The chosen radio has a bright centre dot (about 160); an empty one is
