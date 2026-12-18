@@ -1,5 +1,8 @@
 import unittest
 from unittest.mock import Mock, patch
+
+import numpy as np
+
 from src import gauntlet
 from src.daily_rewards import DailyRewardsRunner, RewardsError
 
@@ -11,6 +14,27 @@ class TestDailyGauntlet(unittest.TestCase):
                 (150,150,240,0), (0,90,240,90), (30,150,29,0),
                 (30,150,45,30), (0,300,240,150)]:
             self.assertEqual(gauntlet.budget(progress,goal,balance), expected)
+
+    def test_dialog_reads_selection_and_garbled_multiplication_sign(self):
+        def reader(second):
+            lines = {290: "x1 Spend x30 to obtain rewards", 380: second, 164: "Claim Rewards",
+                     15: "240/240"}
+            fake = Mock()
+            fake.words.side_effect = lambda img, x, y, r, b, *a: (
+                [("ClaimRewards", 754, 509)] if y == 475
+                else [(lines[y].replace(" ", ""), x, y)])
+            return fake
+        def frame(one, two):
+            img = np.zeros((720, 1280, 3), np.uint8)
+            img[316:321, 873:879] = one
+            img[406:411, 873:879] = two
+            return img
+        good = reader("x2 Spend x60 for 2\ufffd rewards.")
+        self.assertEqual(gauntlet.dialog(good, frame(163, 18)), (240, 1))
+        self.assertEqual(gauntlet.dialog(good, frame(18, 163)), (240, 2))
+        for one, two in ((18, 18), (163, 163), (163, 80)):
+            self.assertIsNone(gauntlet.dialog(good, frame(one, two)))
+        self.assertIsNone(gauntlet.dialog(reader("x2 Spend x90 for 2x rewards."), frame(163, 18)))
 
     def runner(self, remaining=90):
         session = Mock()
