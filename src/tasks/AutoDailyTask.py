@@ -6,6 +6,7 @@ retains its claim guard; reward and extra pages keep their separate
 fail-closed runners. Adjacent steps handled by the same runner are sent in the
 chosen order, and the first non-completed step stops the rest of the run.
 """
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 import time
@@ -70,7 +71,7 @@ class AutoDailyTask(AutoEstateTask):
             "Training Runs": 3,
             "Training Claim Multiplier": "Auto",
             "Training Combat Timeout (s)": 300.0,
-            # English-client Gauntlet loop inside the 城中漫游 (City Roaming) step:
+            # English-client Gauntlet loop run by the Auto Training step:
             # Daily Routine row -> Fast Travel -> Start Gauntlet -> claim -> Try Again.
             "Vitality Destination": "Off",
             "Vitality Mode": "Preview",
@@ -116,9 +117,9 @@ class AutoDailyTask(AutoEstateTask):
                                          "a single remaining run. 1x/2x never switch billing.",
             "Training Combat Timeout (s)": "Maximum seconds per fight before releasing the "
                                            "held mouse button and stopping (30–900).",
-            "Vitality Destination": "English client: Detective's Gauntlet to train from the "
-                                    "City Roaming step (Fast Travel, Start Gauntlet). Requires "
-                                    "Claim Roam Rewards. Off skips it.",
+            "Vitality Destination": "English client: Detective's Gauntlet that the Auto Training "
+                                    "step runs (Fast Travel or Go, Start Gauntlet). Off uses the "
+                                    "Simplified Chinese client settings instead.",
             "Vitality Mode": "Preview stops before entry. Auto spends 60 or 30 per claim. "
                              "x1 spends 30. Requires Auto Battle. Never refills.",
             "Vitality Goal": "Daily total including progress already shown in City Roaming. "
@@ -274,18 +275,27 @@ class AutoDailyTask(AutoEstateTask):
             return "Daily rewards were skipped because City Estate did not confirm the main screen."
         return None
 
-    def _run_rewards(self, sections=None):
+    def _configure_gauntlet(self, runner):
+        runner.vitality_mode = self.config.get("Vitality Mode", "Preview")
+        runner.vitality_goal = int(self.config.get("Vitality Goal", 150))
+        runner.battle_timeout = float(self.config.get("Battle Timeout (s)", 300))
+
+    def _run_gauntlet(self, target):
+        """English client: the Auto Training step runs the chosen gauntlet."""
+        result = self._run_rewards(("roam",), vitality_target=target)
+        return replace(result, module="auto_training", report=result.report.replace(
+            "Daily rewards:", f"Auto Training · {target}:", 1))
+
+    def _run_rewards(self, sections=None, vitality_target="Off"):
         gateway = self._make_rewards_gateway()
         runner = DailyRewardsRunner(TaskRewardsSession(self),
                                     sections=list(self._reward_sections()
                                                   if sections is None else sections),
                                     gateway=gateway, report_unselected=False)
-        runner.vitality_target = self.config.get("Vitality Destination", "Off")
-        runner.vitality_mode = self.config.get("Vitality Mode", "Preview")
-        runner.vitality_goal = int(self.config.get("Vitality Goal", 150))
+        runner.vitality_target = vitality_target
+        self._configure_gauntlet(runner)
         runner.minimum_wait = float(self.config.get("Step Timeout (s)", 30))
         runner.loading_timeout = float(self.config.get("Loading Timeout (s)", 180))
-        runner.battle_timeout = float(self.config.get("Battle Timeout (s)", 300))
         report = runner.run()
         guard_pending = bool(getattr(report, "guard_pending", False))
         if guard_pending:
@@ -396,6 +406,9 @@ class AutoDailyTask(AutoEstateTask):
         if kind == "rewards":
             return self._run_rewards(members)
         if kind == "training":
+            target = self.config.get("Vitality Destination", "Off")
+            if target != "Off":
+                return self._run_gauntlet(target)
             report, result = self._run_training()
             if result is not None:
                 return result

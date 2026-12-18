@@ -1577,6 +1577,40 @@ class TestAutoTrainingIntegration(unittest.TestCase):
         self.assertIn("Choose a training dungeon category", report.reason)
         self.assertNotIn("Dungeon:", training_report_text(report))
 
+    def test_english_gauntlet_runs_in_the_training_step_only(self):
+        from src.daily_rewards import RewardsReport
+        for switched_on in (True, False):
+            task = self.make_task()
+            task.config.update({"Run Auto Training": switched_on, "Run City Estate Income": False,
+                                "Claim Roam Rewards": True, "Claim Pass Rewards": False,
+                                "Claim Stage Plan Rewards": False, "Daily Plan Version": 2,
+                                "Vitality Destination": "Combat Training"})
+            made = []
+
+            def build(*_args, **kwargs):
+                runner = Mock()
+                runner.run.return_value = RewardsReport(
+                    outcome="completed", returned_home=True,
+                    sections={name: "claimed" for name in kwargs["sections"]})
+                made.append((tuple(kwargs["sections"]), runner))
+                return runner
+            with patch("src.tasks.AutoDailyTask.DailyRewardsRunner", side_effect=build), \
+                    patch("src.tasks.AutoDailyTask.TrainingRunner") as chinese, \
+                    patch("src.tasks.AutoDailyTask.write_report") as written, \
+                    patch("src.tasks.AutoDailyTask.record_event"), \
+                    patch("src.tasks.AutoDailyTask.record_diagnostic"):
+                self.assertTrue(task.run())
+            chinese.assert_not_called()
+            targets = [runner.vitality_target for _, runner in made]
+            modules = [m["module"] for m in written.call_args.args[0]["modules"]]
+            if switched_on:
+                self.assertEqual(targets, ["Combat Training", "Off"])
+                self.assertEqual(modules, ["auto_training", "daily_rewards"])
+                self.assertIn("Auto Training · Combat Training: completed",
+                              written.call_args.args[0]["message"])
+            else:
+                self.assertEqual(targets, ["Off"])
+
     def test_incomplete_or_mismatched_selection_refuses_without_constructing_a_runner(self):
         category = SUPPORTED_CATEGORIES[0]
         other_category = SUPPORTED_CATEGORIES[1]
@@ -1656,6 +1690,32 @@ class TestAutoTrainingTask(unittest.TestCase):
                 if field != "hidden"
             }
             self.assertEqual(standalone_schema, daily_schema)
+
+    def test_standalone_runs_the_english_gauntlet_outside_the_chinese_interface(self):
+        from src.daily_rewards import RewardsReport
+        from src.daily_rewards_reader import VITALITY_TARGETS
+        seen = set()
+        for category in SUPPORTED_CATEGORIES:
+            for dungeon in dungeons_in(category):
+                task = AutoTrainingTask(Mock(), None)
+                task.config = dict(task.default_config)
+                task.config.update({TRAINING_DUNGEON_CATEGORY: category, category: dungeon,
+                                    "Training Mode": "Fixed Number of Runs", "Training Runs": 2,
+                                    "Training Claim Multiplier": "1x"})
+                runner = Mock()
+                runner.run.return_value = RewardsReport(
+                    outcome="completed", returned_home=True, sections={"roam": "training_complete"})
+                with patch("src.tasks.AutoTrainingTask.uses_simplified_chinese_ui",
+                           return_value=False), \
+                        patch("src.tasks.AutoDailyTask.DailyRewardsRunner", return_value=runner), \
+                        patch("src.tasks.AutoDailyTask.TrainingRunner") as chinese:
+                    _, result = task._run_training()
+                chinese.assert_not_called()
+                self.assertTrue(result.success)
+                self.assertEqual(result.module, "auto_training")
+                self.assertEqual((runner.vitality_mode, runner.vitality_runs), ("x1", 2))
+                seen.add(runner.vitality_target)
+        self.assertEqual(seen, set(VITALITY_TARGETS))
 
     def test_standalone_success_has_its_own_report_and_never_calls_estate(self):
         task = AutoTrainingTask(Mock(), None)

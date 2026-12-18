@@ -43,6 +43,49 @@ class TestDailyClaimGuard(unittest.TestCase):
         self.assertEqual(journal.pending()["kind"], "plan")
         self.assertEqual(journal.pending()["label"], "stage reward")
 
+    def rechecked(self, kind, label, **readings):
+        """Run the roam section with an interrupted claim and a scripted page."""
+        journal = make_journal(self)
+        journal.arm(kind, None, label=label)
+        session = Mock()
+        session.input_ready.return_value = (True, "", "")
+        session.stopped.return_value = False
+        reader = Mock(**{f"{name}.return_value": value for name, value in readings.items()})
+        runner = DailyRewardsRunner(session, reader=reader, stability_timeout=0.05, poll=0.001,
+                                    sections=["roam"], gateway=ActionGateway(journal))
+        runner._capture = Mock(return_value=object())
+        runner._open_roam = Mock()
+        runner._home = Mock(return_value=True)
+        runner._roam = Mock(side_effect=lambda: self.assertIsNone(journal.pending()))
+        return runner.run(), runner, journal
+
+    def test_interrupted_roam_claim_is_settled_from_the_page(self):
+        row = ("Login", 1028, 244)
+        for kind, label, readings, note in (
+            ("roam", "task Login", {"finished_task": ()}, "already collected"),
+            ("roam", "task Login", {"finished_task": ("Other", 1028, 244)}, "already collected"),
+            ("roam", "task Login", {"finished_task": row}, "still claimable"),
+            ("roam", "activity tier 20", {"activity_step": ()}, "already collected"),
+            ("roam", "activity tier 20", {"activity_step": (20, 219, 459)}, "still claimable"),
+            ("roam", "activity tier 100", {"activity_step": "complete"}, "already collected"),
+            ("vitality", "Combat Training x2", {"vitality_row": (1028, 244, 60)}, "now 60/150"),
+            ("vitality", "Combat Training x1", {"vitality_row": ()}, "goal already complete"),
+        ):
+            with self.subTest(label=label, readings=readings):
+                report, runner, journal = self.rechecked(kind, label, **readings)
+                self.assertEqual(report.outcome, "completed")
+                runner._roam.assert_called_once()
+                runner.session.click.assert_not_called()
+                self.assertIn(note, journal.load()["last_verified"]["note"])
+
+    def test_unreadable_page_keeps_the_interrupted_claim_closed(self):
+        report, runner, journal = self.rechecked("vitality", "Combat Training x2",
+                                                 vitality_row=None)
+        self.assertTrue(report.guard_pending)
+        runner._roam.assert_not_called()
+        runner.session.click.assert_not_called()
+        self.assertEqual(journal.pending()["label"], "Combat Training x2")
+
     def test_disabled_sections_stay_disabled_when_blocked(self):
         journal = make_journal(self)
         journal.arm("roam", None, label="task A")

@@ -15,7 +15,9 @@ import uuid
 from src.event_log import record_event
 from src.diagnostic_log import record_diagnostic
 from src.daily import ModuleResult, build_report, report_filename, write_report
-from src.training import training_report_text
+from src.daily_rewards_reader import VITALITY_TARGETS
+from src.task_ui_i18n import english_task_text, uses_simplified_chinese_ui
+from src.training import TrainingReport, training_report_text
 from src import training_options
 from src.tasks.AutoDailyTask import AutoDailyTask
 
@@ -60,6 +62,26 @@ class AutoTrainingTask(AutoDailyTask):
             entry = dict(inherited_types[key])
             entry.pop("hidden", None)
             self.config_type[key] = entry
+
+    def _configure_gauntlet(self, runner):
+        """Translate this task's own settings for the English-client gauntlet."""
+        runner.vitality_mode = {"1x": "x1", "2x": "x2"}.get(
+            self.config.get("Training Claim Multiplier", "Auto"), "Auto")
+        if self.config.get("Training Mode") == "Fixed Number of Runs":
+            runner.vitality_runs = int(self.config.get("Training Runs", 3))
+        runner.battle_timeout = float(self.config.get("Training Combat Timeout (s)", 300.0))
+
+    def _run_training(self):
+        dungeon = training_options.selected(self.config)
+        if dungeon is None or uses_simplified_chinese_ui():
+            return super()._run_training()
+        # The picker stores the Chinese name; its catalog entry is the English
+        # card title that the English client's reader looks for.
+        target = english_task_text(dungeon)
+        if target not in VITALITY_TARGETS:
+            return TrainingReport(outcome="not_applicable", reason=(
+                f"{target} is not supported on the English client.")), None
+        return None, self._run_gauntlet(target)
 
     def _reports_dir(self):
         return TRAINING_REPORTS_DIR

@@ -42,13 +42,23 @@ class DailyExtrasRunner(DailyRewardsRunner):
             else:
                 previous = None
             self._wait(self.poll)
+        self._save_frame("extras-unknown")
         raise RewardsError(reason, code="extras_unknown")
+
+    def _open_main_menu(self):
+        """Press Esc once in the world; a second Esc during the animation closes it."""
+        self._press("esc")
+        for _ in range(8):
+            self._wait(.35)
+            if self.reader.is_menu(gray(self._capture())):
+                return
 
     def _open_extra(self, kind):
         """Reach a recognized sign-in or mailbox page without blind coordinates."""
         detect = self.reader.signin if kind == "signin" else self.reader.mail
-        for _ in range(14):
-            image = self._capture()
+        missing = unknown = 0
+        for _ in range(20):
+            image = self._free_capture()
             if detect(image) is not None:
                 return
             if self.reader.scene(image) == "got":
@@ -62,6 +72,13 @@ class DailyExtrasRunner(DailyRewardsRunner):
                     self._click(*tab)
                     self._wait(.6)
                     continue
+                if self.reader.english_events(image):
+                    missing += 1
+                    if missing >= 4:
+                        raise RewardsError("This sign-in event is not in City Events.",
+                                           code="signin_absent")
+                    self._wait(.5)
+                    continue
             if self.reader.is_menu(gray(image)):
                 point = self.reader.menu_entry(image, kind)
                 if point is None:
@@ -74,8 +91,12 @@ class DailyExtrasRunner(DailyRewardsRunner):
                 self._wait(.6)
                 continue
             if self._is_world(image):
-                self._press("esc")
-                self._wait(.55)
+                self._open_main_menu()
+                continue
+            # A page that is still opening looks unknown: look twice before closing it.
+            unknown += 1
+            if unknown % 3:
+                self._wait(.5)
                 continue
             # Other full-screen panels: close one layer and re-observe.
             self._press("esc")
@@ -89,7 +110,25 @@ class DailyExtrasRunner(DailyRewardsRunner):
     # ---- 开幕签到 ---------------------------------------------------
     def _signin(self):
         self._note("Daily extras · 开幕签到 (daily sign-in)")
-        self._open_extra("signin")
+        self.reader.signin_page = "opening"
+        outcome = self._claim_signin()
+        if self.reader.english_events(self._capture()):
+            # The English hub has a second daily sign-in of its own.
+            self.reader.signin_page = "fortnight"
+            second = self._claim_signin()
+            self._note(f"Opening Sign In: {outcome}; Fortnight of Deduction: {second}")
+            if second == "claimed" or outcome == "not_available":
+                outcome = second
+        self.report.sections["signin"] = outcome
+        self._ensure_home()
+
+    def _claim_signin(self):
+        try:
+            self._open_extra("signin")
+        except RewardsError as exc:
+            if exc.code == "signin_absent":
+                return "not_available"
+            raise
         before = self._confirmed_extra(
             self.reader.signin,
             "开幕签到 page was not confirmed twice; stopped without claiming.",
@@ -97,11 +136,8 @@ class DailyExtrasRunner(DailyRewardsRunner):
         if before.kind == "ready":
             self._note("开幕签到 · claim the single 待领取 daily reward")
             self._claim("signin", "开幕签到 daily reward", *before.point)
-            outcome = self._finish_signin(before)
-        else:
-            outcome = "already_done" if before.kind == "done" else "waiting"
-        self.report.sections["signin"] = outcome
-        self._ensure_home()
+            return self._finish_signin(before)
+        return "already_done" if before.kind == "done" else "waiting"
 
     def _finish_signin(self, before):
         deadline = monotonic() + max(self.timeout, 10.0)
@@ -150,7 +186,7 @@ class DailyExtrasRunner(DailyRewardsRunner):
     def _finish_mail(self):
         """Require a receipt or two unchanged frames with the claim action gone."""
         deadline = monotonic() + max(self.timeout, 10.0)
-        previous = None
+        previous = after = None
         while monotonic() < deadline:
             self._check()
             image = self._capture()
@@ -168,6 +204,11 @@ class DailyExtrasRunner(DailyRewardsRunner):
             else:
                 previous = None
             self._wait(self.poll)
+        if after is not None and after.label == "Claim All":
+            # Unread mail without attachments keeps its red dot. Claim All is free
+            # and harmless to repeat, so this must not block later runs.
+            self._verified("claim_all_no_effect", "the mailbox stayed open without a receipt")
+            return "nothing_to_claim"
         raise RewardsError(
             "邮件 claim-all was not confirmed by a receipt or a vanished claim control; "
             "the guard stays closed until you check it manually.",

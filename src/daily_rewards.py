@@ -22,6 +22,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 import time
 
+import cv2
+
 from src.action_gateway import ActionDenied, ActionGateway
 from src.daily_rewards_reader import (GAUNTLET_CATEGORY, HEIGHT, PASS, WIDTH, RewardsReader,
                                       gray, normalize_frame)
@@ -59,9 +61,34 @@ class TaskRewardsSession:
 
     def __init__(self, task):
         self.task = task
+        self._paused = 0.0
+
+    def active_time(self):
+        """Monotonic time without the periods when the game was not in front."""
+        return time.monotonic() - self._paused
+
+    def _resumed(self, seconds):
+        self._paused += seconds
+        self.log(f"Waited {seconds:.0f}s for the game window to return to the front; continuing.")
 
     def capture(self):
-        return self.task.next_frame()
+        # ok-script blocks next_frame() while another window is in front, then
+        # returns None because its own 6 s limit passed meanwhile. Ask again.
+        retried = False
+        while True:
+            started = time.monotonic()
+            frame = self.task.next_frame()
+            spent = time.monotonic() - started
+            if spent > 8:
+                self._resumed(spent)
+            elif frame is None and not retried:
+                retried = True
+            else:
+                return frame
+            if frame is not None:
+                return frame
+            if self.stopped():
+                return None
 
     def click(self, x, y):
         self.task.click_relative(x / WIDTH, y / HEIGHT, after_sleep=0.35)
@@ -71,6 +98,36 @@ class TaskRewardsSession:
 
     def step_forward(self):
         self.task.send_key("w", down_time=.22, after_sleep=.3)
+
+    def step_to_reward(self):
+        self.task.send_key("w", down_time=.18, after_sleep=.08)
+
+    def turn(self, direction):
+        """Turn the camera by one calibrated step of the training module."""
+        from src.training_flow import TrainingFlow
+        try:
+            TrainingFlow(self.task, self, None, lambda: None)._turn(direction)
+        except RuntimeError as exc:
+            self.log(str(exc))
+            return False
+        return True
+
+    def save_frame(self, name):
+        """Keep the last screens of unexpected stops locally, with the UID covered."""
+        try:
+            frame = self.task.next_frame()
+            if frame is None:
+                return
+            image = frame[:, :, :3].copy()
+            height, width = image.shape[:2]
+            image[int(height * .94):, :int(width * .13)] = 0
+            folder = Path("logs") / "gauntlet"
+            folder.mkdir(parents=True, exist_ok=True)
+            cv2.imwrite(str(folder / f"{time.strftime('%Y%m%d-%H%M%S')}-{name}.png"), image)
+            for old in sorted(folder.glob("*.png"))[:-12]:
+                old.unlink()
+        except Exception as exc:
+            self.log(f"Could not save a diagnostic screen ({type(exc).__name__}).")
 
     def combat_tasks(self):
         names = ("AutoResolveTask", "AutoDodgeTask", "AutoBattleTask")
@@ -84,7 +141,11 @@ class TaskRewardsSession:
         self.task.scroll_relative(x / WIDTH, y / HEIGHT, count)
 
     def sleep(self, seconds):
+        started = time.monotonic()
         self.task.sleep(seconds)
+        extra = time.monotonic() - started - seconds
+        if extra > 1:
+            self._resumed(extra)
 
     def stopped(self):
         return bool(self.task.exit_is_set())
@@ -120,6 +181,48 @@ class TaskRewardsSession:
             pass
 
 
+#: Time for walking to the reward before the player is asked to do it.
+REWARD_WALK_SECONDS = 90
+
+
+class RewardWalk:
+    """Choose the next move towards the reward from the crest's screen position."""
+
+    def __init__(self, since):
+        self.since = since
+        self.stopped = False
+        self._blind = None  # Steps since a followed crest vanished; None = never seen.
+        self._side = None
+        self._level = 0
+        self._scans = 0
+
+    def next(self, offset):
+        if offset is None:
+            # A followed crest hides right before the F prompt: a few more steps.
+            if self._blind is not None and self._blind < 4:
+                self._blind += 1
+                return "forward"
+            self._blind = None
+            self._side = None
+            self._scans += 1
+            return "right" if self._scans % 12 < 8 else "right_small"
+        self._blind = 0
+        self._scans = 0
+        if abs(offset) <= 180:
+            self._side = None
+            return "forward"
+        side = "right" if offset > 0 else "left"
+        near = abs(offset) < 340
+        if self._side is None:
+            self._level = int(near)
+        elif side != self._side:
+            self._level = min(2, self._level + 1)
+        if near:
+            self._level = max(self._level, 1)
+        self._side = side
+        return side + ("", "_small", "_fine")[self._level]
+
+
 class DailyRewardsRunner:
     """Drive 城中漫游 → 侦探行令 → 阶段计划 on a foreground 16:9 game window."""
 
@@ -151,6 +254,8 @@ class DailyRewardsRunner:
         self.vitality_target = "Off"
         self.vitality_mode = "Preview"
         self.vitality_goal = 150
+        #: Optional limit of completed rounds; a doubled claim counts as two.
+        self.vitality_runs = None
         self.loading_timeout = 180
         self.battle_timeout = 300
         self.minimum_wait = 0
@@ -163,6 +268,8 @@ class DailyRewardsRunner:
         #: click and only a proven receipt opens the gate again.
         self.gateway = gateway
         self._active_claim = None
+        #: Last captured frame at full resolution, for the small reward crest.
+        self._raw = None
 
     # ---- primitives -------------------------------------------------
     def _note(self, text):
@@ -191,10 +298,35 @@ class DailyRewardsRunner:
                                    code=code or "input_guard")
 
     def _capture(self):
-        image = normalize_frame(self.session.capture())
+        self._raw = self.session.capture()
+        image = normalize_frame(self._raw)
         if image is None:
             raise RewardsError("No usable 16:9 game frame; stopped without input.", code="capture")
         return image
+
+    def _clock(self):
+        """Time used for timeouts; it stands still while the game is not in front."""
+        active = getattr(type(self.session), "active_time", None)
+        return active(self.session) if active is not None else time.monotonic()
+
+    def _held(self):
+        """Why input must wait for the player to release a key or button, or ""."""
+        ready = getattr(self.session, "input_ready", None)
+        if ready is None:
+            return ""
+        ok, code, detail = ready()
+        return detail if not ok and code == "user_busy" else ""
+
+    def _free_capture(self):
+        """Capture only once the player holds nothing, so the next click is not stale."""
+        deadline = self._clock() + max(self.minimum_wait, self.timeout)
+        while held := self._held():
+            if self.session.stopped():
+                raise RewardsError("The task was stopped; no further input was sent.", code="stopped")
+            if self._clock() >= deadline:
+                raise RewardsError(held, code="user_busy")
+            self._wait(self.poll)
+        return self._capture()
 
     def _click(self, x, y):
         self._check()
@@ -244,16 +376,27 @@ class DailyRewardsRunner:
 
     def _stable(self, read, reason, timeout=None):
         """Return the first non-None reading that two consecutive fresh frames agree on."""
-        deadline = time.monotonic() + max(self.minimum_wait, self.timeout if timeout is None else timeout)
+        deadline = self._clock() + max(self.minimum_wait, self.timeout if timeout is None else timeout)
         previous = None
-        while time.monotonic() < deadline:
+        held = ""
+        while self._clock() < deadline:
             if self.session.stopped():
                 raise RewardsError("The task was stopped; no further input was sent.", code="stopped")
+            held = self._held()
+            if held:  # The player may be changing the page: read it again after release.
+                previous = None
+                self._wait(self.poll)
+                continue
             value = read(self._capture())
-            if value is not None and value == previous:
+            if value is not None and value == previous and self.session.foreground():
                 return value
             previous = value
             self._wait(self.poll)
+        if held:
+            raise RewardsError(held, code="user_busy")
+        if not self.session.foreground():
+            raise RewardsError("The game window is not in the foreground; stopped without input.",
+                               code="foreground")
         raise RewardsError(reason)
 
     def _page(self, *names, timeout=9.0):
@@ -276,12 +419,19 @@ class DailyRewardsRunner:
     # ---- shared transitions ----------------------------------------
     def _home(self):
         """Close overlays/pages and confirm the world HUD, never repeating an unconfirmed click."""
+        left_menu = False
         for _ in range(10):
-            image = self._capture()
+            image = self._free_capture()
             g = gray(image)
             if self._is_world(image):
                 return True
-            if self.reader.scene(image) == "got":
+            scene = self.reader.scene(image)
+            menu = self.reader.is_menu(g)
+            if left_menu and not menu and not scene:
+                # Closing the main menu leads to the world. Another Esc would only
+                # open the menu again, and so on.
+                return True
+            if scene == "got":
                 self._click(640, 661)
                 self._wait(.35)
                 continue
@@ -290,8 +440,12 @@ class DailyRewardsRunner:
                 self._wait(.6)
                 continue
             self._press("esc")
+            left_menu = menu
             self._wait(.5)
-        return self._is_world(self._capture())
+        if self._is_world(self._capture()):
+            return True
+        self._save_frame("world-not-recognized")
+        return False
 
     def _ensure_home(self):
         if not self._home():
@@ -313,7 +467,7 @@ class DailyRewardsRunner:
         """Open Esc menu if needed and click the confirmed 侦探行令 / 阶段计划 entry."""
         requested = False
         for _ in range(10):
-            image = self._capture()
+            image = self._free_capture()
             g = gray(image)
             point = self.reader.menu_point(g, key)
             if point:
@@ -345,7 +499,7 @@ class DailyRewardsRunner:
     def _open_roam(self):
         requested = False
         for _ in range(6):
-            image = self._capture()
+            image = self._free_capture()
             state = self.reader.scene(image)
             if state == "roam":
                 return
@@ -373,6 +527,38 @@ class DailyRewardsRunner:
                 self._page("todo", "roam", "got")
         raise RewardsError("Could not open 城中漫游 in the 待办事项 panel; stopped without claiming.",
                            code="roam_page")
+
+    def _recheck_claim(self, pending):
+        """Settle an interrupted City Roaming claim by reading the page, without a click on it.
+
+        Rewards and Vitality progress are shown on this page, so a claim that
+        went through is never sent twice: the run continues from what is shown
+        now. An unreadable page raises and leaves the guard closed.
+        """
+        kind, label = pending["kind"], str(pending.get("label", ""))
+        self._note(f"Checking in the game whether the interrupted claim went through: {label}.")
+        self._open_roam()
+        if kind == "vitality":
+            read = lambda img: self.reader.vitality_row(img, include_progress=True)
+        elif label.startswith("task "):
+            read = self.reader.finished_task
+        else:
+            read = self.reader.activity_step
+        shown = self._stable(read, f"Could not check the interrupted claim ({label}); the guard "
+                             "stays closed.")
+        if kind == "vitality":
+            note = (f"Vitality progress now {shown[2]}/150" if shown
+                    else "Vitality goal already complete")
+        elif label.startswith("task "):
+            ready = bool(shown) and label == f"task {shown[0]}"
+            note = "still claimable, claiming it now" if ready else "already collected"
+        else:
+            ready = isinstance(shown, tuple) and shown and label == f"activity tier {shown[0]}"
+            note = "still claimable, claiming it now" if ready else "already collected"
+        self.gateway.journal.confirm(kind, before=pending.get("before"),
+                                     after={"evidence": "roam_page_reread", "label": label},
+                                     note=note, label=label)
+        self._note(f"Interrupted claim checked · {label}: {note}.")
 
     def _roam_row(self, image, done):
         if self.reader.scene(image) == "got":
@@ -449,7 +635,7 @@ class DailyRewardsRunner:
 
     def _open_vitality_map(self):
         target = self.vitality_target
-        auto = self.vitality_mode in ("Auto", "x1")
+        auto = self.vitality_mode in ("Auto", "x1", "x2")
         read = (lambda img: self.reader.vitality_row(img, include_progress=True)) if auto else self.reader.vitality_row
         point = self._stable(read, "Could not verify the Vitality row.")
         if not point:
@@ -457,6 +643,10 @@ class DailyRewardsRunner:
         if auto:
             x, y, progress = point
             self.remaining = gauntlet.budget(progress, self.vitality_goal, None)
+            if self.vitality_runs:
+                self.remaining = min(self.remaining, 30 * self.vitality_runs)
+            if self.vitality_mode == "x2":
+                self.remaining -= self.remaining % 60
             self._note(f"Vitality progress {progress}/150. Remaining budget: {self.remaining}.")
             if not self.remaining:
                 return
@@ -485,16 +675,22 @@ class DailyRewardsRunner:
 
     def _fight(self, tasks):
         battle = tasks[-1]
-        deadline = time.monotonic() + self.loading_timeout
+        deadline = self._clock() + self.loading_timeout
         started = False
         prompt_seen = False
         next_scan = 0
+        hud_at = None
+        walk = None
         try:
-            while time.monotonic() < deadline:
-                if self.session.stopped() or not self.session.foreground() or not battle.enabled:
+            while self._clock() < deadline:
+                if self.session.stopped() or not battle.enabled:
                     raise RewardsError("Gauntlet interrupted. Check the game.", code="stopped")
+                if not self.session.foreground():
+                    battle._release_inputs("gauntlet_background")
+                    self._wait(.5)  # Blocks until the game is in front again.
+                    continue
                 frame = self._capture()
-                now = time.monotonic()
+                now = self._clock()
                 if now >= next_scan:
                     next_scan = now + .55
                     if gauntlet.reward_prompt(self.reader, frame):
@@ -505,10 +701,28 @@ class DailyRewardsRunner:
                     else:
                         prompt_seen = False
                 if not prompt_seen:
-                    if not started and battle._detect_combat_hud(frame) is not None:
-                        started = True
-                        deadline = now + self.battle_timeout
-                    if started:
+                    hud = battle._detect_combat_hud(frame) is not None
+                    if hud:
+                        hud_at = now
+                        walk = None
+                        if not started:
+                            started = True
+                            deadline = now + self.battle_timeout
+                    # The HUD also hides for up to about 4 s between waves. Only a
+                    # visible reward crest may end the fight earlier than that.
+                    gone = now - hud_at if started and not hud else 0
+                    if walk is not None or gone >= 7 or (
+                            gone >= 2 and gauntlet.reward_marker(self.reader, self._raw) is not None):
+                        # The fight is over: go to the reward, looking for the
+                        # F prompt before every single step.
+                        if walk is None:
+                            battle._release_inputs("gauntlet_walk")
+                            walk = RewardWalk(now)
+                            self._note("Fight finished. Walking to the reward.")
+                            deadline = max(deadline, now + 2 * REWARD_WALK_SECONDS)
+                        self._step_to_reward(walk, now)
+                        next_scan = 0
+                    elif started:
                         for task in tasks:
                             if task.enabled and task.run():
                                 break
@@ -517,13 +731,61 @@ class DailyRewardsRunner:
             battle._release_inputs("gauntlet_end")
         raise RewardsError("Timed out waiting for combat or F Claim Rewards.")
 
+    def _step_to_reward(self, walk, now):
+        """One camera turn or one short step; never moves while the player does."""
+        if walk.stopped or self._held():
+            return
+        if now - walk.since >= REWARD_WALK_SECONDS:
+            move = None
+        else:
+            move = walk.next(gauntlet.reward_marker(self.reader, self._raw))
+        if move == "forward":
+            self._check()
+            self.session.step_to_reward()
+        elif move is None or not self._turn_camera(move):
+            walk.stopped = True
+            self._save_frame("reward-not-reached")
+            self._note("Could not reach the reward. Walk to it until F Claim Rewards appears; "
+                       "the rest continues by itself.")
+
+    def _turn_camera(self, direction):
+        self._check()
+        return self.session.turn(direction)
+
+    def _save_frame(self, name):
+        save = getattr(self.session, "save_frame", None)
+        if save is not None:
+            save(name)
+
+    def _choose_multiplier(self, read, mult):
+        """Select x1/x2 and prove it; a click the game ignored is repeated once."""
+        def chosen(img):
+            result = read(img)
+            if result and result[1] == mult and result[0] >= 30 * mult:
+                return result[0]
+        for last in (False, True):
+            self._click(875, 408 if mult == 2 else 318)
+            try:
+                return self._stable(chosen, "Selected multiplier not confirmed.")
+            except RewardsError as exc:
+                if last or exc.code in ("stopped", "foreground", "user_busy"):
+                    raise
+                # Only a page that still shows the other choice may be clicked again.
+                self._stable(read, "Selected multiplier not confirmed.")
+
     def _train(self, target):
         tasks = self.session.combat_tasks()
         balance = self._stable(lambda img: gauntlet.entry(self.reader, img, target),
                                "Could not verify the activity cost or Vitality.")
         left = gauntlet.budget(0, self.remaining, balance)
+        if self.vitality_mode == "x2":
+            left -= left % 60
         if left < 30:
-            raise RewardsError("Not enough Vitality. No refill attempted.")
+            # A normal end of the day: leave the entry page so later steps can run.
+            self._note(f"{target}: not enough Vitality ({balance}). Nothing spent, no refill.")
+            self.report.sections["roam"] = "not_enough_vitality"
+            self._leave_map_open = False
+            return
         self._click(1114, 660)
         while left >= 30:
             self._fight(tasks)
@@ -532,14 +794,11 @@ class DailyRewardsRunner:
             current, selected = self._stable(read, "Reward options not confirmed.")
             if current < balance or current < 30:
                 raise RewardsError("Unexpected Vitality change. No claim sent.")
-            mult = 2 if self.vitality_mode == "Auto" and left >= 60 else 1
+            mult = 2 if self.vitality_mode != "x1" and left >= 60 else 1
             if selected != mult:
-                self._click(875, 408 if mult == 2 else 318)
-            def confirmed(img):
-                result = read(img)
-                if result and result[1] == mult and result[0] >= 30 * mult:
-                    return result[0]
-            current = self._stable(confirmed, "Selected multiplier not confirmed.")
+                current = self._choose_multiplier(read, mult)
+            elif current < 30 * mult:
+                raise RewardsError("Not enough Vitality for the selected multiplier.")
             cost = 30 * mult
             self._claim("vitality", f"{target} x{mult} ({cost} Vitality)", 754, 509)
             result = self._stable(lambda img: gauntlet.receipt(self.reader, img),
@@ -688,7 +947,10 @@ class DailyRewardsRunner:
         self._leave_map_open = False
         self.report = RewardsReport()
         error = None
-        if self.gateway is not None and self.gateway.pending():
+        pending = self.gateway.pending() if self.gateway is not None else None
+        recheck = bool(isinstance(pending, dict) and pending.get("kind") in ("roam", "vitality")
+                       and "roam" in self.enabled_sections)
+        if pending and not recheck:
             self.report.outcome = "blocked"
             self.report.guard_pending = True
             self.report.reason = (
@@ -703,17 +965,25 @@ class DailyRewardsRunner:
             self.report.notes.append(self.report.reason)
             return self.report
         try:
+            if recheck:
+                self._recheck_claim(pending)
             for name in self.enabled_sections:
                 getattr(self, f"_{name}")()
                 if self._leave_map_open:
                     break
         except RewardsError as exc:
             error = exc
+            if self._leave_map_open and exc.code not in ("stopped", "foreground"):
+                self._save_frame("stopped")
         except Exception as exc:  # unexpected -> fail closed, never retry
             error = RewardsError(f"Unexpected {type(exc).__name__}: {exc}", code="error")
         finally:
             try:
-                self.report.returned_home = not self._leave_map_open and bool(self._home())
+                # A failed return is not tried again: more Esc presses would only
+                # keep opening and closing the menu.
+                self.report.returned_home = (not self._leave_map_open
+                                             and getattr(error, "code", "") != "home"
+                                             and bool(self._home()))
             except Exception:
                 self.report.returned_home = False
             if error is not None and self._active_claim is not None:

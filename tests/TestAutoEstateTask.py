@@ -137,6 +137,47 @@ class TestAutoEstateTask(unittest.TestCase):
         self.assertIsNone(task._guard.pending())
         task.click_relative.assert_not_called()
 
+    def recheck(self, frames, action):
+        task = self.make_task()
+        task._guard = EstateGuard(self.temp_guard())
+        clock = [0.0]
+        task._now = lambda: clock[0]
+        task.sleep = lambda seconds: clock.__setitem__(0, clock[0] + seconds)
+        run = EstateRun(0, step_timeout=10)
+        run.before = READY
+        run.pending = INCOME
+        frames = iter(frames)
+        last = []
+
+        def observe():
+            last[:] = [next(frames, last[0] if last else None)]
+            return last[0]
+        task._observe = observe
+        return task, run, task._execute(action, run), clock[0]
+
+    def test_an_animated_frame_is_read_again_before_input(self):
+        animated = reading(EstateView(), reason="panel_animating")
+        ready = reading(READY, {INCOME: (371, 120)})
+        task, run, sent, _ = self.recheck(
+            [animated, animated, ready], EstateAction("click", INCOME, (370, 116), ESTATE))
+        self.assertTrue(sent)
+        task.click_relative.assert_called_once()
+        task, run, sent, _ = self.recheck(
+            [animated, ready], EstateAction("key", ESC, source=ESTATE))
+        self.assertTrue(sent)
+        task.send_key.assert_called_once()
+
+    def test_another_page_or_a_lasting_unknown_still_stops_without_input(self):
+        animated = reading(EstateView(), reason="panel_animating")
+        for frames, waited in (([reading(EstateView("CITY"))], 0), ([animated], 5)):
+            task, run, sent, clock = self.recheck(
+                frames, EstateAction("click", INCOME, (370, 116), ESTATE))
+            self.assertFalse(sent)
+            self.assertEqual(run.outcome, "confirmation_failed")
+            self.assertAlmostEqual(clock, waited, delta=.3)
+            task.click_relative.assert_not_called()
+            self.assertIsNone(task._guard.pending())
+
     def test_execute_refuses_non_unique_button_or_background(self):
         task = self.make_task()
         task._guard = EstateGuard(self.temp_guard())

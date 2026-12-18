@@ -606,6 +606,50 @@ class TestDailyTasksPage(unittest.TestCase):
         self.assertEqual(result.returncode, 0, msg=result.stdout + "\n" + result.stderr)
         return result.stdout
 
+    def test_english_training_row_offers_the_gauntlet_and_gates_start(self):
+        script = r'''
+            from types import SimpleNamespace
+            from unittest.mock import Mock
+            from PySide6.QtWidgets import QApplication
+            from ok import og
+            from ok.ui.qt.common.config import Language, cfg
+            app = QApplication.instance() or QApplication([])
+            cfg.language = Language.ENGLISH
+            from src.tasks.AutoDailyTask import AutoDailyTask
+            from src import training_options
+            defaults = AutoDailyTask(Mock(), None).default_config
+            task = SimpleNamespace(config=dict(defaults), default_config=dict(defaults), info={},
+                                   enabled=False, running=False, paused=False, first_run_alert=None)
+            category = training_options.SUPPORTED_CATEGORIES[0]
+            task.config.update({"Run Auto Training": True, "Read Only (No Claim)": False,
+                                training_options.TRAINING_DUNGEON_CATEGORY: category,
+                                category: training_options.dungeons_in(category)[0]})
+            og.executor = SimpleNamespace(get_task_by_class=lambda cls: task, exclusive_owner=None)
+            from src.daily_tasks_page import DailyTasksPage
+            page = DailyTasksPage()
+            page.executor = og.executor
+            page.resize(1000, 900)
+            page.show()
+            page._refresh()
+            app.processEvents()
+            page._plan.select_step("training")
+            app.processEvents()
+            # Chinese-client settings neither show nor allow a start in English.
+            assert page.vitality_panel.isVisible() and not page.training_panel.isVisible()
+            assert page._training_selection_missing(task)
+            assert not page.run_button.isEnabled()
+            combo = page.vitality_panel.target_combo
+            combo.setCurrentIndex(combo.findData("Combat Training"))
+            app.processEvents()
+            assert task.config["Vitality Destination"] == "Combat Training"
+            assert page.run_button.isEnabled(), page.run_button.toolTip()
+            page._plan.select_step("roam")
+            app.processEvents()
+            assert not page.vitality_panel.isVisible()
+            print("ENGLISH_TRAINING_OK")
+            '''
+        self.assertIn("ENGLISH_TRAINING_OK", self._run_script(script))
+
     def test_dedicated_page_renders_switches_order_and_run_gating(self):
         script = r'''
             from types import SimpleNamespace
