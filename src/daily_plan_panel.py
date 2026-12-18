@@ -47,26 +47,26 @@ def _step_text(step_id: str) -> tuple[str, str, str, str]:
         "pass": (
             "侦探行令 · 纪事与行录",
             "只领取带红点的奖励，不购买等级或通行证。",
-            "Detective Pass rewards",
+            "Truthfinder's Warrant rewards",
             "Claim red-dotted rewards only; never buy levels or passes.",
         ),
         "plan": (
             "阶段计划奖励",
             "领取带红点的阶段奖励。",
-            "Stage Plan rewards",
+            "Phase Plan rewards",
             "Claim the red-dotted stage rewards.",
         ),
         "signin": (
             "开幕签到",
             "实验性 OCR：仅认单张“待领取”卡片；请先校准后再启用。",
             "Opening sign-in",
-            "Experimental OCR: one confirmed 待领取 card only; calibrate before using.",
+            "Experimental OCR: one confirmed claimable card only; calibrate before using.",
         ),
         "mail": (
             "邮件一键领取",
             "实验性 OCR：仅认单个“领取全部 / 一键领取”按钮，不处理单封附件；请先校准。",
             "Mail claim-all",
-            "Experimental OCR: one 领取全部 / 一键领取 button only; no single attachments. Calibrate first.",
+            "Experimental OCR: one Claim All button only; no single attachments. Calibrate first.",
         ),
         "training": (
             "自动历练",

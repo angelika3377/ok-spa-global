@@ -1,3 +1,4 @@
+import re
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -179,6 +180,59 @@ class TestTaskUiI18n(unittest.TestCase):
             )
         with patch.object(task_ui_i18n, "uses_simplified_chinese_ui", return_value=False):
             self.assertEqual(QCoreApplication.translate("app", "Task Result"), "Task Result")
+
+    def test_unsupported_system_language_shows_english_game_names(self):
+        from ok.ui.qt.common.config import cfg
+        from src import training_options
+
+        self.assertIsNotNone(QCoreApplication.instance() or QCoreApplication([]))
+        task_ui_i18n.install_task_ui_i18n()
+        chinese = re.compile("[\u4e00-\u9fff]")
+        for locale in ("pl_PL", "en_US"):
+            with patch.object(cfg, "language", Mock(value=QLocale(locale))):
+                for source, expected in (
+                        (training_options.NOT_SELECTED, "Not selected"),
+                        ("手法积累", "Method Mastery"), ("督察的管制", "Superintendence"),
+                        ("Claim Stage Plan Rewards", "Claim Phase Plan Rewards"),
+                        ("侦探行令 page was not confirmed.",
+                         "Truthfinder's Warrant page was not confirmed.")):
+                    self.assertEqual(QCoreApplication.translate("app", source), expected)
+                for task_class in TASKS:
+                    task = task_class(Mock(), None)
+                    shown = [task.name, task.description, *task.default_config,
+                             *task.config_description.values()]
+                    for info in task.config_type.values():
+                        shown.extend(info.get("options", ()))
+                    for source in shown:
+                        if not source.startswith("_"):
+                            self.assertNotRegex(task_ui_i18n.display_text(source), chinese)
+        with patch.object(cfg, "language", Mock(value=QLocale("zh_TW"))):
+            self.assertEqual(task_ui_i18n.display_text("手法积累"), "手法积累")
+
+    def test_english_names_match_the_english_client_reader(self):
+        from src.daily_rewards_reader import GAUNTLET_CATEGORIES
+        from src.training_reader import TRAINING_GROUPS
+
+        english = {task_ui_i18n.english_task_text(group):
+                   tuple(map(task_ui_i18n.english_task_text, names))
+                   for group, names in TRAINING_GROUPS.items() if group != "重案回顾"}
+        self.assertEqual(english, GAUNTLET_CATEGORIES)
+
+    def test_training_panel_stores_chinese_values_behind_english_names(self):
+        from PySide6.QtWidgets import QApplication
+        from ok.ui.qt.common.config import cfg
+        from src import training_options
+        from src.daily_training_panel import DailyTrainingOptions
+
+        self.assertIsNotNone(QApplication.instance() or QApplication([]))
+        with patch.object(cfg, "language", Mock(value=QLocale("pl_PL"))):
+            config = {}
+            panel = DailyTrainingOptions(config)
+            panel.set_editing_enabled(True)
+            panel.category_combo.setCurrentIndex(panel.category_combo.findText("Method Mastery"))
+            panel.dungeon_combo.setCurrentIndex(panel.dungeon_combo.findText("Hero's Path"))
+            self.assertEqual(panel.category_combo.currentText(), "Method Mastery")
+            self.assertEqual(training_options.selected(config), "英雄的道路")
 
 
 if __name__ == "__main__":

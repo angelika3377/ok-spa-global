@@ -16,7 +16,48 @@ from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QLocale, QTranslator
 
-_CATALOG_PATH = Path(__file__).resolve().parent.parent / "i18n" / "zh_CN" / "LC_MESSAGES" / "ok.mo"
+_I18N_PATH = Path(__file__).resolve().parent.parent / "i18n"
+_CATALOG_PATH = _I18N_PATH / "zh_CN" / "LC_MESSAGES" / "ok.mo"
+_EN_CATALOG_PATH = _I18N_PATH / "en_US" / "LC_MESSAGES" / "ok.mo"
+
+# Chinese game terms inside otherwise English sentences, for interfaces that
+# are not Chinese.  Longer terms come first.  Stored values stay Chinese.
+_EN_TERMS = {
+    "无法启动《白银之城》：没有找到官方启动器 Launcher.exe。请在 设置 → Game Launch → Game Path "
+    "填写官方启动器 Launcher.exe 或其安装目录。":
+        "Could not start Silver Palace: the official Launcher.exe was not found. Set it, or its "
+        "install folder, in Settings → Game Launch → Game Path.",
+    "无法启动《白银之城》：设置中的 Game Path 无效：":
+        "Could not start Silver Palace: the Game Path setting is invalid: ",
+    "。请填写官方启动器 Launcher.exe 或其安装目录。":
+        ". Enter the official Launcher.exe or its install folder.",
+    "漫游 → 历练": "Detective's Gauntlets",
+    "当前可领取": "claimable now",
+    "请选择副本": "Choose a gauntlet",
+    "暂未选择": "Not selected",
+    "城中漫游": "City Roaming",
+    "侦探行令": "Truthfinder's Warrant",
+    "阶段计划": "Phase Plan",
+    "待办事项": "Agenda",
+    "开幕签到": "opening sign-in",
+    "领取全部": "Claim All",
+    "一键领取": "Claim All",
+    "一键收取": "Claim All",
+    "领取奖励": "Claim Rewards",
+    "待领取": "claimable",
+    "已获得": "Obtained",
+    "历练": "Detective's Gauntlets",
+    "纪事": "Journal Records",
+    "行录": "reward track",
+    "行程": "card-game runs",
+    "邮件": "mail",
+    "领取": "Claim",
+    "结算": "Settle",
+    "继续": "Continue",
+    "跳过": "Skip",
+    "闪避": "Dodge",
+    "化解": "Resolve",
+}
 
 # Terms used in sentences assembled by validators.  The PO catalog remains the
 # first source; this is also a fallback for a source checkout without a build.
@@ -93,19 +134,20 @@ _CARD_STATUS_ZH = {
 
 
 @lru_cache(maxsize=4)
-def _load_translation(mtime_ns: int, size: int):
+def _load_translation(path: Path, mtime_ns: int, size: int):
     del mtime_ns, size  # cache-key components only
-    with _CATALOG_PATH.open("rb") as stream:
+    with path.open("rb") as stream:
         return gettext.GNUTranslations(stream)
 
 
-def _translation():
+def _translation(path: Path | None = None):
+    path = path or _CATALOG_PATH
     try:
-        stat = _CATALOG_PATH.stat()
+        stat = path.stat()
     except OSError:
         return None
     try:
-        return _load_translation(stat.st_mtime_ns, stat.st_size)
+        return _load_translation(path, stat.st_mtime_ns, stat.st_size)
     except (OSError, EOFError):
         return None
 
@@ -423,13 +465,41 @@ def localize_task_text(text: str) -> str:
     return "".join(lines)
 
 
+def english_task_text(text: str) -> str:
+    """Return the English display form of one task-facing string.
+
+    The framework only loads a catalog for the exact system language, so a
+    Polish or German Windows would show the raw Chinese option names.
+    """
+    if not isinstance(text, str) or not text:
+        return text
+    translation = _translation(_EN_CATALOG_PATH)
+    if translation is not None:
+        text = translation.gettext(text)
+    if re.search("[\u4e00-\u9fff]", text):
+        for chinese, english in _EN_TERMS.items():
+            text = text.replace(chinese, english)
+    return text
+
+
+def display_text(text: str) -> str:
+    """Translate one task string for the configured interface language."""
+    from ok.ui.qt.common.config import cfg
+
+    if uses_simplified_chinese_ui():
+        return localize_task_text(text)
+    if cfg.language.value.language() == QLocale.Language.Chinese:
+        return text
+    return english_task_text(text)
+
+
 class _TaskUiTranslator(QTranslator):
     """Use the project catalog for Qt's ok-script ``app`` text context."""
 
     def translate(self, context, sourceText, disambiguation=None, n=-1):
-        if context != "app" or not uses_simplified_chinese_ui():
+        if context != "app":
             return None
-        translated = localize_task_text(sourceText)
+        translated = display_text(sourceText)
         return translated if translated != sourceText else None
 
     def isEmpty(self) -> bool:
@@ -460,6 +530,6 @@ class LocalizedTaskMixin:
 
     def validate(self, key, value):
         valid, message = super().validate(key, value)
-        if not valid and isinstance(message, str) and uses_simplified_chinese_ui():
-            message = localize_task_text(message)
+        if not valid and isinstance(message, str):
+            message = display_text(message)
         return valid, message
