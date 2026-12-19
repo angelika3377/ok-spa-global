@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 
 try:  # imported as ``src.cardgame.shop``
-    from . import advise, market
+    from . import advise, english_shop, market
     from .runner import (
         SHOP_NEXT,
         SHOP_REROLL,
@@ -14,6 +14,7 @@ try:  # imported as ``src.cardgame.shop``
     )
 except ImportError:  # pragma: no cover - direct script-style import
     import advise  # type: ignore
+    import english_shop  # type: ignore
     import market  # type: ignore
     from runner import (  # type: ignore
         SHOP_NEXT,
@@ -29,6 +30,24 @@ class CardGameShop:
 
     def __init__(self, runner):
         self.runner = runner
+        self._noted_offers = set()
+
+    def _note_english_offers(self, ls):
+        """Keep the wording of cards that are not recognised, to add them later."""
+        r = self.runner
+        if not r._english or not english_shop.is_shop(ls):
+            return
+        new = []
+        for x, y in market.OFFER_BUTTONS:
+            title, text = english_shop.offer(ls, x, y)
+            if (not text or title in self._noted_offers or english_shop.is_seal(text)
+                    or english_shop.card(title, text, market.LAGER)[0]):
+                continue
+            self._noted_offers.add(title)
+            new.append(title)
+            r._log("英文商品未识别，不购买", title, "|", text)
+        if new and len(self._noted_offers) <= 40:
+            r._save_debug(r._last_frame, "english_offer")
 
     def run(self, ls):
         r = self.runner
@@ -79,6 +98,7 @@ class CardGameShop:
 
             rows = market.select_lagers(st, market.offers(st, ls))
             r._log("商店", money, [l["t"] for l in ls if min(abs(l.get("cy", 1e9) - 309), abs(l.get("cy", 1e9) - 531)) < 10], [(row[0], row[1]) for row in rows])
+            self._note_english_offers(ls)
             for w, n, x, y, rec in rows:
                 local = r._price((x, y))
                 full = displayed_price(ls, x, y)

@@ -119,10 +119,10 @@ TASK_SETTINGS: dict[str, dict] = {
     },
     "AutoCardGameTask": {
         "summary_zh": "自动进行红藤卡牌战役：按当前手牌选择出牌与弃牌，通关并继续推进。",
-        "summary_en": "Plays the Redvine card campaign automatically: choose plays and discards from your hand and advance through cleared stages.",
+        "summary_en": "Plays Scarlet Gambit, the Redvine card game, automatically: choose plays and discards from your hand and advance through cleared stages.",
         "fields": (
             _field(
-                "Claim Rewards", "领取红藤卡牌奖励", "Claim Redvine card rewards", kind="bool",
+                "Claim Rewards", "领取红藤卡牌奖励", "Claim Scarlet Gambit rewards", kind="bool",
                 tip_zh="开启后每次领取奖励消耗 5 行程；默认关闭。",
                 tip_en="Each reward claim consumes 5 travel passes. Off by default.",
             ),

@@ -1,0 +1,106 @@
+"""English shop offers, named like the Chinese cards the driver knows.
+
+Only the effect text decides, because the English titles are known for a few
+cards only.  Every amount in the text must match, and exactly one card may fit.
+A text that is worded differently names no card, so the offer is not bought.
+
+The list of English effects was checked against the bilingual card list of
+SilverCityGambler (https://github.com/1606835963aa/SilverCityGambler, AGPL-3.0).
+"""
+from __future__ import annotations
+
+import re
+
+# Hand names in the order they are looked up: "Straight Flush" before "Straight".
+_HANDS = (
+    ("straight flush", "族中秘闻"), ("four of a kind", "四家族"), ("full house", "三二互证"),
+    ("three of a kind", "三方"), ("two pair", "双发"), ("high card", "散证"),
+    ("straight", "连环"), ("flush", "同族"), ("one pair", "成对"), ("pair", "成对"),
+)
+_PAIR = r"(?<!two )\bpairs?\b"
+_FLUSH = r"(?<!straight )\bflush"
+_STRAIGHT = r"\bstraights?\b(?! flush)"
+_AGAIN = r"\b(again|retrigger\w*|additional|extra|once more)\b"
+_OTHER_HANDS = r"two pair|of a kind|full house|high card"
+# Chinese name: (amounts, texts that must be there, texts that must not).
+_CARDS = {
+    "二进之冠": ({"+15 integrity"}, (r"\b(2|two)\b", r"\bscor"), r"discard"),
+    "穷途之冠": ({"+15 integrity"}, (r"\bdiscard",), r"\bscor"),
+    "双射之冠": ({"+8 integrity"}, (_PAIR, r"this informant"), _OTHER_HANDS),
+    "双子之冠": ({"+8 integrity"}, (_PAIR,), r"this informant|" + _OTHER_HANDS),
+    "孪生之冠": ({"+50 chips"}, (_PAIR,), r"this informant|" + _OTHER_HANDS),
+    "默契之冠": ({"+60 chips"}, (r"two pair",), r"this informant"),
+    "血亲之冠": ({"+60 chips"}, (_FLUSH,), r"straight|this informant"),
+    "亲与爱": ({"x2 integrity"}, (_FLUSH,), r"straight"),
+    "顺与从": ({"x3 integrity"}, (_STRAIGHT,), r"flush|final|last"),
+    "最后一战": ({"x3 integrity"}, (r"\b(final|last)\b", r"\bplay"), r"straight|flush"),
+    "加冕": ({"x2 integrity"}, (r"\bk(ing)?s?\b", r"\bq(ueen)?s?\b"), r"flush|straight"),
+    "同盟": (set(), (r"\bmoon", r"\brose", r"\bsnow", r"\bfeather", r"\bsuit"), r"convert"),
+    "苦修": ({"x0.3 integrity"}, (r"\bdiscard", r"\b(3|three)\b", r"\bround"), r"destroy"),
+    "节俭": ({"+25 chips"}, (r"\bdiscard",), r"chaos"),
+    "饱和集": ({"+4 integrity"}, (r"\b(5|five|all)\b", r"\bscor"), r"\b(even|odd|not|unscored)\b|n't"),
+    "同谋": ({"+3 integrity"}, (r"\b(each|every|per) informant",), r"moon|rose|snow|feather"),
+    "辐射": (set(), (r"\b(all|every|each)\b", r"\bscor"), r"face|\d|again|retrigger|even|odd|suit"),
+    "上流阶层": ({"+30 chips"}, (r"\bface card",), r"destroy|discard"),
+    "首秀": ({"+6 integrity"}, (r"\bface card",), r"destroy|discard"),
+    "安可": (set(), (r"\bface card", _AGAIN), r"destroy|discard"),
+    "偶数至上": (set(), (r"\beven\b", _AGAIN), r"\bodd\b"),
+    "奇数至上": (set(), (r"\bodd\b", _AGAIN), r"\beven\b"),
+    "偶合之冠": ({"+4 integrity"}, (r"\beven\b",), r"\bodd\b"),
+    "储君之冠": ({"+3 chips", "+2 integrity"}, (r"\bscor",), r"level"),
+    "特权": (set(), (r"\bhand (size|limit)", r"\+ ?1\b"), r"- ?\d|discard|play"),
+    "跳跃": (set(), (_STRAIGHT, r"\b(gaps?|skip\w*|apart)\b"), r"flush"),
+    "金月之冠": ({"+3 integrity"}, (r"\bmoon",), r"rose|snow|feather"),
+    "血蔷之冠": ({"+3 integrity"}, (r"\brose",), r"moon|snow|feather"),
+    "霜雪之冠": ({"+3 integrity"}, (r"\bsnow",), r"moon|rose|feather"),
+    "长风之冠": ({"+3 integrity"}, (r"\bfeather",), r"moon|rose|snow"),
+}
+# Seals change or destroy cards and are never bought.
+_NEVER = re.compile(r"\binsignia\b|\bselected\b|of your choice|\bdestroy\b")
+_AMOUNT = re.compile(r"([+x])\s*(\d+(?:\.\d+)?)\s*(chips|integrity)")
+_EDITION = re.compile(r"\b(fear|cunning|delight|joy|fated|ecstatic)\s*[:：]")
+
+
+def is_shop(lines):
+    return any("Purchase" in str(line.get("t", "")) for line in lines)
+
+
+def offer(lines, x, y):
+    """Title and effect text of the offer whose Purchase button is at ``x, y``."""
+    titles = [line for line in lines
+              if abs(line.get("x", 1e9) - (x - 253)) <= 20 and abs(line["cy"] - (y - 167)) <= 12]
+    body = [line for line in lines
+            if x - 294 < line["cx"] < x + 80 and y - 150 < line["cy"] < y - 42]
+    body.sort(key=lambda line: (round(line["cy"] / 8), line.get("x", 0)))
+    title = str(titles[0]["t"]).strip() if len(titles) == 1 else ""
+    return title, " ".join(str(line["t"]).strip() for line in body)
+
+
+def _amounts(text):
+    return {f"{sign}{value} {unit}" for sign, value, unit in _AMOUNT.findall(text)}
+
+
+def is_seal(text):
+    return bool(_NEVER.search(text.lower()))
+
+
+def card(title, text, lagers):
+    """Return ``(Chinese name or None, edition)`` for one offer."""
+    text = re.sub(r"\s+", " ", text.lower().replace("×", "x"))
+    parts = _EDITION.split(text, maxsplit=1)
+    edition = parts[1] if len(parts) == 3 else ""
+    effect = re.split(r"\(?\bcurrent", parts[0])[0]
+    amounts = _amounts(effect)
+    level = re.search(r"\blevel of (.+?)\W*\bgain\b", effect)
+    if "lager" in title.lower():
+        if not level:
+            return None, ""
+        hand = next((zh for en, zh in _HANDS if en in level[1]), None)
+        fits = [name for name, (zh, chips, integrity) in lagers.items()
+                if zh == hand and amounts == {f"+{chips} chips", f"+{integrity} integrity"}]
+        return (fits[0] if len(fits) == 1 else None), ""
+    if not title or level or _NEVER.search(effect):
+        return None, edition
+    fits = [name for name, (wanted, needed, banned) in _CARDS.items()
+            if amounts == wanted and all(re.search(p, effect) for p in needed) and not re.search(banned, effect)]
+    return (fits[0] if len(fits) == 1 else None), edition

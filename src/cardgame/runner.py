@@ -66,6 +66,32 @@ SHOP_NEXT = (1203, 967)
 ME_BOX = (1576, 137, 1656, 177)
 OPP_BOX = (1803, 137, 1900, 177)
 MONEY_BOX = (330, 38, 430, 92)
+# The English score lines ("You: 21") are centred, so a longer number starts
+# further left than in the Chinese boxes.  These boxes hold the whole line.
+ENGLISH_BOXES = {ME_BOX: (1500, 137, 1660, 177), OPP_BOX: (1720, 137, 1900, 177)}
+
+# The table of the English client, read as the Chinese labels the driver knows.
+# Only whole lines count.  Shop offers are read by ``english_shop``.  Menus and
+# settlement are not translated yet: nothing is clicked there.
+_ENGLISH_TABLE = (
+    (re.compile(r"Round\s*(\d+)\s*[/／]\s*(\d+)"), "回合{0}/{1}"),
+    (re.compile(r"Opponent\W*(\d[\d,]*)"), "对方{0}"),
+    (re.compile(r"You\W*(\d[\d,]*)"), "我方{0}"),
+    (re.compile(r"Play\s*[(（]\s*(\d+)\s*[)）]"), "出牌({0})"),
+    (re.compile(r"Discard\s*[(（]\s*(\d+)\s*[)）]"), "弃牌({0})"),
+    (re.compile(r"Reset"), "重置"),
+    (re.compile(r"Informants\W*(\d+)\s*[/／]\s*(\d+)"), "知情者{0}/{1}"),
+    (re.compile(r"Table Service"), "桌边服务"),
+    (re.compile(r"Next Round"), "下一回合"),
+    (re.compile(r"Reroll"), "更换"),
+    (re.compile(r"Round Start"), "回合开始"),
+    (re.compile(r"Opponent\W?s Score"), "对手得分"),
+    (re.compile(r"Press anywhere to continue\W*"), "点击任意处继续"),
+)
+# How long to wait on an English page that is not supported yet: the player can
+# click through it (for example settlement) and the run goes on at the table.
+_ENGLISH_PAGE_WAIT = 180.0
+_ENGLISH_PAGE_SAVES = 12
 
 _DONE_RE = re.compile(r"已通.?3[/／]3")
 _LOCKED_RE = re.compile(r"未解锁|解锁条件")
@@ -104,6 +130,25 @@ _UNKNOWN_PAGE_POLL = 0.28
 
 def _text(lines):
     return "|".join(str(line.get("t", "")).replace(" ", "").replace("／", "/") for line in lines)
+
+
+def english_label(text):
+    """Return the Chinese table label for one English OCR line, or ``None``."""
+    for pattern, label in _ENGLISH_TABLE:
+        match = pattern.fullmatch(text.strip())
+        if match:
+            return label.format(*(value.replace(",", "") for value in match.groups()))
+    return None
+
+
+def is_english_page(lines):
+    """A page with several English words and at most a few Chinese characters.
+
+    OCR reads ornaments as single characters such as 田, so a few are allowed.
+    """
+    text = " ".join(str(line.get("t", "")) for line in lines)
+    words = len(re.findall(r"[A-Za-z]{4,}", text))
+    return words >= 3 and len(re.findall("[\u4e00-\u9fff]", text)) <= words // 3
 
 
 def hand_size(lines):
@@ -146,10 +191,10 @@ def displayed_price(lines, x, y):
         if abs(line.get("cy", -1e9) - y) > 12:
             continue
         label = str(line.get("t", "")).replace(" ", "")
-        merged = label.endswith("购买")
+        merged = label.endswith(("购买", "Purchase"))
         if abs(line.get("cx", 1e9) - (x if merged else x - 22)) > (20 if merged else 14):
             continue
-        match = re.fullmatch(r"值?([1-9]|1[0-8])(?:[|丨]购买)?", label)
+        match = re.fullmatch(r"值?([1-9]|1[0-8])(?:[|丨]购买|[|丨]?Purchase)?", label)
         if match:
             digits.append(int(match[1]))
     return digits[0] if len(digits) == 1 else None
@@ -273,6 +318,9 @@ class CardGameRunner:
         # so an adaptive wait does not pay for the same frame twice.
         self._next_lines = None
         self._last_lines = []
+        self._english = False
+        self._page_key = None
+        self._saved_pages = set()
         self._click_count = 0
         self._transient_failures = 0
         self.st = self._load_state()
@@ -305,6 +353,16 @@ class CardGameRunner:
 
     def _new_run(self):
         self.st = self.store.new_run(self.st)
+
+    def _new_english_match(self, rnd):
+        """Forget the upgrades of the last match: its start page is not read yet."""
+        old = self.st.get("cur_round")
+        if not (self._english and rnd and old):
+            return
+        (now, total), (before, old_total) = (map(int, value.split("/")) for value in (rnd, old))
+        if total != old_total or now < before:
+            self._log("新对局，重置局内记录", old, rnd)
+            self._new_run()
 
     # ------------------------------------------------------- session wrappers
     def _log(self, *args):
@@ -348,7 +406,24 @@ class CardGameRunner:
                 item = dict(line)
                 item["t"] = str(item["t"])
                 out.append(item)
+        if is_english_page(out):
+            self._english = True
+            self._read_english(frame, out)
         return out
+
+    def _read_english(self, frame, lines):
+        """Translate the table labels in place; keep a picture of other pages."""
+        # Digits change during animations and must not make a page look new.
+        key = frozenset(re.sub(r"[^a-z]", "", line["t"].lower()) for line in lines)
+        for line in lines:
+            line["t"] = english_label(line["t"]) or line["t"]
+        if any(label in _text(lines) for label in ("出牌(", "对方", "桌边服务", "回合开始")):
+            key = None
+        elif key == self._page_key and key not in self._saved_pages and len(self._saved_pages) < _ENGLISH_PAGE_SAVES:
+            self._saved_pages.add(key)
+            self._log("英文界面尚未支持，已保存截图", _text(lines)[:200])
+            self._save_debug(frame, "english_page")
+        self._page_key = key
 
     def _look(self):
         if self._next_lines is not None:
@@ -384,6 +459,8 @@ class CardGameRunner:
     def _read_num(self, box, grab=True):
         """OCR a number inside ``box``; a new frame is read when ``grab``."""
         frame = self._screen() if (grab or self._last_frame is None) else self._last_frame
+        if self._english:
+            box = ENGLISH_BOXES.get(tuple(box), box)
         x1, y1, x2, y2 = (int(v) for v in box)
         raw = Image.fromarray(np.ascontiguousarray(frame[y1:y2, x1:x2, ::-1]), "RGB")
         digits = _digits(self._ocr_image(raw))
@@ -792,7 +869,7 @@ class CardGameRunner:
                 kicks = 0
                 moved = self.session.now()
             now = self.session.now()
-            if now - moved >= self.idle_timeout:
+            if now - moved >= (max(self.idle_timeout, _ENGLISH_PAGE_WAIT) if self._english else self.idle_timeout):
                 raise _Stop("长时间无进展（界面未识别或没有可点击的按钮），已停止")
             before = self._click_count
             try:

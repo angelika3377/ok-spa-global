@@ -6,7 +6,8 @@ Start the task from the open world or main menu and it navigates to the Redvine 
 
 ## Before starting
 
-- The game uses Simplified Chinese UI, a resolution of at least 1280×720, and a 16:9 picture. Its window must be displayed normally, not minimized or fully covered.
+- On the English client only the table works so far: start the task at the table with your cards in view. In the shop between rounds it buys Lagers and Informants whose English effect text it knows (in-match currency only, never seals), clicks Next Round, and follows "Press anywhere to continue". Click through settlement yourself; the task clicks nothing there and continues at the next table.
+- For the full run, the game uses Simplified Chinese UI, a resolution of at least 1280×720, and a 16:9 picture. Its window must be displayed normally, not minimized or fully covered.
 - You have finished the tutorial; you can start from the open world or main menu, or already be on the Redvine Card Game hand screen with cards, target score, shop, and reward buttons displaying normally.
 - Do not use the mouse or keyboard while the task runs, and do not run another one-time task at the same time.
 - Check the reward setting: `Claim Rewards` is off by default. A run then skips rewards and **does not spend 5 travel passes**. Only when you turn it on does each reward claim cost 5 travel passes.
