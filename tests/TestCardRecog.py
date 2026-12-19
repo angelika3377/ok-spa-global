@@ -173,6 +173,19 @@ class RecogPrimitiveTests(unittest.TestCase):
                 frame = make_frame([(500, 800, "A", suit)])
                 self.assertEqual(recog.suit(frame, 500, 800), (expected, 1.0))
 
+    def test_low_saturation_green_feather_is_recognised(self):
+        # 国服牌面的绿色羽毛饱和度约为 70；旧版严格 S>90 会把它整个滤掉。
+        low_green = cv2.cvtColor(
+            np.uint8([[[60, 70, 200]]]), cv2.COLOR_HSV2BGR
+        )[0, 0]
+        frame = make_frame([(500, 800, "A", "?")])
+        frame[860:920, 520:585] = low_green
+        self.assertEqual(recog.suit(frame, 500, 800), ("F", 1.0))
+        hand = recog.read_hand(frame)
+        self.assertEqual(len(hand), 1)
+        self.assertEqual(hand[0]["card"], "AF")
+        self.assertGreaterEqual(hand[0]["suit_conf"], 0.6)
+
     def test_suit_uncoloured_card_is_unknown(self):
         frame = make_frame([(500, 800, "A", "?")])
         self.assertEqual(recog.suit(frame, 500, 800), ("?", 0))

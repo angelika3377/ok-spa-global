@@ -1,12 +1,11 @@
-"""Route built-in application updates through a GitHub mirror.
+"""Choose application update routes and support a custom GitHub mirror.
 
-pyappify hard-codes ``github.com`` download URLs.  This module rebinds
-its HTTP entry points at startup so every package update request (release
-index, delta/full package and ranged reads) is sent to the mirror prefix the
-user configured in the GitHub Mirror field of the App update card.  Version
-listing still uses api.github.com directly; when that API is unavailable
-pyappify falls back to the latest index on github.com, which is rewritten here
-as well.
+A saved MirrorChyan CD-KEY takes priority.  Without one, pyappify must not
+query or try MirrorChyan; GitHub is used through the configured custom mirror
+when present, or directly otherwise.  GitHub downloads (release indexes,
+delta/full packages and ranged reads) are rewritten at pyappify's HTTP entry
+points.  GitHub version checks still use api.github.com directly; when that
+API is unavailable the latest index on github.com is rewritten as well.
 """
 from __future__ import annotations
 
@@ -16,9 +15,12 @@ import urllib.request
 
 from ok import Logger
 
+from src.ui_patch_guard import UPDATE_MIRROR_UI_REQUIREMENTS, guard_ui_patch
+
 logger = Logger.get_logger(__name__)
 
-UPDATE_MIRROR_KEY = 'GitHub Mirror'
+UPDATE_MIRROR_KEY = 'Custom GitHub mirror (optional)'
+UPDATE_MIRROR_KEY_ZH = '自定义GitHub镜像站(可选)'
 ENV_MIRROR = 'OK_SPA_UPDATE_MIRROR'
 # Stored in its own file (configs/update_mirror.json) rather than as a global
 # config option so the field lives only on the App update card.
@@ -92,12 +94,40 @@ def rewrite_github_url(url, mirror):
     return mirror + url
 
 
+def ordered_update_sources(app_dir, sources):
+    """Put the automatic route first and do not try MirrorChyan without a CD-KEY.
+
+    A CD-KEY selects MirrorChyan first, with GitHub as the fallback.  Without a
+    CD-KEY, GitHub is first and MirrorChyan is omitted even as a fallback.
+    Custom HTTP sources keep their relative order after GitHub.
+    """
+    from pyappify import package_update
+
+    sources = list(sources or [])
+    has_cdk = bool(package_update._cdk(app_dir))
+    preferred = (
+        (package_update.SOURCE_MIRRORCHYAN, package_update.SOURCE_GITHUB)
+        if has_cdk else (package_update.SOURCE_GITHUB,)
+    )
+    ordered = [
+        source for source_type in preferred
+        for source in sources if source.get('type') == source_type
+    ]
+    for source in sources:
+        if source.get('type') == package_update.SOURCE_MIRRORCHYAN:
+            continue
+        if not any(source is selected for selected in ordered):
+            ordered.append(source)
+    return ordered
+
+
 _installed = False
+_original_ordered_sources = None
 
 
 def install_update_mirror():
-    """Patch pyappify's download helpers once; safe to call repeatedly."""
-    global _installed
+    """Patch pyappify's update routing and download helpers once."""
+    global _installed, _original_ordered_sources
     if _installed:
         return
     try:
@@ -128,31 +158,36 @@ def install_update_mirror():
         return urllib.request.urlopen(urllib.request.Request(target, headers=headers), timeout=self.timeout)
 
     package_range.RemoteFile._open = range_open_with_mirror
+    _original_ordered_sources = package_update._ordered_sources
+    package_update._ordered_sources = ordered_update_sources
     _installed = True
-    logger.info('installed GitHub mirror support for built-in application updates')
+    logger.info('installed automatic update-source routing and GitHub mirror support')
 
 
 _ui_installed = False
 MIRROR_TOOLTIP = (
-    '应用更新下载使用的 GitHub 镜像站。留空直连 GitHub；可填镜像前缀'
+    '未保存 Mirror 酱 CDK 时使用的 GitHub 镜像站；保存 CDK 后优先走 Mirror 酱。'
+    '留空直连 GitHub；可填镜像前缀'
     '（如 https://gh-proxy.com/ ，实际请求为 镜像前缀 + 原 GitHub 地址），'
     '或含 {url} 占位符的完整模板（如 https://gh-proxy.com/{url}）。'
     '只改写 GitHub 下载地址，版本查询仍走 api.github.com；'
-    '镜像不支持分段下载时会自动回退到全量下载。修改后立即生效。'
+    '镜像不支持分段下载时会自动回退到全量下载。修改后立即生效，'
+    '已在使用的下载会沿用开始时的设置。'
 )
 MIRROR_TOOLTIP_EN = (
-    'GitHub mirror used for application update downloads. Leave blank to connect '
-    'directly to GitHub. Enter a mirror prefix (for example https://gh-proxy.com/; '
+    'GitHub mirror used when no MirrorChyan CD-KEY is saved; with a CD-KEY, '
+    'MirrorChyan is preferred. Leave blank to connect directly to GitHub. '
+    'Enter a mirror prefix (for example https://gh-proxy.com/; '
     'requests use mirror prefix + original GitHub URL), or a full template containing '
     '{url} (for example https://gh-proxy.com/{url}). Only GitHub download URLs are '
     'rewritten; version checks still use api.github.com. If the mirror does not support '
     'range downloads, the updater falls back to downloading the full package. Changes '
-    'take effect immediately.'
+    'take effect immediately and apply to new downloads.'
 )
 
 
 def _uses_simplified_chinese_ui():
-    from src.task_ui_i18n import uses_simplified_chinese_ui
+    from src.ui_text import uses_simplified_chinese_ui
 
     return uses_simplified_chinese_ui()
 
@@ -161,11 +196,17 @@ def mirror_tooltip():
     return MIRROR_TOOLTIP if _uses_simplified_chinese_ui() else MIRROR_TOOLTIP_EN
 
 
+def mirror_label():
+    return UPDATE_MIRROR_KEY_ZH if _uses_simplified_chinese_ui() else UPDATE_MIRROR_KEY
+
+
 def install_update_mirror_ui():
-    """Add the GitHub Mirror field to the App update card (About page)."""
+    """Add the optional custom GitHub mirror field to the App update card."""
     global _ui_installed
     if _ui_installed:
-        return
+        return True
+    if not guard_ui_patch("GitHub Mirror update field", UPDATE_MIRROR_UI_REQUIREMENTS):
+        return False
     try:
         from PySide6.QtCore import QTimer
         from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QWidget
@@ -173,7 +214,7 @@ def install_update_mirror_ui():
         from ok.ui.qt.kit.labels import Label
     except Exception as e:
         logger.debug(f'GitHub Mirror field not installed: {e}')
-        return
+        return False
 
     original_init = UpdateCard.__init__
 
@@ -195,7 +236,7 @@ def install_update_mirror_ui():
         timer.timeout.connect(lambda: save_mirror(edit.text()))
         edit.textChanged.connect(lambda _text: timer.start())
         edit.editingFinished.connect(lambda: save_mirror(edit.text()))
-        layout.addWidget(Label(UPDATE_MIRROR_KEY, 'secondary', row))
+        layout.addWidget(Label(mirror_label(), 'secondary', row))
         layout.addWidget(edit, 1)
         self.mirror_edit = edit
         # Keep the field between the version/action controls and the changelog.
@@ -203,4 +244,5 @@ def install_update_mirror_ui():
 
     UpdateCard.__init__ = init_with_mirror
     _ui_installed = True
-    logger.info('installed GitHub Mirror field on the App update card')
+    logger.info('installed custom GitHub mirror field on the App update card')
+    return True

@@ -4,10 +4,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from src.window_material import install_default_window_material, install_native_acrylic
+from src.window_material import (
+    install_default_appearance,
+    install_default_window_material,
+    install_native_acrylic,
+)
 
 
-class TestDefaultWindowMaterial(unittest.TestCase):
+class TestDefaultAppearance(unittest.TestCase):
     def setUp(self):
         from ok.ui.qt.common import config as ui_config_module
 
@@ -19,41 +23,100 @@ class TestDefaultWindowMaterial(unittest.TestCase):
         path = Path(self.temp_dir.name) / "ui_config.json"
         if contents is not None:
             path.write_text(contents, encoding="utf-8")
-        with patch.object(self.module, "DEFAULT_BACKDROP", "mica"):
+        with patch.object(self.module, "DEFAULT_BACKDROP", "acrylic"):
             return self.module.UiConfig(str(path)), path
 
-    def _install(self, config):
+    def _install(self, config, **kwargs):
         with (
-            patch.object(self.module, "DEFAULT_BACKDROP", "mica"),
+            patch.object(self.module, "DEFAULT_BACKDROP", "acrylic"),
+            patch.object(self.module, "cfg", config),
+        ):
+            install_default_appearance(**kwargs)
+
+    def test_fresh_and_fallback_configs_default_to_light_and_mica(self):
+        for contents in (
+            None,
+            '{"backdrop": "invalid"}',
+            '{"theme": "sepia", "mica": true}',
+            '{"theme": "", "backdrop": ""}',
+        ):
+            with self.subTest(contents=contents):
+                config, path = self._config(contents)
+                self.assertEqual(config.theme_mode, "auto")
+                self.assertEqual(config.backdrop, "acrylic")
+                self._install(config)
+                self.assertEqual(config.theme_mode, "light")
+                self.assertEqual(config.backdrop, "mica")
+                self.assertEqual(path.read_text(encoding="utf-8") if path.exists() else None, contents)
+
+    def test_explicit_saved_theme_and_material_are_preserved(self):
+        for theme, material in (
+            (theme, material)
+            for theme in ("light", "dark", "auto")
+            for material in ("mica", "none", "acrylic")
+        ):
+            with self.subTest(theme=theme, material=material):
+                contents = '{"theme": "%s", "backdrop": "%s"}' % (theme, material)
+                config, _ = self._config(contents)
+                self._install(config)
+                self.assertEqual(config.theme_mode, theme)
+                self.assertEqual(config.backdrop, material)
+
+    def test_missing_or_legacy_fields_use_defaults_independently(self):
+        config, _ = self._config('{"theme": "dark"}')
+        self._install(config)
+        self.assertEqual((config.theme_mode, config.backdrop), ("dark", "mica"))
+
+        config, _ = self._config('{"backdrop": "acrylic"}')
+        self._install(config)
+        self.assertEqual((config.theme_mode, config.backdrop), ("light", "acrylic"))
+
+        config, _ = self._config('{"MainWindow": {"MicaEnabled": true}}')
+        self._install(config)
+        self.assertEqual((config.theme_mode, config.backdrop), ("light", "mica"))
+
+    def test_legacy_choices_are_preserved(self):
+        legacy_dark_none = (
+            '{"QFluentWidgets": {"ThemeMode": "Dark"}, '
+            '"MainWindow": {"MicaEnabled": false}}'
+        )
+        config, _ = self._config(legacy_dark_none)
+        self._install(config)
+        self.assertEqual((config.theme_mode, config.backdrop), ("dark", "none"))
+
+        config, _ = self._config('{"QFluentWidgets": {"ThemeMode": "Auto"}}')
+        self._install(config)
+        self.assertEqual((config.theme_mode, config.backdrop), ("auto", "mica"))
+
+        config, _ = self._config('{"mica": false}')
+        self._install(config)
+        self.assertEqual((config.theme_mode, config.backdrop), ("light", "none"))
+
+    def test_unknown_preferences_are_rejected_without_partial_changes(self):
+        config, _ = self._config('{"theme": "dark", "backdrop": "acrylic"}')
+        with (
+            patch.object(self.module, "DEFAULT_BACKDROP", "acrylic"),
+            patch.object(self.module, "cfg", config),
+        ):
+            for kwargs in (
+                {"material": "glass"},
+                {"theme_mode": "sepia"},
+                {"theme_mode": "light", "material": "glass"},
+                {"theme_mode": "sepia", "material": "mica"},
+            ):
+                with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                    install_default_appearance(**kwargs)
+                self.assertEqual(self.module.DEFAULT_BACKDROP, "acrylic")
+                self.assertEqual((config.theme_mode, config.backdrop), ("dark", "acrylic"))
+
+    def test_legacy_material_entry_point_uses_both_defaults(self):
+        config, _ = self._config()
+        with (
+            patch.object(self.module, "DEFAULT_BACKDROP", "acrylic"),
             patch.object(self.module, "cfg", config),
         ):
             install_default_window_material()
-
-    def test_fresh_and_fallback_configs_default_to_acrylic(self):
-        for contents in (None, '{"backdrop": "invalid"}', '{"mica": true}'):
-            with self.subTest(contents=contents):
-                config, path = self._config(contents)
-                self.assertEqual(config.backdrop, "mica")
-                self._install(config)
-                self.assertEqual(config.backdrop, "acrylic")
-                self.assertEqual(path.read_text(encoding="utf-8") if path.exists() else None, contents)
-
-    def test_explicit_saved_material_is_preserved(self):
-        for material in ("mica", "none", "acrylic"):
-            with self.subTest(material=material):
-                config, _ = self._config('{"backdrop": "%s"}' % material)
-                self._install(config)
-                self.assertEqual(config.backdrop, material)
-
-    def test_legacy_disabled_material_stays_disabled(self):
-        config, _ = self._config('{"mica": false}')
-        self.assertEqual(config.backdrop, "none")
-        self._install(config)
-        self.assertEqual(config.backdrop, "none")
-
-    def test_unknown_preferred_material_is_rejected(self):
-        with self.assertRaises(ValueError):
-            install_default_window_material("glass")
+        self.assertEqual((config.theme_mode, config.backdrop), ("light", "mica"))
 
 
 class TestNativeAcrylic(unittest.TestCase):

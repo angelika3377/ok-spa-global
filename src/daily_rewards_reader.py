@@ -16,6 +16,8 @@ from unicodedata import normalize as _unicode_normalize
 import cv2
 import numpy as np
 
+from src.frame_geometry import FrameGeometryError, client_area
+
 WIDTH = 1280
 HEIGHT = 720
 PASS = ("pass_tasks", "pass_track")
@@ -63,13 +65,12 @@ def normalize_frame(frame):
     """Return a BGR 1280x720 client image, or None when the frame is unusable."""
     if frame is None or getattr(frame, "ndim", 0) != 3 or frame.shape[2] < 3:
         return None
-    # A full-desktop capture includes the 52 px title bar and 2 px frame.
-    if frame.shape[:2] == (1134, 1924):
-        frame = frame[52:1132, 2:1922]
-    height, width = frame.shape[:2]
-    if height <= 0 or width <= 0 or abs(width / height - 16 / 9) > 0.015:
+    try:
+        client = client_area(frame, inset_sides=True)
+    except FrameGeometryError:
         return None
-    image = frame[:, :, :3]
+    height, width = client.shape[:2]
+    image = client[:, :, :3]
     if image.dtype != np.uint8:
         image = np.clip(image, 0, 255).astype(np.uint8)
     if (width, height) != (WIDTH, HEIGHT):

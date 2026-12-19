@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QCoreApplication, QTranslator
 
-from src.task_ui_i18n import uses_simplified_chinese_ui
+from src.ui_text import uses_simplified_chinese_ui
 
 # Static controls on settings_page.py.  The first block is its own QTranslator
 # context; the remaining entries use ok-script's ``app`` context.
@@ -88,21 +88,13 @@ _APP_ZH = {
     "Automatic Update (Pre-release)": "自动更新（含预发布版）",
     # Screenshot privacy: project-owned option shown inside ok-script's page.
     "Screenshot Privacy": "截图隐私",
-    "Mosaic private areas in screenshots saved by ok-script and images sent by notifications. Game recognition still uses the original image. Template captures, logs, and reports are not masked; do not share unmasked template-capture images.": (
-        "为 ok-script 保存的截图和通知发送的图片中的隐私区域打马赛克。游戏识别仍使用原始画面，不受影响。模板采集、日志和报告不会打码，请勿公开未打码的模板采集图片。"
+    "Black out the nickname, UID and chat with solid black in screenshots saved by ok-script and images sent by notifications. Game recognition still uses the original image. Template captures, logs, and reports are not masked; do not share unmasked template-capture images.": (
+        "将 ok-script 保存的截图和通知发送的图片中的 UID 用黑色纯色遮挡。游戏识别仍使用原始画面，不受影响。模板采集、日志和报告不会打码，请勿公开未打码的模板采集图片。"
     ),
-    "Masks private areas in auto-saved, click, manual, and MCP screenshots and in images sent by notifications. Game recognition still uses the original image. Template captures, logs, and reports are not masked; do not share unmasked template-capture images.": (
-        "开启后，保存的自动截图、点击截图、手动截图、MCP 截图以及通知外发的图片会先对隐私区域做马赛克。游戏识别仍使用原始画面，不受影响；模板采集、日志和报告不会打码，请勿公开未打码的模板采集图片。"
-    ),
-    "Choose regions to mosaic: the top bar (nickname / currency), UID / watermark in the lower-right corner, chat panel in the lower-left corner, and minimap in the upper-left corner. The top bar, UID, and chat panel are masked by default; the minimap is not.": (
-        "选择要打码的区域：顶部栏（昵称/货币）、右下角 UID/水印、左下角聊天框、左上角小地图。默认遮罩顶部栏、UID 和聊天框；小地图默认不遮。"
+    "When enabled, the nickname, UID and chat in auto-saved, click, manual, and MCP screenshots and in images sent by notifications are covered with solid black. Game recognition still uses the original image. Template captures, logs, and reports are not masked; do not share unmasked template-capture images.": (
+        "开启后，自动截图、点击截图、手动截图、MCP 截图以及通知外发的图片中的 UID 会用黑色纯色遮挡。游戏识别仍使用原始画面，不受影响；模板采集、日志和报告不会打码，请勿公开未打码的模板采集图片。"
     ),
     "Mask Private Info in Screenshots": "在截图中遮挡隐私信息",
-    "Screenshot Privacy Regions": "截图隐私遮挡区域",
-    "Top bar (nickname / currency)": "顶部栏（昵称/货币）",
-    "UID / watermark": "UID / 水印",
-    "Chat panel": "聊天框",
-    "Minimap": "小地图",
     # Basic options: groups and fields.
     "Auto Start Game When App Starts": "启动应用时自动启动游戏",
     "Exit App when Game Exits": "游戏退出时同时退出应用",

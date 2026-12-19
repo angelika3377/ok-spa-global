@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import numpy as np
+from ok.task.exceptions import FinishedException, TaskDisabledException
 
 from src.coffee.adapter import CoffeeSession, redact_uid, reference_frame
 from src.coffee.engine import CoffeeExit
@@ -21,6 +22,17 @@ def make_task():
 
 
 class TestCoffeeSession(unittest.TestCase):
+    def test_disabled_task_is_stopped_before_capture_or_click(self):
+        task = make_task()
+        task.enabled = False
+        session = CoffeeSession(task)
+        for action in (session.screen, lambda: session.click(960, 540)):
+            with self.assertRaises(CoffeeExit) as caught:
+                action()
+            self.assertEqual(str(caught.exception), "任务已停止")
+        task.next_frame.assert_not_called()
+        task.click_relative.assert_not_called()
+
     def test_reference_frame_resizes_16_by_9_and_crops_known_title_bar(self):
         resized = reference_frame(np.zeros((720, 1280, 3), dtype=np.uint8))
         self.assertEqual(resized.shape, (1080, 1920, 3))
@@ -210,6 +222,21 @@ class TestAutoCoffeeTask(unittest.TestCase):
         self.assertIn("RuntimeError", message)
         self.assertNotIn("secret detail", message)
         task.log_warning.assert_called_once_with(message, notify=True)
+
+    def test_task_cancellation_propagates_without_error_notification(self):
+        for error_type in (TaskDisabledException, FinishedException):
+            with self.subTest(error=error_type.__name__):
+                task = self.make_task()
+                with patch("src.tasks.AutoCoffeeTask.CoffeeSession"), \
+                        patch("src.tasks.AutoCoffeeTask.ensure_ready"), \
+                        patch("src.tasks.AutoCoffeeTask.CoffeeEngine") as engine_cls, \
+                        patch("src.tasks.AutoCoffeeTask.logger") as logger:
+                    engine_cls.return_value.run.side_effect = error_type()
+                    with self.assertRaises(error_type):
+                        task.run()
+                logger.exception.assert_not_called()
+                task.log_warning.assert_not_called()
+                task.info_set.assert_not_called()
 
     def test_navigation_failure_stops_before_engine(self):
         from src.activity_nav import NavigationError

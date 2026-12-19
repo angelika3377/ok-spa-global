@@ -117,48 +117,32 @@ class TestUiPolishHelpers(unittest.TestCase):
             for source, expected in {
                 'Screenshot Privacy': '截图隐私',
                 'Mask Private Info in Screenshots': '在截图中遮挡隐私信息',
-                'Screenshot Privacy Regions': '截图隐私遮挡区域',
-                'Top bar (nickname / currency)': '顶部栏（昵称/货币）',
-                'UID / watermark': 'UID / 水印',
-                'Chat panel': '聊天框',
-                'Minimap': '小地图',
             }.items():
                 with self.subTest(source=source):
                     self.assertEqual(translator.translate('app', source), expected)
             self.assertTrue(
                 translator.translate(
                     'app',
-                    'Mosaic private areas in screenshots saved by ok-script '
-                    'and images sent by notifications. Game recognition still '
-                    'uses the original image. Template captures, logs, and '
-                    'reports are not masked; do not share unmasked '
-                    'template-capture images.',
-                ).endswith('请勿公开未打码的模板采集图片。')
-            )
-            self.assertIn(
-                '模板采集、日志和报告不会打码',
-                translator.translate(
-                    'app',
-                    'Masks private areas in auto-saved, click, manual, and MCP '
-                    'screenshots and in images sent by notifications. Game '
+                    'Black out the nickname, UID and chat with solid black in screenshots saved '
+                    'by ok-script and images sent by notifications. Game '
                     'recognition still uses the original image. Template '
                     'captures, logs, and reports are not masked; do not share '
                     'unmasked template-capture images.',
-                ),
+                ).endswith('请勿公开未打码的模板采集图片。')
             )
-            self.assertEqual(
+            self.assertIn(
+                'UID 会用黑色纯色遮挡',
                 translator.translate(
                     'app',
-                    'Choose regions to mosaic: the top bar (nickname / '
-                    'currency), UID / watermark in the lower-right corner, '
-                    'chat panel in the lower-left corner, and minimap in the '
-                    'upper-left corner. The top bar, UID, and chat panel are '
-                    'masked by default; the minimap is not.',
+                    'When enabled, the nickname, UID and chat in auto-saved, click, manual, and '
+                    'MCP screenshots and in images sent by notifications are '
+                    'covered with solid black. Game recognition still uses '
+                    'the original image. Template captures, logs, and reports '
+                    'are not masked; do not share unmasked template-capture '
+                    'images.',
                 ),
-                '选择要打码的区域：顶部栏（昵称/货币）、右下角 UID/水印、'
-                '左下角聊天框、左上角小地图。默认遮罩顶部栏、UID 和聊天框；'
-                '小地图默认不遮。',
             )
+            self.assertIsNone(translator.translate('app', 'Screenshot Privacy Regions'))
             self.assertEqual(translator.translate('app', 'Unknown copy'), None)
             self.assertEqual(translator.translate('OtherContext', 'WeCom'), None)
         with patch('src.app_ui_i18n.uses_simplified_chinese_ui', return_value=False):
@@ -197,7 +181,7 @@ class TestUiPolishWidgets(unittest.TestCase):
         script = textwrap.dedent(
             """
             from types import SimpleNamespace
-            from PySide6.QtWidgets import QApplication
+            from PySide6.QtWidgets import QApplication, QLabel
 
             app = QApplication.instance() or QApplication([])
             from ok.ui.qt.common.config import Language, cfg
@@ -232,6 +216,11 @@ class TestUiPolishWidgets(unittest.TestCase):
             settings.resize(1000, 720)
             settings.show()
             app.processEvents()
+            heading = settings.findChild(QLabel, 'settingsHeading')
+            assert heading is not None and heading.property('role') == 'display'
+            assert heading.contentsMargins().left() == 12
+            assert heading.contentsMargins().top() == 0
+            assert heading.contentsMargins().bottom() == 0
             assert settings.search_box.placeholderText() == '搜索设置…'
             assert settings.search_box.minimumWidth() == 160
             assert settings.search_box.maximumWidth() == 360
@@ -277,6 +266,24 @@ class TestUiPolishWidgets(unittest.TestCase):
             secret_config = Config({'Telegram Bot Token': 's3cr3t'})
             secret_editor = config_editors.LineEditEditor(
                 {}, secret_config, 'Telegram Bot Token',
+            )
+            secret_editor.resize(716, 64)
+            secret_editor.show()
+            app.processEvents()
+            assert secret_editor.line_edit.parent() is secret_editor.reveal_button.parent(), (
+                'the reveal button must share a container with the visible line edit'
+            )
+            assert not secret_editor.line_edit.isHidden(), (
+                'wrapping a credential must not hide its line edit'
+            )
+            assert secret_editor.line_edit.width() > 0
+            assert (
+                secret_editor.line_edit.geometry().right()
+                < secret_editor.reveal_button.geometry().left()
+            ), 'the reveal eye must sit after the line edit, not float in its place'
+            assert (
+                secret_editor.reveal_button.geometry().right()
+                <= secret_editor.control.width()
             )
             masked = config_editors.QLineEdit.EchoMode.Password
             visible = config_editors.QLineEdit.EchoMode.Normal

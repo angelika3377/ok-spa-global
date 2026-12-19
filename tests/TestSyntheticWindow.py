@@ -58,11 +58,12 @@ def make_canvas(frame, width=None, height=None, overlay_text=None):
             painter.drawImage(QRect(0, 0, width, height), image)
             if overlay_text:
                 font = painter.font()
-                font.setPixelSize(15)
+                font.setPixelSize(13)
                 painter.setFont(font)
                 metrics = painter.fontMetrics()
                 text_width = metrics.horizontalAdvance(overlay_text)
-                box = QRect(width - text_width - 24, height - 22, text_width + 20, 20)
+                left = round(width * 0.025)
+                box = QRect(left, height - 20, min(text_width + 8, round(width * 0.08)), 16)
                 painter.fillRect(box, QColor(250, 250, 250))
                 painter.setPen(QColor(20, 20, 20))
                 painter.drawText(box, 0x0084, overlay_text)  # AlignCenter
@@ -123,17 +124,18 @@ class TestSyntheticWindow(unittest.TestCase):
         self.assertEqual(diagnose(self.grab(got()))["checks"]["scene"]["value"], "got")
 
     def test_painted_uid_line_is_visible_in_grab_and_removed_by_uid_mask(self):
-        canvas_frame = self.grab(plan_frame(ready=True), overlay_text="UID 123456789012345")
+        canvas_frame = self.grab(plan_frame(ready=True), overlay_text="UID 1234567890")
         height, width = canvas_frame.shape[:2]
-        x1, y1 = round(MASK_PRESETS["uid"][0] * width), round(MASK_PRESETS["uid"][1] * height)
-        label_region = canvas_frame[y1 + 1:height - 2, x1:width - 4]
+        x1, y1, x2, y2 = (round(v * s) for v, s in zip(MASK_PRESETS["uid"], (width, height, width, height)))
+        label_region = canvas_frame[y1:y2, x1:x2]
         self.assertGreater(int((label_region >= 240).all(axis=2).sum()), 200,
                            "the painted UID line is missing from the grabbed frame")
         masked = mask_private(canvas_frame, (("uid",) + MASK_PRESETS["uid"],))
-        masked_region = masked[y1 + 1:height - 2, x1:width - 4]
-        self.assertLess(int((masked_region >= 240).all(axis=2).sum()), 50,
-                        "the UID line is still readable after masking")
-        self.assertTrue(np.array_equal(masked[:y1], canvas_frame[:y1]))
+        self.assertTrue(np.all(masked[y1:y2, x1:x2] == 0),
+                        "the UID line must be covered by an opaque solid black box")
+        expected = canvas_frame.copy()
+        expected[y1:y2, x1:x2] = 0
+        self.assertTrue(np.array_equal(masked, expected), "UID masking changed pixels outside its box")
 
 
 if __name__ == "__main__":

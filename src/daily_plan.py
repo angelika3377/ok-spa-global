@@ -11,27 +11,100 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
+class DailyGroup:
+    """Execution metadata shared by adjacent steps of one runner."""
+
+    id: str
+    module: str
+    label: str
+
+
+DAILY_GROUPS = (
+    DailyGroup("estate", "city_estate", "City Estate"),
+    DailyGroup("rewards", "daily_rewards", "Daily rewards"),
+    DailyGroup("extras", "daily_extras", "Daily extras"),
+    DailyGroup("training", "auto_training", "Auto Training"),
+)
+GROUP_BY_ID = {group.id: group for group in DAILY_GROUPS}
+
+
+@dataclass(frozen=True)
 class DailyStep:
+    """One switch/step; UI text lives beside the execution metadata."""
+
     id: str
     config_key: str
     group: str                 # estate | rewards | extras | training
     default_enabled: bool
+    title_zh: str
+    help_zh: str
+    title_en: str
+    help_en: str
 
 
 DAILY_STEPS = (
-    DailyStep("estate", "Run City Estate Income", "estate", True),
-    DailyStep("roam", "Claim Roam Rewards", "rewards", True),
-    DailyStep("pass", "Claim Pass Rewards", "rewards", True),
-    DailyStep("plan", "Claim Stage Plan Rewards", "rewards", True),
-    DailyStep("signin", "Claim Sign-in Rewards", "extras", False),
-    DailyStep("mail", "Claim Mail Rewards", "extras", False),
-    DailyStep("training", "Run Auto Training", "training", False),
+    DailyStep(
+        "estate", "Run City Estate Income", "estate", True,
+        "城市地产收益",
+        "核对普通收益并领取，确认收款后返回主界面。",
+        "City Estate income",
+        "Check and claim ordinary income, verify the receipt, then return home.",
+    ),
+    DailyStep(
+        "roam", "Claim Roam Rewards", "rewards", True,
+        "城中漫游奖励",
+        "领取已完成任务和 20–100 活跃度的免费奖励。",
+        "Roam rewards",
+        "Claim completed-task rewards and the free 20–100 activity tiers. Never spends Vitality.",
+    ),
+    DailyStep(
+        "pass", "Claim Pass Rewards", "rewards", True,
+        "侦探行令 · 纪事与行录",
+        "只领取带红点的奖励，不购买等级或通行证。",
+        "Truthfinder's Warrant rewards",
+        "Claim red-dotted rewards only; never buy levels or passes.",
+    ),
+    DailyStep(
+        "plan", "Claim Stage Plan Rewards", "rewards", True,
+        "阶段计划奖励",
+        "领取带红点的阶段奖励。",
+        "Phase Plan rewards",
+        "Claim the red-dotted stage rewards.",
+    ),
+    DailyStep(
+        "signin", "Claim Sign-in Rewards", "extras", False,
+        "开幕签到",
+        "实验性 OCR：仅认单张“待领取”卡片；请先校准后再启用。",
+        "Opening sign-in",
+        "Experimental OCR: one confirmed claimable card only; calibrate before using.",
+    ),
+    DailyStep(
+        "mail", "Claim Mail Rewards", "extras", False,
+        "邮件一键领取",
+        "实验性 OCR：仅认单个“领取全部 / 一键领取”按钮，不处理单封附件；请先校准。",
+        "Mail claim-all",
+        "Experimental OCR: one Claim All button only; no single attachments. Calibrate first.",
+    ),
+    DailyStep(
+        "training", "Run Auto Training", "training", False,
+        "自动历练",
+        "选择副本、模式与倍率后执行；会真实消耗体力并按计划领取奖励，只读预览开启时跳过。",
+        "Auto Training",
+        "Travel to the gauntlet chosen below, fight and claim its rewards with Vitality. Skipped in read-only preview.",
+    ),
 )
 STEP_BY_ID = {step.id: step for step in DAILY_STEPS}
 # Keep the opt-in training step ahead of the daily claims, as it was when it
 # ran as an embedded option.  It can still be moved anywhere on the page.
 DEFAULT_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "signin", "mail")
 STEP_CONFIG_KEYS = tuple(step.config_key for step in DAILY_STEPS)
+
+
+def step_text(step_id: str) -> tuple[str, str, str, str]:
+    """Return (Chinese title, Chinese help, English title, English help)."""
+    step = STEP_BY_ID[step_id]
+    return step.title_zh, step.help_zh, step.title_en, step.help_en
+
 
 ORDER_KEY = "Daily Plan Order"
 VERSION_KEY = "Daily Plan Version"

@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import numpy as np
+from ok.task.exceptions import FinishedException, TaskDisabledException
 
 from src.cardgame.adapter import CardSession, clean_ocr_text, reference_frame
 from src.cardgame.runner import CardGameExit
@@ -29,6 +30,18 @@ def box(name, x, y, width, height):
 
 
 class TestCardSession(unittest.TestCase):
+    def test_disabled_task_is_stopped_before_capture_or_click(self):
+        task = make_task()
+        task.enabled = False
+        session = CardSession(task)
+        for action in (session.screen, lambda: session.click(100, 100, delay=0)):
+            with self.assertRaises(CardGameExit) as caught:
+                action()
+            self.assertEqual(str(caught.exception), "任务已停止")
+        task.next_frame.assert_not_called()
+        task.click_relative.assert_not_called()
+        task.sleep.assert_not_called()
+
     def test_reference_frame_accepts_16_by_9_and_crops_title_bar(self):
         original = np.zeros((720, 1280, 3), dtype=np.uint8)
         resized = reference_frame(original)
@@ -218,6 +231,21 @@ class TestAutoCardGameTask(unittest.TestCase):
         self.assertIn("RuntimeError", message)
         self.assertNotIn("secret detail", message)
         task.log_warning.assert_called_once_with(message, notify=True)
+
+    def test_task_cancellation_propagates_without_error_notification(self):
+        for error_type in (TaskDisabledException, FinishedException):
+            with self.subTest(error=error_type.__name__):
+                task = self.make_task()
+                with patch("src.tasks.AutoCardGameTask.CardSession"), \
+                        patch("src.tasks.AutoCardGameTask.ensure_ready"), \
+                        patch("src.tasks.AutoCardGameTask.CardGameRunner") as runner_cls, \
+                        patch("src.tasks.AutoCardGameTask.logger") as logger:
+                    runner_cls.return_value.run.side_effect = error_type()
+                    with self.assertRaises(error_type):
+                        task.run()
+                logger.exception.assert_not_called()
+                task.log_warning.assert_not_called()
+                task.info_set.assert_not_called()
 
     def test_navigation_failure_stops_before_runner(self):
         from src.activity_nav import NavigationError

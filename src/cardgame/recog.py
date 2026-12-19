@@ -123,13 +123,39 @@ def suit(a, l, t):
     reg = a[t + 50:t + 135, l + 12:l + 98]
     hsv = cv2.cvtColor(reg, cv2.COLOR_BGR2HSV)
     m = (hsv[..., 1] > 90) & (hsv[..., 2] > 60)
-    if m.sum() < 40:
-        return "?", 0
-    h = hsv[..., 0][m].astype(int)  # 0..179
+    k, conf = "?", 0.0
+    if m.sum() >= 40:
+        h = hsv[..., 0][m].astype(int)  # 0..179
+        votes = dict(R=((h < 8) | (h > 165)).sum(), M=((h >= 12) & (h <= 32)).sum(),
+                     F=((h >= 40) & (h <= 90)).sum(), S=((h >= 95) & (h <= 130)).sum())
+        k = max(votes, key=votes.get)
+        conf = round(votes[k] / max(1, m.sum()), 2)
+        if conf >= 0.6:
+            return k, conf
+
+    # Some in-game suit icons (notably the green feather) have saturation
+    # around 70, below the strict mask above.  Use the chromatic-leading mask
+    # from the upstream ok-sp recogniser as a fallback; it rejects the neutral
+    # card background without accepting low-saturation noise as a suit.
+    area = reg.astype(np.int16)
+    b, g, r = cv2.split(area)
+    counts = sorted((int(mask.sum()), name) for mask, name in (
+        ((r - b > 38) & (r - g > 37), "R"),
+        ((g - r > 21) & (g - b > 7), "F"),
+        ((b - r > 28) & (b - g > 17), "S"),
+        ((r - b > 40) & (g - b > 25) & (r - g < 60), "M"),
+    ))
+    count, name = counts[-1]
+    if count < 400 or count <= 1.4 * counts[-2][0]:
+        return k, conf
+    relaxed = (hsv[..., 1] > 45) & (hsv[..., 2] > 60)
+    h = hsv[..., 0][relaxed].astype(int)
     votes = dict(R=((h < 8) | (h > 165)).sum(), M=((h >= 12) & (h <= 32)).sum(),
                  F=((h >= 40) & (h <= 90)).sum(), S=((h >= 95) & (h <= 130)).sum())
-    k = max(votes, key=votes.get)
-    return k, round(votes[k] / max(1, m.sum()), 2)
+    share = votes[name] / max(1, h.size)
+    if h.size < 40 or share < 0.6:
+        return k, conf
+    return name, round(float(share), 2)
 
 
 @functools.lru_cache(maxsize=4)

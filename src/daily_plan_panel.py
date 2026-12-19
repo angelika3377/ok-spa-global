@@ -18,63 +18,14 @@ from ok.ui.qt.kit.labels import Label
 from ok.ui.qt.kit.theme import rgba, set_style_property, theme
 from src.daily_plan import (
     DAILY_STEPS, DEFAULT_PLAN_ORDER, ORDER_KEY, DailyStep,
-    migrate_plan, normalize_order, place_step, shift_step,
+    migrate_plan, normalize_order, place_step, shift_step, step_text,
 )
-
-
-def _tr(zh: str, en: str) -> str:
-    from ok.ui.qt.common.config import cfg
-    from src.task_ui_i18n import _uses_simplified_chinese
-
-    return zh if _uses_simplified_chinese(cfg.language.value) else en
+from src.ui_text import tr as _tr
 
 
 def _step_text(step_id: str) -> tuple[str, str, str, str]:
-    """(Chinese title, Chinese help, English title, English help)."""
-    return {
-        "estate": (
-            "城市地产收益",
-            "核对普通收益并领取，确认收款后返回主界面。",
-            "City Estate income",
-            "Check and claim ordinary income, verify the receipt, then return home.",
-        ),
-        "roam": (
-            "城中漫游奖励",
-            "领取已完成任务和 20–100 活跃度的免费奖励。",
-            "Roam rewards",
-            "Claim completed-task rewards and the free 20–100 activity tiers. Never spends Vitality.",
-        ),
-        "pass": (
-            "侦探行令 · 纪事与行录",
-            "只领取带红点的奖励，不购买等级或通行证。",
-            "Truthfinder's Warrant rewards",
-            "Claim red-dotted rewards only; never buy levels or passes.",
-        ),
-        "plan": (
-            "阶段计划奖励",
-            "领取带红点的阶段奖励。",
-            "Phase Plan rewards",
-            "Claim the red-dotted stage rewards.",
-        ),
-        "signin": (
-            "开幕签到",
-            "实验性 OCR：仅认单张“待领取”卡片；请先校准后再启用。",
-            "Opening sign-in",
-            "Experimental OCR: one confirmed claimable card only; calibrate before using.",
-        ),
-        "mail": (
-            "邮件一键领取",
-            "实验性 OCR：仅认单个“领取全部 / 一键领取”按钮，不处理单封附件；请先校准。",
-            "Mail claim-all",
-            "Experimental OCR: one Claim All button only; no single attachments. Calibrate first.",
-        ),
-        "training": (
-            "自动历练",
-            "选择副本、模式与倍率后执行；会真实消耗体力并按计划领取奖励，只读预览开启时跳过。",
-            "Auto Training",
-            "Travel to the gauntlet chosen below, fight and claim its rewards with Vitality. Skipped in read-only preview.",
-        ),
-    }[step_id]
+    """Compatibility wrapper; the table lives with the step metadata."""
+    return step_text(step_id)
 
 
 class _DragHandle(QWidget):

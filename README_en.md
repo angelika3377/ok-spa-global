@@ -22,6 +22,8 @@
 
 ok-spa turns repetitive in-game actions into tasks you can pause and stop at any time. It runs locally, recognizes what is on the screen, and operates the game with mouse and keyboard input. The full user guide, task reference, and FAQ are on the [official website](https://yibotvt.github.io/en/).
 
+**We're looking for co-maintainers:** ok-spa depends on community participation to keep going. If you can contribute some time, we would love to have you help adapt to game updates, fix bugs, improve the interface and documentation, or assist with testing and answering user questions. Reach out through [GitHub Issues](https://github.com/yiboTvT/ok-spa/issues) or the [QQ group 230128311](https://qm.qq.com/q/gkZUCKG3x6) and tell us a little about your experience and where you would like to help.
+
 > **Before you start:** Automation tools may violate the game's terms of service and lead to account penalties. Some tasks claim rewards or spend in-game resources, so review their settings first. The project is still in active development and has not been tested over long live sessions for every feature. Start with a read-only preview or a feature that is off by default.
 
 ## Download and get started
@@ -38,7 +40,7 @@ ok-spa turns repetitive in-game actions into tasks you can pause and stop at any
 
 [Already have a MirrorChyan CDK? Download from MirrorChyan](https://mirrorchyan.com/zh/projects?rid=yiboTvT_ok-spa&source=ok-spa-release)
 
-> **Automatic updates:** Standalone release packages can choose GitHub Releases or MirrorChyan as their update source on the About page; MirrorChyan downloads require a valid CDK. A source checkout does not apply packaged self-updates. See [Settings and Configuration](https://yibotvt.github.io/en/docs/configuration/) for update options and notes.
+> **Automatic updates:** Standalone release packages check for updates under About → App update. A saved, valid MirrorChyan CD-KEY prefers MirrorChyan and falls back to GitHub on failure; without one, updates use GitHub, optionally through a custom GitHub mirror and otherwise directly. A source checkout does not apply packaged self-updates. See [Settings and Configuration](https://yibotvt.github.io/en/docs/configuration/) for update options and notes.
 
 ## Features
 
@@ -59,16 +61,16 @@ The main capabilities are listed below. See [Tasks at a Glance](https://yibotvt.
 - **Combat Assistance**: includes Auto Battle, Auto Resolve, and Auto Dodge. Enable Simplified Combat and Offensive Assist in the game first. By default, Auto Battle locks a target with a middle click and holds left click for combos; the lock button and automatic locking can be changed in task settings. Auto Resolve and Auto Dodge react to prompts automatically. It does not move your character, find paths, or cast active skills.
 - **Auto Login**: clicks `CLICK TO START` on the login title screen.
 - **Auto Advance Story**: clicks advance prompts or sends Space when none is clickable; Skip Story is a separate setting and is off by default.
-- **Auto Collect Clues**: clicks the currently visible clues, briefly moves the camera when searching is still active but no clue is visible, and clicks "End Observation" once everything has been collected.
+- **Auto Collect Clues**: clicks the currently visible clues, briefly moves the camera when searching is still active but no clue is visible, and clicks "End Observation" once everything has been collected; before clicking, it verifies the button itself contains the "End Observation" text so similar gold buttons on other screens, such as a monthly card shop, are not mistaken for it.
 
 ## How it runs
 
 - All tasks target the Simplified Chinese game UI and a normally displayed 16:9 game window. Keep the game in the foreground while running and do not operate the game mouse or keyboard at the same time. Background trigger tasks are enabled by default; turn off any you do not need on the Tasks page.
 - The Windows title bar shows whether ok-spa is currently running as administrator. With ordinary rights, click **Restart as administrator** beside the status and confirm the Windows User Account Control prompt; cancelling the prompt leaves the app running.
-- In the default foreground mode, losing game focus automatically pauses automation and releases held keyboard keys and mouse buttons; returning to the game resumes it. A pause triggered by `F9` or the UI stays paused until you resume it manually. Minimizing or fully covering the game may stop frame updates, so it is not a substitute for Stop or pause.
+- In the default foreground mode, losing game focus automatically pauses automation and releases held keyboard keys and mouse buttons; returning to the game resumes it. A pause or stop triggered by `F9` or the UI stops further clicks and retries from the running task and stays stopped until you resume it manually; returning focus does not restart it. Minimizing or fully covering the game may stop frame updates, so it is not a substitute for Stop or pause. Pressing `F9` to start, pause, resume, or cancel a launch shows a system notification stating whether ok-spa is **On** or **Off**; clicking the run button in the window does not send this notification.
 - A claim operation may pause when its result cannot be confirmed and blocks further claims until you check it. Follow the [claim guard instructions](https://yibotvt.github.io/en/docs/estate/#claim-guard) if this happens.
 - The interface follows the selected language. With Simplified Chinese selected, task names, setting descriptions and options, validation messages, task results, and run notifications are shown in Chinese; internal config values, logs, and saved reports remain in English.
-- Saved automatic, click, manual, and MCP screenshots, as well as images sent by notifications, are mosaicked by default in the top bar (nickname/currency), UID/watermark, and chat panel. Game recognition still uses the original frame. You can turn this off or adjust the regions in Settings, but template captures are not masked and logs and reports are not redacted; check them before sharing.
+- Saved automatic, click, manual, and MCP screenshots, as well as images sent by notifications, have the nickname, UID and chat areas covered with solid black by default. Game recognition still uses the original frame. You can turn this off in Settings, but template captures are not masked and logs and reports are not redacted; check them before sharing.
 
 See [Settings and Configuration](https://yibotvt.github.io/en/docs/configuration/) for details on input and capture compatibility, template management, and privacy settings.
 
@@ -79,13 +81,13 @@ The [official website](https://yibotvt.github.io/en/) hosts the complete documen
 - Task guides: [Tasks at a Glance](https://yibotvt.github.io/en/docs/tasks/) · [Daily Tasks and Auto Training](https://yibotvt.github.io/en/docs/daily/) · [City Estate Income](https://yibotvt.github.io/en/docs/estate/) · [Coffee Workshop](https://yibotvt.github.io/en/docs/coffee/) · [Redvine Card Game](https://yibotvt.github.io/en/docs/cardgame/)
 - [Settings and Configuration](https://yibotvt.github.io/en/docs/configuration/): game path, display and input, templates, privacy mask, and updates
 - [FAQ](https://yibotvt.github.io/en/docs/faq/): common questions, risk notes, and how to report feedback
-- [Development and Release](https://yibotvt.github.io/en/docs/development/): running from source, testing, template adaptation, MCP debugging, and releases
+- [Development and Release](https://yibotvt.github.io/en/docs/development/): running from source, testing, architecture boundaries, template adaptation, MCP debugging, and releases
 
 Chinese documentation is available on the official website at [简体中文](https://yibotvt.github.io/). Sources live under [`docs/`](docs/).
 
 ## Feedback
 
-Found a problem or have a feature suggestion? Reach us through [GitHub Issues](https://github.com/yiboTvT/ok-spa/issues) or the [QQ group 230128311](https://qm.qq.com/q/gkZUCKG3x6). When reporting a problem, include the ok-spa version, Windows version, game resolution, task name, and steps to reproduce, along with the relevant logs from `logs/`. Mask UIDs, character names, and personal paths in screenshots.
+Found a problem or have a feature suggestion? Reach us through [GitHub Issues](https://github.com/yiboTvT/ok-spa/issues) or the [QQ group 230128311](https://qm.qq.com/q/gkZUCKG3x6). When reporting a problem, include the ok-spa version, Windows version, game resolution, task name, and steps to reproduce, along with the relevant logs from `logs/`, or export the log archive directly on the Logs page: when a task stops on an exception ok-spa automatically saves the game frame to `screenshots/error/` and writes its path to the log, and the error screenshot is packed into the exported archive. Mask UIDs, character names, and personal paths in screenshots.
 
 ## Run from source
 
@@ -119,6 +121,5 @@ Thanks to the projects and contributors that made this possible:
 - [OnnxOCR](https://github.com/ok-oldking/OnnxOCR): text recognition support.
 - [PyQt-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets): interface controls and themes.
 - [silverpalace-auto](https://github.com/Gloaming02/silverpalace-auto): reference logic, strategies, and assets for Coffee Workshop and Redvine Card Game, MIT licensed.
-- [Xicheng-Z/ok-sp](https://github.com/Xicheng-Z/ok-sp): reference open-world/main-menu activity navigation rules and 51 navigation templates at 1920×1080 for Coffee Workshop and Redvine Card Game.
 
 Third-party sources, original licenses, and rights information for game artwork are under [`third_party/`](third_party/) and [`icons/README.md`](icons/README.md). App icons and game artwork are not covered by this project's AGPL license.

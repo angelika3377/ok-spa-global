@@ -5,22 +5,22 @@ from ctypes import wintypes
 
 from PySide6.QtCore import QAbstractNativeEventFilter, QCoreApplication
 
+from src.run_coordinator import stop_executor
+
 
 def stop_tasks(executor, controller):
-    # An exclusive owner (e.g. MCP) manages its own run and cancellation.
-    if executor is None or executor.exclusive_owner is not None or executor.exit_event.is_set():
-        return
+    """Explicit stop hotkey action; delegates to the run coordinator."""
+    if executor is None:
+        return False
+    coordinator = getattr(executor, "_run_coordinator", None)
+    if coordinator is not None and getattr(coordinator, "executor", None) is executor:
+        return coordinator.stop(controller)
+    # Executors not yet attached to a coordinator (unit tests, early startup):
+    # keep the same ownership rules and stop sequence.
     focus_controller = getattr(executor, "_focus_pause_controller", None)
     if focus_controller is not None:
         focus_controller.cancel_auto_resume()
-    if controller.starting:
-        controller.cancel_start()
-    # executor.stop() shuts down the entire application. Pause scheduling instead.
-    executor.pause()
-    for task in list(executor.onetime_tasks):
-        if task.enabled:
-            task.disable()
-            task.unpause()
+    return stop_executor(executor, controller)
 
 
 class StopHotkey(QAbstractNativeEventFilter):

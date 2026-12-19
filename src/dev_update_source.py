@@ -2,9 +2,10 @@
 
 PyAppify intentionally hides its MirrorChyan settings when it is not running
 from an installed package, while ok-spa's git checkout has its own updater.
-Keep that safety boundary, but reuse the packaged card's source picker, CDK
-validation and MirrorChyan release query so update-source bugs can be
-reproduced while developing.  Source checkouts still update through Git.
+Keep that safety boundary, but reuse the packaged CDK validation and
+MirrorChyan release query so update bugs can be reproduced while developing.
+Like the packaged updater, a saved CD-KEY selects MirrorChyan and otherwise
+GitHub is used.  Source checkouts still update through Git.
 """
 from __future__ import annotations
 
@@ -16,7 +17,6 @@ logger = Logger.get_logger(__name__)
 
 SOURCE_GITHUB = 'github'
 SOURCE_MIRRORCHYAN = 'mirrorchyan'
-SOURCE_ENV = 'PYAPPIFY_UPDATE_SOURCE'
 CDK_ENV = 'PYAPPIFY_MIRRORCHYAN_CDK'
 
 # A private file: the CDK is user input and must never be committed or logged.
@@ -38,15 +38,6 @@ def _settings():
     return _storage
 
 
-def _saved_source():
-    try:
-        value = str(_settings().get(KEY_SOURCE) or '').strip().lower()
-    except Exception as error:
-        logger.debug(f'could not read the development update source: {error}')
-        return ''
-    return value if value in _sources() else ''
-
-
 def _cdk():
     try:
         saved = str(_settings().get(KEY_CDK) or '')
@@ -61,33 +52,28 @@ def _sources():
 
 
 def _selected_source():
-    sources = _sources()
-    requested = (os.environ.get(SOURCE_ENV) or _saved_source()).strip().lower()
-    return requested if requested in sources else sources[0]
+    if SOURCE_MIRRORCHYAN in _sources() and _cdk():
+        return SOURCE_MIRRORCHYAN
+    return SOURCE_GITHUB
 
 
 def get_update_sources():
     """Return the same shape as pyappify.get_update_sources()."""
     sources = _sources()
-    try:
-        chosen = bool(str(_settings().get(KEY_SOURCE) or '').strip())
-    except Exception:
-        chosen = False
     return {
         'sources': sources,
         'selected': _selected_source(),
-        'chosen': chosen,
+        'chosen': False,
         'has_mirrorchyan_cdk': bool(_cdk()),
         'mirrorchyan_rid': _rid if SOURCE_MIRRORCHYAN in sources else None,
     }
 
 
 def set_update_source(source_type):
-    """Persist the selected source; empty restores the default order."""
+    """Validate the legacy source argument; the source is selected automatically."""
     value = str(source_type or '').strip().lower()
     if value and value not in _sources():
         raise ValueError(f'Update source {value!r} is not configured; choose from {_sources()}')
-    _settings()[KEY_SOURCE] = value
     return get_update_sources()
 
 

@@ -13,6 +13,7 @@ import math
 import re
 import threading
 import time
+from atexit import register as _register_atexit
 from datetime import datetime
 from logging import INFO, LogRecord
 from logging.handlers import RotatingFileHandler
@@ -27,6 +28,45 @@ _MAX_ITEMS = 12
 _PATH_PATTERN = re.compile(r"(?i)(?:[a-z]:[\\/]|\\\\)[^\s'\"<>]+")
 _lock = threading.Lock()
 _throttle_state: dict[tuple[str, str, str], tuple[float, int]] = {}
+_handler: RotatingFileHandler | None = None
+_handler_key: tuple[str, int, int] | None = None
+
+
+def _close_handler_locked() -> None:
+    global _handler, _handler_key
+    handler, _handler, _handler_key = _handler, None, None
+    if handler is not None:
+        try:
+            handler.close()
+        except OSError:
+            pass
+
+
+def close_diagnostic_handler() -> None:
+    """Close the cached handler so tests can remove its file on Windows."""
+    with _lock:
+        _close_handler_locked()
+
+
+_register_atexit(close_diagnostic_handler)
+
+
+def _handler_for(path: Path) -> RotatingFileHandler:
+    """Return one reusable handler; replace it only when its target changes."""
+    global _handler, _handler_key
+    key = (str(path), MAX_BYTES, BACKUP_COUNT)
+    if _handler is not None and _handler_key == key:
+        return _handler
+    _close_handler_locked()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handler = RotatingFileHandler(
+        path,
+        maxBytes=MAX_BYTES,
+        backupCount=BACKUP_COUNT,
+        encoding="utf-8",
+    )
+    _handler, _handler_key = handler, key
+    return handler
 
 
 def _plain(value, depth=0):
@@ -92,17 +132,8 @@ def record_diagnostic(task, event, *, throttle_key=None, interval=0.0, **fields)
 
         with _lock:
             try:
-                DIAGNOSTIC_FILE.parent.mkdir(parents=True, exist_ok=True)
-                handler = RotatingFileHandler(
-                    DIAGNOSTIC_FILE,
-                    maxBytes=MAX_BYTES,
-                    backupCount=BACKUP_COUNT,
-                    encoding="utf-8",
-                )
-                try:
-                    handler.emit(LogRecord("ok-spa-diagnostics", INFO, "", 0, line, (), None))
-                finally:
-                    handler.close()
+                handler = _handler_for(DIAGNOSTIC_FILE)
+                handler.emit(LogRecord("ok-spa-diagnostics", INFO, "", 0, line, (), None))
             except OSError:
                 # A locked file or read-only installation must not stop a task.
                 return False
@@ -112,6 +143,7 @@ def record_diagnostic(task, event, *, throttle_key=None, interval=0.0, **fields)
 
 
 def reset_throttle_state():
-    """Clear in-memory throttle counters (mainly useful for isolated tests)."""
+    """Clear in-memory throttle counters and close the cached handler."""
     with _lock:
         _throttle_state.clear()
+        _close_handler_locked()

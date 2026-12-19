@@ -11,7 +11,7 @@ This page shows you how to install ok-spa on Windows and run your first task saf
 2. The two installers have separate shortcuts and uninstall entries: install them in separate folders and do not overwrite one with the other. Every release package provides the Python runtime and dependencies appropriate to its install method.
 3. [Already have a MirrorChyan CDK? Download from MirrorChyan](https://mirrorchyan.com/zh/projects?rid=yiboTvT_ok-spa&source=ok-spa-release).
 
-Standalone release packages can choose GitHub Releases or MirrorChyan as their update source on the About page; MirrorChyan downloads require a valid CDK. A source checkout does not apply packaged self-updates. See [Settings and Configuration](configuration.md) for update details.
+Standalone release packages check for updates under About → App update. A saved, valid MirrorChyan CD-KEY prefers MirrorChyan and falls back to GitHub on failure; without one, updates use GitHub, optionally through a custom GitHub mirror and otherwise directly. A source checkout does not apply packaged self-updates. See [Settings and Configuration](configuration.md) for update details.
 
 ## First run
 
@@ -25,11 +25,11 @@ Standalone release packages can choose GitHub Releases or MirrorChyan as their u
 
 | Action | Shortcut or location | Effect |
 | --- | --- | --- |
-| Start, pause, or resume | `F9` | Toggles whether the executor is running |
+| Start, pause, or resume | `F9` | Toggles whether the executor is running and shows a system notification saying **On** or **Off** |
 | Stop and clear the queue | `Ctrl+Alt+F8` | Stops the current task and clears any one-time tasks waiting to run |
 | Stop the current task | Stop button on the Tasks page | Stops only the task that is currently running |
 
-When a task is paused or stopped, it immediately releases any keyboard keys or mouse buttons it was holding. In the default foreground mode, switching to another window or minimizing the game pauses the task automatically and returning to the game resumes it; the pause does not count against task waits or recognition timeouts. A manual pause stays paused when you return and requires `F9` or the resume control. Use Stop to end a run; switching away from or minimizing the game is not a substitute.
+When a task is paused or stopped, it immediately releases any keyboard keys or mouse buttons it was holding. An in-progress Card Game or Coffee Workshop run will not keep selecting cards, clicking, retrying, or starting another round. In the default foreground mode, switching to another window or minimizing the game pauses the task automatically and returning to the game resumes it; the pause does not count against task waits or recognition timeouts. A manual pause stays paused when you return and requires `F9` or the resume control. A manual pause or stop takes priority over automatic focus pausing: returning focus never switches it back to running. Use Stop to end a run; switching away from or minimizing the game is not a substitute. After each `F9` press, a system tray notification reports whether ok-spa is **On** or **Off**; clicking the run button in the window does not send this notification.
 
 ## Keeping runs stable
 

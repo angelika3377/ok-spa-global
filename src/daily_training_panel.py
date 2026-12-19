@@ -7,19 +7,25 @@ from PySide6.QtWidgets import QFormLayout, QWidget
 from ok.ui.qt.kit import ComboBox, Label, NumberBox
 from src import training_options
 from src.task_ui_i18n import display_text
-
-
-def _tr(zh: str, en: str) -> str:
-    from ok.ui.qt.common.config import cfg
-    from src.task_ui_i18n import _uses_simplified_chinese
-
-    return zh if _uses_simplified_chinese(cfg.language.value) else en
+from src.ui_text import tr as _tr
 
 
 _MODE_OPTIONS = (
-    ("Until Stamina Runs Out", "刷到体力不足", "Until stamina runs out"),
-    ("Fixed Number of Runs", "固定轮数", "Fixed number of runs"),
+    (training_options.TRAINING_MODE_UNTIL_EMPTY, "刷到体力不足", "Until stamina runs out"),
+    (training_options.TRAINING_MODE_FIXED, "固定轮数", "Fixed number of runs"),
 )
+
+
+def _sync_enabled(widget, enabled: bool) -> None:
+    enabled = bool(enabled)
+    if widget.isEnabled() != enabled:
+        widget.setEnabled(enabled)
+
+
+def _sync_visible(widget, visible: bool) -> None:
+    visible = bool(visible)
+    if widget.isHidden() == visible:
+        widget.setVisible(visible)
 
 
 class DailyTrainingOptions(QWidget):
@@ -70,7 +76,12 @@ class DailyTrainingOptions(QWidget):
         self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
         form.addRow(_tr("历练模式", "Mode"), self.mode_combo)
 
-        self.runs_input = NumberBox(3, 1, 99, 1, 0, self)
+        self.runs_input = NumberBox(
+            training_options.TRAINING_RUNS_DEFAULT,
+            training_options.TRAINING_RUNS_MIN,
+            training_options.TRAINING_RUNS_MAX,
+            1, 0, self,
+        )
         self.runs_input.setObjectName("trainingRuns")
         self.runs_input.setAccessibleName(_tr("目标完成轮数", "Runs to complete"))
         self.runs_input.valueChanged.connect(self._on_runs_changed)
@@ -79,14 +90,23 @@ class DailyTrainingOptions(QWidget):
         self.multiplier_combo = ComboBox(parent=self)
         self.multiplier_combo.setObjectName("trainingMultiplier")
         self.multiplier_combo.setAccessibleName(_tr("领奖倍率", "Claim multiplier"))
-        for value, zh, en in (
-            ("Auto", "自动", "Auto"), ("1x", "单倍", "1×"), ("2x", "双倍", "2×"),
-        ):
+        multiplier_labels = {
+            "Auto": ("自动", "Auto"),
+            "1x": ("单倍", "1×"),
+            "2x": ("双倍", "2×"),
+        }
+        for value in training_options.TRAINING_CLAIM_MULTIPLIERS:
+            zh, en = multiplier_labels[value]
             self.multiplier_combo.addItem(_tr(zh, en), value)
         self.multiplier_combo.currentIndexChanged.connect(self._on_multiplier_changed)
         form.addRow(_tr("领奖倍率", "Rewards"), self.multiplier_combo)
 
-        self.timeout_input = NumberBox(300, 30, 900, 30, 0, self)
+        self.timeout_input = NumberBox(
+            int(training_options.TRAINING_COMBAT_TIMEOUT_DEFAULT),
+            training_options.TRAINING_COMBAT_TIMEOUT_MIN,
+            training_options.TRAINING_COMBAT_TIMEOUT_MAX,
+            30, 0, self,
+        )
         self.timeout_input.setObjectName("trainingTimeout")
         self.timeout_input.setAccessibleName(_tr("单场战斗超时（秒）", "Combat timeout in seconds"))
         self.timeout_input.valueChanged.connect(self._on_timeout_changed)
@@ -104,8 +124,12 @@ class DailyTrainingOptions(QWidget):
         self.reload()
 
     def set_editing_enabled(self, enabled: bool, reason: str = "") -> None:
-        self._editing = bool(enabled)
-        self.setToolTip("" if self._editing else reason)
+        enabled = bool(enabled)
+        tooltip = "" if enabled else reason
+        if self._editing == enabled and self.toolTip() == tooltip:
+            return
+        self._editing = enabled
+        self.setToolTip(tooltip)
         self.reload()
 
     def reload(self) -> None:
@@ -118,38 +142,62 @@ class DailyTrainingOptions(QWidget):
                                   training_options.NOT_SELECTED)
             if category not in training_options.TRAINING_DUNGEON_CATEGORIES:
                 category = training_options.NOT_SELECTED
-            self.category_combo.setCurrentIndex(max(0, self.category_combo.findData(category)))
+            category_index = max(0, self.category_combo.findData(category))
+            if self.category_combo.currentIndex() != category_index:
+                self.category_combo.setCurrentIndex(category_index)
 
             supported = category in training_options.SUPPORTED_CATEGORIES
             dungeons = ((training_options.CHOOSE, *training_options.dungeons_in(category))
                         if supported else (training_options.CHOOSE,))
-            self.dungeon_combo.clear()
-            for value in dungeons:
-                self.dungeon_combo.addItem(display_text(value), value)
+            desired_dungeons = list(dungeons)
+            current_dungeons = [
+                self.dungeon_combo.itemData(index)
+                for index in range(self.dungeon_combo.count())
+            ]
+            # Reload also runs after every field edit.  Rebuilding an unchanged
+            # combo would close its popup and make the form flicker.
+            if current_dungeons != desired_dungeons:
+                self.dungeon_combo.clear()
+                for value in desired_dungeons:
+                    self.dungeon_combo.addItem(display_text(value), value)
             selected_dungeon = config.get(category, training_options.CHOOSE) if supported else training_options.CHOOSE
-            dungeon_index = self.dungeon_combo.findData(str(selected_dungeon))
-            self.dungeon_combo.setCurrentIndex(max(0, dungeon_index))
+            dungeon_index = max(0, self.dungeon_combo.findData(str(selected_dungeon)))
+            if self.dungeon_combo.currentIndex() != dungeon_index:
+                self.dungeon_combo.setCurrentIndex(dungeon_index)
 
-            mode = config.get("Training Mode", "Until Stamina Runs Out")
+            mode = config.get("Training Mode", training_options.TRAINING_DEFAULTS["Training Mode"])
             mode_index = max(0, self.mode_combo.findData(mode))
-            self.mode_combo.setCurrentIndex(mode_index)
-            multiplier = config.get("Training Claim Multiplier", "Auto")
+            if self.mode_combo.currentIndex() != mode_index:
+                self.mode_combo.setCurrentIndex(mode_index)
+            multiplier = config.get(
+                "Training Claim Multiplier",
+                training_options.TRAINING_DEFAULTS["Training Claim Multiplier"],
+            )
             multiplier_index = max(0, self.multiplier_combo.findData(multiplier))
-            self.multiplier_combo.setCurrentIndex(multiplier_index)
-            self.runs_input.setValue(int(config.get("Training Runs", 3)))
-            self.timeout_input.setValue(int(float(config.get("Training Combat Timeout (s)", 300.0))))
+            if self.multiplier_combo.currentIndex() != multiplier_index:
+                self.multiplier_combo.setCurrentIndex(multiplier_index)
+            runs = int(config.get(
+                "Training Runs", training_options.TRAINING_DEFAULTS["Training Runs"]))
+            if int(self.runs_input.value()) != runs:
+                self.runs_input.setValue(runs)
+            timeout = int(float(config.get(
+                "Training Combat Timeout (s)",
+                training_options.TRAINING_DEFAULTS["Training Combat Timeout (s)"],
+            )))
+            if int(self.timeout_input.value()) != timeout:
+                self.timeout_input.setValue(timeout)
 
-            self.category_combo.setEnabled(self._editing)
-            self.dungeon_combo.setEnabled(self._editing and supported)
-            self.mode_combo.setEnabled(self._editing)
-            fixed = mode == "Fixed Number of Runs"
-            self.runs_input.setVisible(fixed)
+            _sync_enabled(self.category_combo, self._editing)
+            _sync_enabled(self.dungeon_combo, self._editing and supported)
+            _sync_enabled(self.mode_combo, self._editing)
+            fixed = mode == training_options.TRAINING_MODE_FIXED
+            _sync_visible(self.runs_input, fixed)
             runs_label = self.form.labelForField(self.runs_input)
             if runs_label is not None:
-                runs_label.setVisible(fixed)
-            self.runs_input.setEnabled(self._editing and fixed)
-            self.multiplier_combo.setEnabled(self._editing)
-            self.timeout_input.setEnabled(self._editing)
+                _sync_visible(runs_label, fixed)
+            _sync_enabled(self.runs_input, self._editing and fixed)
+            _sync_enabled(self.multiplier_combo, self._editing)
+            _sync_enabled(self.timeout_input, self._editing)
             self.note.setText(_tr(
                 "实际运行将按所选副本、模式和倍率消耗体力并领取奖励；只读预览不执行历练。",
                 "A real run uses stamina and claims rewards for the selected dungeon, "

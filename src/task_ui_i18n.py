@@ -16,6 +16,9 @@ from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QLocale, QTranslator
 
+from src.ui_text import uses_simplified_chinese as _uses_simplified_chinese
+from src.ui_text import uses_simplified_chinese_ui
+
 _I18N_PATH = Path(__file__).resolve().parent.parent / "i18n"
 _CATALOG_PATH = _I18N_PATH / "zh_CN" / "LC_MESSAGES" / "ok.mo"
 _EN_CATALOG_PATH = _I18N_PATH / "en_US" / "LC_MESSAGES" / "ok.mo"
@@ -164,22 +167,6 @@ def _field_zh(text: str) -> str:
     if translated != text:
         return translated
     return _FIELD_ZH.get(text, text)
-
-
-def _uses_simplified_chinese(locale: QLocale | None) -> bool:
-    if not isinstance(locale, QLocale):
-        return False
-    return locale.language() == QLocale.Language.Chinese and locale.script() in (
-        QLocale.Script.SimplifiedHanScript,
-        QLocale.Script.AnyScript,
-    )
-
-
-def uses_simplified_chinese_ui() -> bool:
-    """Whether the configured interface language is Simplified Chinese."""
-    from ok.ui.qt.common.config import cfg
-
-    return _uses_simplified_chinese(cfg.language.value)
 
 
 # Numbers in the estate/player reports use comma-grouped integers or "?", and

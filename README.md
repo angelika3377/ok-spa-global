@@ -52,7 +52,7 @@ The separate **Auto Training** task on the Tasks page uses the same English gaun
 - The app follows the selected interface language. With Simplified Chinese selected, task names, setting labels and options, validation errors, task results, and run notifications are shown in Chinese. Internal config values, logs, and saved reports remain in English to stay compatible with existing configurations and make troubleshooting easier.
 - Screenshot templates are matched with the original template and threshold first. Only when that direct match fails does recognition retry with grayscale contour matching that tolerates darker, brighter, or slightly scaled renders. Templates, click positions, and task trigger conditions are unchanged.
 
-- Saved automatic, click, manual, and MCP screenshots, and images sent by notifications, are mosaicked by default in the top bar (nickname/currency), UID, and chat areas. Template captures, logs, and reports are not masked; check them before sharing.
+- Saved automatic, click, manual, and MCP screenshots, and images sent by notifications, have the top bar (nickname/currency), UID, and chat areas painted black by default. Template captures, logs, and reports are not masked; check them before sharing.
 
 Task icons, settings search, notification credential masking, and template groups are described under [Settings and Configuration](https://yibotvt.github.io/en/docs/configuration/) on the official website.
 

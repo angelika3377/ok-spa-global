@@ -10,6 +10,14 @@ from __future__ import annotations
 
 import time
 
+from src.frame_geometry import (
+    ASPECT_RATIO,
+    ASPECT_TOLERANCE,
+    CAPTURE_WITH_TITLE_BAR,
+    CLIENT_TOP,
+    REF_HEIGHT,
+    REF_WIDTH,
+)
 from src.input_guard import held_user_controls
 
 
@@ -30,13 +38,17 @@ def normalized_to_raw_point(point, raw_shape):
         height, width = int(raw_shape[0]), int(raw_shape[1])
     except (TypeError, ValueError, IndexError) as error:
         raise ForegroundClickError("未获取到历练画面的原始尺寸，未切换前台点击") from error
-    if not (0 <= x <= 1920 and 0 <= y <= 1080) or width <= 0 or height <= 0:
+    if (
+        not (0 <= x <= REF_WIDTH and 0 <= y <= REF_HEIGHT)
+        or width <= 0
+        or height <= 0
+    ):
         raise ForegroundClickError("历练点击坐标超出标定画面，未切换前台点击")
-    if (width, height) == (1924, 1134):
-        return x * width / 1920, 52 + y
-    if abs(width / height - 16 / 9) > 0.015:
+    if (height, width) == CAPTURE_WITH_TITLE_BAR:
+        return x * width / REF_WIDTH, CLIENT_TOP + y
+    if abs(width / height - ASPECT_RATIO) > ASPECT_TOLERANCE:
         raise ForegroundClickError("历练原始画面不是 16:9，未切换前台点击")
-    return x * width / 1920, y * height / 1080
+    return x * width / REF_WIDTH, y * height / REF_HEIGHT
 
 
 def _foreground_root(hwnd, *, win32gui):

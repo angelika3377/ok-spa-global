@@ -71,6 +71,10 @@ class TemplateGroupBook:
     def __init__(self, path: str | os.PathLike[str]):
         self.path = Path(path)
         self._groups: dict[str, list[str]] = {}
+        # casefolded image basename -> canonical group name.  It is rebuilt on
+        # load and kept in sync by every mutation so filtering does not scan
+        # every group and every member for each image.
+        self._by_image: dict[str, str] = {}
         self.load()
 
     @classmethod
@@ -80,6 +84,7 @@ class TemplateGroupBook:
     def load(self) -> None:
         """Load the sidecar; a missing or malformed file means no assignments."""
         self._groups = {}
+        self._by_image = {}
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, json.JSONDecodeError):
@@ -102,11 +107,16 @@ class TemplateGroupBook:
                         continue
                     image = _display_name(raw_image)
                     key = image.casefold()
-                    if not image or key in seen:
+                    # The sidecar is user-editable.  If an older or hand-edited
+                    # file lists one image in several groups, keep the first
+                    # group (the same answer group_of() used to return).
+                    if not image or key in seen or key in self._by_image:
                         continue
                     seen.add(key)
                     images.append(image)
             self._groups[name] = images
+            for image in images:
+                self._by_image[image.casefold()] = name
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -135,11 +145,7 @@ class TemplateGroupBook:
         return list(self._groups[name])
 
     def group_of(self, image: str | os.PathLike[str]) -> str | None:
-        key = _key(image)
-        for name, images in self._groups.items():
-            if any(item.casefold() == key for item in images):
-                return name
-        return None
+        return self._by_image.get(_key(image))
 
     def _existing(self, group: str) -> str:
         name = self._find_name(group.strip()) if isinstance(group, str) else None
@@ -168,12 +174,15 @@ class TemplateGroupBook:
         for name, images in self._groups.items():
             replacement[clean if name == old else name] = images
         self._groups = replacement
+        for image in self._groups[clean]:
+            self._by_image[image.casefold()] = clean
         self.save()
         return clean
 
     def delete_group(self, group: str) -> None:
         name = self._existing(group)
-        del self._groups[name]
+        for image in self._groups.pop(name):
+            self._by_image.pop(image.casefold(), None)
         self.save()
 
     def assign(self, image: str | os.PathLike[str], group: str | None) -> None:
@@ -183,13 +192,17 @@ class TemplateGroupBook:
         target = None if group is None else self._existing(group)
         key = image_name.casefold()
         changed = False
-        for images in self._groups.values():
+        previous = self._by_image.get(key)
+        if previous is not None:
+            images = self._groups[previous]
             kept = [item for item in images if item.casefold() != key]
             if len(kept) != len(images):
                 images[:] = kept
                 changed = True
+            del self._by_image[key]
         if target is not None:
             self._groups[target].append(image_name)
+            self._by_image[key] = target
             changed = True
         if changed:
             self.save()
@@ -202,6 +215,9 @@ class TemplateGroupBook:
 
     def prune(self, existing_images: Iterable[str | os.PathLike[str]]) -> None:
         existing = {_key(image) for image in existing_images}
+        for key in list(self._by_image):
+            if key not in existing:
+                del self._by_image[key]
         changed = False
         for images in self._groups.values():
             kept = [item for item in images if item.casefold() in existing]

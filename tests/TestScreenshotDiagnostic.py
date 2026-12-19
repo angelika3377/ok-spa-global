@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 from src.screenshot_diagnostic import (DEFAULT_MASKS, MASK_PRESETS, diagnose, diagnose_file,
-                                       mask_private, masks_from_args, mosaic, parse_region)
+                                       mask_private, masks_from_args, parse_region)
 from tests.TestDailyRewards import (blank, got, menu, pass_frame, plan_frame, finished_roam,
                                      world)
 from tools.diagnose_screenshot import main
@@ -25,8 +25,11 @@ def write_png(path, image):
 class TestMasking(unittest.TestCase):
     def test_parse_region_presets_and_custom(self):
         self.assertEqual(parse_region("uid"), ("uid",) + MASK_PRESETS["uid"])
-        self.assertEqual(parse_region("chat"), ("chat",) + MASK_PRESETS["chat"])
         self.assertEqual(parse_region("0.1, 0.2, 0.4, 0.5"), ("custom", 0.1, 0.2, 0.4, 0.5))
+        self.assertEqual(set(MASK_PRESETS), {"uid"})
+        for removed in ("chat", "minimap", "topbar"):
+            with self.subTest(removed=removed), self.assertRaises(ValueError):
+                parse_region(removed)
 
     def test_parse_region_rejects_bad_specs(self):
         for bad in ("", "everything", "0,0,1", "0.5,0.2,0.3,0.4", "0,0,1.2,1", "a,b,c,d",
@@ -36,46 +39,51 @@ class TestMasking(unittest.TestCase):
 
     def test_masks_from_args_default_is_uid_only_and_disable_wins(self):
         self.assertEqual(masks_from_args(None), (("uid",) + MASK_PRESETS["uid"],))
-        self.assertEqual(masks_from_args(["chat", "0,0,0.1,0.1"]),
-                         (("chat",) + MASK_PRESETS["chat"], ("custom", 0.0, 0.0, 0.1, 0.1)))
-        self.assertEqual(masks_from_args(["chat"], disable=True), ())
+        self.assertEqual(masks_from_args(["uid", "0,0,0.1,0.1"]),
+                         (("uid",) + MASK_PRESETS["uid"], ("custom", 0.0, 0.0, 0.1, 0.1)))
+        self.assertEqual(masks_from_args(["uid"], disable=True), ())
 
-    def test_mask_private_mosaics_only_the_region_on_a_copy(self):
+    def test_mask_private_paints_only_the_uid_box_solid_black_on_a_copy(self):
         rng = np.random.default_rng(7)
         image = rng.integers(0, 255, (720, 1280, 3), dtype=np.uint8)
         before = image.copy()
         masked = mask_private(image, (("uid",) + MASK_PRESETS["uid"],))
         self.assertTrue(np.array_equal(image, before), "source frame was modified")
-        self.assertFalse(np.array_equal(masked, image))
         height, width = image.shape[:2]
         x1, y1, x2, y2 = (round(v * s) for v, s in zip(MASK_PRESETS["uid"], (width, height, width, height)))
-        self.assertTrue(np.array_equal(masked[:y1], image[:y1]))
-        self.assertTrue(np.array_equal(masked[y1:, :x1], image[y1:, :x1]))
-        changed = (masked != image).any(axis=2)
-        outside = changed.copy()
-        outside[y1:y2, x1:x2] = False
-        self.assertFalse(outside.any(), "pixels outside the mask changed")
-        # Mosaic: 16-pixel blocks are flat, so the region leaks far less detail.
-        region = masked[y1:y2, x1:x2]
-        self.assertEqual(region[0, 0].tolist(), region[0, 15].tolist())
+        expected = image.copy()
+        expected[y1:y2, x1:x2] = 0
+        self.assertTrue(np.array_equal(masked, expected), "mask must be solid black and touch nothing else")
+        self.assertLess(x2, width // 2, "UID box must be on the left")
+        self.assertGreater(y1, height // 2, "UID box must be near the bottom")
 
     def test_mask_private_multiple_regions_and_no_regions(self):
         image = np.full((720, 1280, 3), 128, np.uint8)
-        image[50, 50] = (0, 0, 255)      # inside minimap
-        image[700, 1200] = (0, 0, 255)   # inside uid
-        masked = mask_private(image, (("minimap",) + MASK_PRESETS["minimap"],
+        image[50, 50] = (0, 0, 255)      # inside a custom diagnostic region
+        image[700, 120] = (0, 0, 255)    # inside the bottom-left uid box
+        masked = mask_private(image, (("custom", 0.0, 0.0, 0.2, 0.2),
                                       ("uid",) + MASK_PRESETS["uid"]))
-        self.assertEqual(masked[50, 50].tolist(), [128, 128, 128])
-        self.assertEqual(masked[700, 1200].tolist(), [128, 128, 128])
+        self.assertEqual(masked[50, 50].tolist(), [0, 0, 0])
+        self.assertEqual(masked[700, 120].tolist(), [0, 0, 0])
         self.assertEqual(image[50, 50].tolist(), [0, 0, 255])
         self.assertTrue(np.array_equal(mask_private(image, ()), image))
 
-    def test_mosaic_out_of_range_box_is_clamped_or_ignored(self):
-        image = np.zeros((10, 10, 3), np.uint8)
-        self.assertTrue(np.array_equal(mosaic(image, (-5, -5, 5, 5)), image))
-        self.assertTrue(np.array_equal(mosaic(image, (20, 20, 30, 30)), image))
-        self.assertTrue(np.array_equal(mosaic(image, (8, 8, 2, 2)), image))
-        self.assertEqual(mosaic(image, (-50, -50, 50, 50)).shape, image.shape)
+    def test_mask_private_clamps_boxes_and_ignores_empty_or_inverted_ones(self):
+        image = np.full((10, 10, 3), 255, np.uint8)
+        masked = mask_private(image, (("edge", -0.5, -0.5, 0.2, 0.2),))
+        self.assertTrue(np.all(masked[:2, :2] == 0))
+        self.assertTrue(np.all(masked[2:, :] == 255))
+        for box in ((0.8, 0.8, 0.2, 0.2), (0.5, 0.5, 0.5, 0.9), (1.2, 0.2, 1.5, 0.4)):
+            self.assertTrue(np.array_equal(mask_private(image, (("bad",) + box,)), image))
+        rgba = np.full((100, 100, 4), 200, np.uint8)
+        masked_rgba = mask_private(rgba, (("uid",) + MASK_PRESETS["uid"],))
+        rows = slice(round(MASK_PRESETS["uid"][1] * 100), round(MASK_PRESETS["uid"][3] * 100))
+        cols = slice(round(MASK_PRESETS["uid"][0] * 100), round(MASK_PRESETS["uid"][2] * 100))
+        expected_rgba = rgba.copy()
+        expected_rgba[rows, cols, :3] = 0
+        expected_rgba[rows, cols, 3] = 255
+        self.assertTrue(np.array_equal(masked_rgba, expected_rgba))
+        self.assertTrue(np.all(masked_rgba[rows, cols, :3] == 0))
 
 
 class TestDiagnose(unittest.TestCase):
@@ -157,8 +165,8 @@ class TestDiagnoseFileAndCli(unittest.TestCase):
         # Keep the templates visible on top of the noise so a scene is read.
         world_image = world()
         image[:] = world_image
-        # Noise only in the bottom strip: the world HUD keycap hint sits at rows 681-700.
-        image[705:720, 1080:1280] = rng.integers(0, 255, (15, 200, 3), dtype=np.uint8)
+        # Noise only inside the bottom-left UID box; the world HUD keycap hint sits bottom-right.
+        image[700:718, 28:138] = rng.integers(0, 255, (18, 110, 3), dtype=np.uint8)
         source = self.root / "我的截图.png"
         write_png(source, image)
         before = source.read_bytes()
@@ -173,7 +181,9 @@ class TestDiagnoseFileAndCli(unittest.TestCase):
         masked = cv2.imdecode(np.fromfile(str(masked_path), np.uint8), cv2.IMREAD_COLOR)
         self.assertEqual(masked.shape, image.shape)
         self.assertTrue(np.array_equal(masked[:680], image[:680]))
-        self.assertFalse(np.array_equal(masked[706:718, 1100:1270], image[706:718, 1100:1270]))
+        x1, y1, x2, y2 = (round(v * s) for v, s in zip(MASK_PRESETS["uid"], (1280, 720, 1280, 720)))
+        self.assertTrue(np.all(masked[y1:y2, x1:x2] == 0))
+        self.assertTrue(np.array_equal(masked[706:718, 1100:1270], image[706:718, 1100:1270]))
         stored = json.loads(json_path.read_text(encoding="utf-8"))
         self.assertEqual(stored["checks"]["world_hud"]["value"], True)
 
@@ -191,12 +201,12 @@ class TestDiagnoseFileAndCli(unittest.TestCase):
         out = self.root / "out"
         stdout, stderr = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            code = main([str(source), "--out", str(out), "--mask", "uid", "--mask", "chat"])
+            code = main([str(source), "--out", str(out), "--mask", "uid", "--mask", "0,0,0.1,0.1"])
         self.assertEqual(code, 0, stderr.getvalue())
         text = stdout.getvalue()
         self.assertIn("result: usable", text)
         self.assertIn("world HUD: detected", text)
-        self.assertIn("regions: uid, chat", text)
+        self.assertIn("regions: uid, custom(0.0,0.0,0.1,0.1)", text)
         self.assertTrue((out / "shot" / "shot.masked.png").exists())
         self.assertTrue((out / "shot" / "shot.json").exists())
 
@@ -231,7 +241,7 @@ class TestDiagnoseFileAndCli(unittest.TestCase):
 
     def test_default_masks_cover_only_uid(self):
         self.assertEqual(tuple(DEFAULT_MASKS), ("uid",))
-        self.assertNotIn("chat", DEFAULT_MASKS)
+        self.assertEqual(set(MASK_PRESETS), {"uid"})
 
 
 if __name__ == "__main__":

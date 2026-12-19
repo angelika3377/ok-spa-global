@@ -21,6 +21,8 @@ import re
 from functools import lru_cache
 from typing import Any, Mapping
 
+from src.ui_patch_guard import UI_POLISH_REQUIREMENTS, guard_ui_patch
+
 # Artwork key -> (light theme ink, dark theme ink).  The tile background and
 # border are derived from the same ink so every pair stays visually related.
 _TASK_TONES = {
@@ -252,10 +254,9 @@ def is_credential_setting(key: str, title: str = "") -> bool:
 
 def _tr(zh: str, en: str) -> str:
     """Pick dialog copy that matches the current ok-script UI language."""
-    from ok.ui.qt.common.config import cfg
-    from src.task_ui_i18n import _uses_simplified_chinese
+    from src.ui_text import tr
 
-    return zh if _uses_simplified_chinese(cfg.language.value) else en
+    return tr(zh, en)
 
 
 def _confirm_dialog(parent, title: str, message: str, ok_text: str) -> bool:
@@ -773,6 +774,12 @@ def _settings_page_class():
             scroll = old_layout.itemAt(1).widget()
             old_layout.removeWidget(anchor_holder)
             old_layout.removeWidget(scroll)
+            # AnchorItem draws its label 12px inside its left edge.  The stock
+            # page heading has no such inset, so it hangs to the left of the
+            # navigation labels below it.  Share the navigation text's inset.
+            heading = anchor_holder.layout().itemAt(0).widget()
+            heading.setObjectName("settingsHeading")
+            heading.setContentsMargins(12, 0, 0, 0)
             legacy_host = QWidget()
             legacy_host.setLayout(old_layout)
             self._legacy_settings_layout = legacy_host
@@ -989,9 +996,14 @@ def _credential_editor_classes():
             row = QHBoxLayout(container)
             row.setContentsMargins(0, 0, 0, 0)
             row.setSpacing(4)
-            row.addWidget(self.line_edit, 1)
             row.addWidget(self.reveal_button, 0)
+            # Hand the wrapper to SettingRow first. set_control() detaches the
+            # previous control (the line edit) and hides it, so adding the
+            # field to the wrapper beforehand would leave the editor parentless
+            # and invisible, with only its reveal eye floating on the page.
             self.set_control(container)
+            row.insertWidget(0, self.line_edit, 1)
+            self.line_edit.show()
             self.reveal_button.toggled.connect(self._set_credential_revealed)
 
         def _set_credential_revealed(self, revealed):
@@ -1030,10 +1042,13 @@ def install_ui_polish():
     defining modules and the page modules need the replacement. Repeated calls
     are harmless.
     """
-    from src.app_ui_i18n import install_app_ui_i18n
-    from src.window_material import install_default_window_material, install_native_acrylic
+    if not guard_ui_patch("task/settings UI polish", UI_POLISH_REQUIREMENTS):
+        return None
 
-    install_default_window_material()
+    from src.app_ui_i18n import install_app_ui_i18n
+    from src.window_material import install_default_appearance, install_native_acrylic
+
+    install_default_appearance()
     install_app_ui_i18n()
     install_native_acrylic()
     tile_cls, _ = _task_icon_tile_class()

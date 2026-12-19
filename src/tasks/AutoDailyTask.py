@@ -19,7 +19,7 @@ from src.action_journal import ActionJournal
 from src.daily import ModuleResult, build_report, report_filename, write_report
 from src.daily_extras import DailyExtrasRunner
 from src.daily_plan import (
-    DAILY_STEPS, DEFAULT_PLAN_ORDER, LEGACY_MASTER_KEY, ORDER_KEY,
+    DAILY_STEPS, DEFAULT_PLAN_ORDER, GROUP_BY_ID, LEGACY_MASTER_KEY, ORDER_KEY,
     PROGRESS_CURRENT_KEY, PROGRESS_DONE_KEY, PROGRESS_TOTAL_KEY,
     STEP_CONFIG_KEYS, VERSION_KEY, enabled_steps, execution_groups,
     migrate_plan, step_state_key, validate_order,
@@ -66,11 +66,6 @@ class AutoDailyTask(AutoEstateTask):
             LEGACY_MASTER_KEY: True,
             ORDER_KEY: list(DEFAULT_PLAN_ORDER),
             VERSION_KEY: 0,
-            "Run Auto Training": False,
-            "Training Mode": "Until Stamina Runs Out",
-            "Training Runs": 3,
-            "Training Claim Multiplier": "Auto",
-            "Training Combat Timeout (s)": 300.0,
             # English-client Gauntlet loop run by the Auto Training step:
             # Daily Routine row -> Fast Travel -> Start Gauntlet -> claim -> Try Again.
             "Vitality Destination": "Off",
@@ -79,6 +74,7 @@ class AutoDailyTask(AutoEstateTask):
             "Loading Timeout (s)": 180,
             "Battle Timeout (s)": 300,
         })
+        self.default_config.update(training_options.TRAINING_DEFAULTS)
         training_options.configure(self)
         self.config_description.update({
             "Claim Daily Rewards": "Legacy compatibility setting. It is applied only once "
@@ -140,10 +136,10 @@ class AutoDailyTask(AutoEstateTask):
         })
         self.config_type.update({
             "Training Mode": {
-                "options": ["Until Stamina Runs Out", "Fixed Number of Runs"],
+                "options": list(training_options.TRAINING_MODES),
             },
             "Training Claim Multiplier": {
-                "options": ["Auto", "1x", "2x"],
+                "options": list(training_options.TRAINING_CLAIM_MULTIPLIERS),
             },
         })
         # The merged standalone Auto Training task owns the visible training
@@ -178,20 +174,25 @@ class AutoDailyTask(AutoEstateTask):
             return None
         if key == "Run Auto Training":
             return None if isinstance(value, bool) else "Run Auto Training must be true or false."
-        if key == "Training Mode" and value not in (
-                "Until Stamina Runs Out", "Fixed Number of Runs"):
+        if key == "Training Mode" and value not in training_options.TRAINING_MODES:
             return "Training Mode must select a supported mode."
-        if key == "Training Claim Multiplier" and value not in ("Auto", "1x", "2x"):
+        if (key == "Training Claim Multiplier"
+                and value not in training_options.TRAINING_CLAIM_MULTIPLIERS):
             return "Training Claim Multiplier must be Auto, 1x or 2x."
         if key in training_options.SELECTION_KEYS:
             return training_options.validation_error(key, value)
         if key == "Training Runs":
-            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 99:
+            if (isinstance(value, bool) or not isinstance(value, int)
+                    or not training_options.TRAINING_RUNS_MIN
+                    <= value
+                    <= training_options.TRAINING_RUNS_MAX):
                 return "Training Runs must be an integer from 1 to 99."
             return None
         if key == "Training Combat Timeout (s)":
             if (isinstance(value, bool) or not isinstance(value, (int, float))
-                    or not 30 <= value <= 900):
+                    or not training_options.TRAINING_COMBAT_TIMEOUT_MIN
+                    <= value
+                    <= training_options.TRAINING_COMBAT_TIMEOUT_MAX):
                 return "Training Combat Timeout (s) must be between 30 and 900."
             return None
         return super().validate_config(key, value)
@@ -369,10 +370,18 @@ class AutoDailyTask(AutoEstateTask):
         return Path("configs") / "training-guard.json"
 
     def _run_training(self):
-        mode = ("fixed" if self.config.get("Training Mode", "Until Stamina Runs Out")
-                == "Fixed Number of Runs" else "until_empty")
+        mode = (
+            "fixed"
+            if self.config.get(
+                "Training Mode", training_options.TRAINING_DEFAULTS["Training Mode"])
+            == training_options.TRAINING_MODE_FIXED
+            else "until_empty"
+        )
         multiplier = {"Auto": "auto", "1x": "1x", "2x": "2x"}[
-            self.config.get("Training Claim Multiplier", "Auto")]
+            self.config.get(
+                "Training Claim Multiplier",
+                training_options.TRAINING_DEFAULTS["Training Claim Multiplier"],
+            )]
         dungeon = training_options.selected(self.config)
         if dungeon is None:
             return TrainingReport(
@@ -384,10 +393,14 @@ class AutoDailyTask(AutoEstateTask):
                                 runtime_check=self._runtime_guard_check)
         runner = TrainingRunner(
             TaskRewardsSession(self), mode=mode,
-            limit_runs=int(self.config.get("Training Runs", 3)),
+            limit_runs=int(self.config.get(
+                "Training Runs", training_options.TRAINING_DEFAULTS["Training Runs"])),
             multiplier=multiplier,
             dungeon=dungeon,
-            combat_timeout=float(self.config.get("Training Combat Timeout (s)", 300.0)),
+            combat_timeout=float(self.config.get(
+                "Training Combat Timeout (s)",
+                training_options.TRAINING_DEFAULTS["Training Combat Timeout (s)"],
+            )),
             gateway=gateway)
         report = runner.run()
         if report.outcome == "not_applicable":
@@ -467,10 +480,9 @@ class AutoDailyTask(AutoEstateTask):
                 read_only_skips.extend(members)
                 self._publish_plan_group(members, "skipped")
                 continue
-            module = {"estate": "city_estate", "rewards": "daily_rewards",
-                      "extras": "daily_extras", "training": "auto_training"}[kind]
-            label = {"estate": "City Estate", "rewards": "Daily rewards",
-                     "extras": "Daily extras", "training": "Auto Training"}[kind]
+            group = GROUP_BY_ID[kind]
+            module = group.module
+            label = group.label
             self._publish_plan_group(members, "running")
             self.info_set(PROGRESS_CURRENT_KEY, ",".join(members))
             try:
