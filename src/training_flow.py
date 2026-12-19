@@ -687,7 +687,8 @@ class TrainingFlow:
         self.session.scroll(point[0] * 1280 / 1920, point[1] * 720 / 1080, -1)
 
     def _turn(self, direction):
-        step = _TURN_STEPS.get(direction)
+        # A number is a relative mouse delta in a 1920-wide client.
+        step = direction if isinstance(direction, int) else _TURN_STEPS.get(direction)
         if step is None:
             raise RuntimeError("历练视角方向不明")
         self.guard()
