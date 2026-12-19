@@ -124,11 +124,11 @@ TASK_SETTINGS: dict[str, dict] = {
             _field(
                 "Claim Rewards", "领取红藤卡牌奖励", "Claim Scarlet Gambit rewards", kind="bool",
                 tip_zh="开启后每次领取奖励消耗 5 行程；默认关闭。",
-                tip_en="Each reward claim consumes 5 travel passes. Off by default.",
+                tip_en="Each chest costs 5 Free Time, up to 30 after a match. Off by default.",
             ),
         ),
         "note_zh": "每领取一次奖励消耗 5 行程。",
-        "note_en": "Each reward claim consumes 5 travel passes.",
+        "note_en": "Each chest costs 5 Free Time, up to 30 after a match.",
     },
     "AutoCoffeeTask": {
         "summary_zh": "自动经营咖啡工坊，按所选模式完成营业、结算并领取奖励。",

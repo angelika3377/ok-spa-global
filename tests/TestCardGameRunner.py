@@ -954,6 +954,10 @@ class EnglishTableTests(RunnerTestBase):
             ("Completionist", "Gains x0.3 Integrity for each distinct Insignia type in your deck"),
             ("The Deal", "Maximum hand size -1, Discards per round +3"),
             ("Ensemble", "All cards are considered face cards"),
+            ("Spy", "This Informant gains x0.3 Integrity with each face card that is destroyed. Current Integrity x1"),
+            ("Spout Wings", "Transform up to 3 cards into Feather cards."),
+            ("Consecutive Crown", "Gain +60 Chips if the cards played include a Straight. Fear: +50 Chips."),
+            ("Family Crown", "Gain +10 Integrity if the cards played include a Flush."),
             ("Smokey Lager", "Increase the level of Full Houses. Gain +20 Chips and +3 Integrity."),
             ("Grand Debut", "Face cards played grant"),
             ("", "Face cards played grant +6 Integrity during scoring."),
@@ -1001,6 +1005,20 @@ class EnglishTableTests(RunnerTestBase):
         self.assertEqual(r.run(), "idle")
         self.assertEqual([c[:2] for c in self.s.clicks], [(960, 300)])
 
+    def test_english_victory_page_is_clicked_away(self):
+        won = [
+            L("Success", 448, 525), L("Round 2/8", 446, 580), L("Obtained Insider Info", 1401, 461), L("11", 1615, 460),
+            L("Victory Rewards", 1360, 506), L("Remaining Plays", 1361, 537), L("Bonus Info (max 5)", 1372, 567),
+        ]
+        self.s.set_page(won, lambda fake, x, y: fake.set_page([]))
+        r = self.new_runner(mode="pilot", pilot_idle_timeout=2.0)
+        r.st.update(cur_round="2/8", plays=2)
+        r._settle_action("play")
+        self.assertEqual(self.s.clicks, [])
+        self.assertEqual(r.run(), "idle")
+        self.assertEqual([c[:2] for c in self.s.clicks], [(960, 250)])
+        self.assertEqual(self.s.saves, [])
+
     def test_score_animation_is_waited_out_without_clicks(self):
         scoring = [
             L("34", 397, 57), L("Round 5/6", 1688, 86), L("Two Pair Level 2", 960, 111),
@@ -1022,8 +1040,106 @@ class EnglishTableTests(RunnerTestBase):
         self.assertEqual(self.s.clicks, [])
         self.assertEqual(self.s.saves, [])
 
+    @staticmethod
+    def lobby(cleared="1/8"):
+        return [
+            L("Scarlet Gambit", 180, 66), L("164/300", 1674, 60), L("Red Rose", 386, 396),
+            L("Gain an extra 10 Insider Info", 375, 443), L("at game start.", 308, 470),
+            L("Scarlet Sojourn 1", 179, 872), L("Secret Trade", 181, 973),
+            L("Challenge", 1713, 950), L("Cleared: " + cleared, 1681, 990),
+        ]
+
+    def test_challenge_is_clicked_on_the_english_character_page(self):
+        self.s.set_page(self.lobby(), lambda fake, x, y: fake.set_page([L("Unknown Difficulty Page"), L("Other Words")]))
+        r = self.new_runner()
+        self.assertIsNone(r._campaign_body({"losses": 0, "errors": 0, "last": None, "tried": False}))
+        self.assertEqual([c[:2] for c in self.s.clicks], [FIX["挑战"]])
+
+    def test_begin_is_clicked_on_the_english_difficulty_page(self):
+        level = [
+            L("Scarlet Gambit", 160, 51), L("Level Selection", 178, 80), L("164/300", 1673, 61),
+            L("Difficulty II", 958, 181), L("New Difficulty Unlocked", 958, 226), L("Public Parlour", 1528, 124),
+            L("Difficulty II", 1508, 156), L("Regular Rounds", 1532, 190), L("1st Clear Rewards", 1541, 648),
+            L("Contention Rewards", 1551, 783), L("5/run", 1853, 783), L("Red Rose", 606, 878), L("Begin", 1666, 990),
+        ]
+        self.s.set_page(level, lambda fake, x, y: fake.set_page([L("Loading Page"), L("Other Words")]))
+        r = self.new_runner()
+        r.st.update(cur_round="5/6", knowers=[{"name": "首秀"}])
+        self.assertIsNone(r._campaign_body({"losses": 0, "errors": 0, "last": None, "tried": False}))
+        self.assertEqual([c[:2] for c in self.s.clicks], [FIX["开始竞秘"]])
+        self.assertEqual(r.st["knowers"], [])
+        self.assertIn("难度II", self.s.texts())
+        self.s.clicks.clear()
+        r = self.new_runner([line for line in level if line["t"] != "Level Selection"])
+        self.assertEqual(r._campaign_body({"losses": 0, "errors": 0, "last": None, "tried": False}), "pilot")
+        self.assertEqual(self.s.clicks, [])
+
+    def test_exit_is_clicked_at_the_end_never_try_again(self):
+        end = [L("Match Result", 960, 200), L("Exit", 700, 980), L("Try Again", 1200, 980)]
+        self.s.set_page(end, lambda fake, x, y: fake.set_page([L("Other Page"), L("More Words")]))
+        r = self.new_runner()
+        state = {"losses": 0, "errors": 0, "last": None, "tried": False}
+        self.assertIsNone(r._campaign_body(state))
+        self.assertEqual([c[:2] for c in self.s.clicks], [(700.0, 980.0)])
+        self.s.clicks.clear()
+        for lines in (end[:2] + [L("Some Words")], [end[0], end[2], L("Some Words")]):
+            self.assertEqual(self.new_runner(lines)._campaign_body(dict(state)), "pilot")
+        self.assertEqual(self.s.clicks, [])
+
+    def test_rewards_are_claimed_before_exit(self):
+        claim = [
+            L("164/300+", 1780, 58), L("Success", 960, 203), L("Items obtained", 960, 407), L("6/6", 960, 601),
+            L("Expend Free Time to claim Contention rewards. Possible rewards:", 960, 646), L("30000", 960, 737),
+            L("Cost: 30", 1213, 938), L("Skip", 706, 990), L("Claim Rewards", 1213, 990),
+        ]
+        after = [
+            L("134/300", 1780, 58), L("Success", 960, 203), L("Items obtained", 960, 425), L("1st Clear", 848, 470),
+            L("Exit", 706, 990), L("Try Again", 1213, 990),
+        ]
+        state = {"losses": 0, "errors": 0, "last": None, "tried": False}
+        self.s.set_page(claim, lambda fake, x, y: fake.set_page(after))
+        r = self.new_runner(rewards=True)
+        r._campaign_body(state)
+        r._campaign_body(state)
+        self.assertEqual([c[:2] for c in self.s.clicks], [(1213.0, 990.0), (706.0, 990.0)])
+        self.assertFalse(state["tried"])
+        self.s.clicks.clear()
+        self.new_runner(claim)._campaign_body(dict(state))  # Rewards switched off.
+        self.assertEqual([c[:2] for c in self.s.clicks], [(706.0, 990.0)])
+        self.s.clicks.clear()
+        r = self.new_runner(claim + [L("Cancel", 700, 700), L("Confirm", 1200, 700)], rewards=True)
+        self.assertEqual(r._campaign_body(dict(state)), "pilot")
+        self.assertEqual(self.s.clicks, [])
+
+    def test_the_same_level_is_not_repeated_forever(self):
+        def level(name):
+            return [L("Level Selection", 178, 80), L("Difficulty " + name, 958, 181), L("Regular Rounds"), L("Begin", 1666, 990)]
+        state = {"losses": 0, "errors": 0, "last": None, "tried": False}
+        r = self.new_runner(level("I"), max_losses=2)
+        r._campaign_body(state)
+        for _ in range(2):
+            self.s.set_page(level("II"))
+            r._campaign_body(state)
+        self.assertEqual(state["losses"], 1)
+        before = len(self.s.clicks)
+        with self.assertRaises(runner._Stop):
+            r._campaign_body(state)
+        self.assertEqual(len(self.s.clicks), before)
+
+    def test_finished_english_character_is_not_challenged_again(self):
+        r = self.new_runner(self.lobby("8/8"))
+        with mock.patch.object(r, "_switch_character", return_value="all_cleared"):
+            self.assertEqual(r._campaign_body({"losses": 0, "errors": 0, "last": None, "tried": False}), "all_cleared")
+        self.assertEqual(self.s.clicks, [])
+
+    def test_challenge_elsewhere_is_not_clicked(self):
+        for page_lines in (self.lobby()[1:], self.lobby()[:-1]):
+            r = self.new_runner(page_lines)
+            self.assertEqual(r._campaign_body({"losses": 0, "errors": 0, "last": None, "tried": False}), "pilot")
+        self.assertEqual(self.s.clicks, [])
+
     def test_unsupported_page_is_saved_once_and_never_clicked(self):
-        self.s.set_page([L("Victory Rewards"), L("Secret Clue"), L("Confirm", 960, 900)])
+        self.s.set_page([L("Some Result"), L("Other Words"), L("Confirm", 960, 900)])
         r = self.new_runner(mode="pilot", pilot_idle_timeout=3.0)
         self.assertEqual(r.run(), "idle")
         self.assertEqual(self.s.clicks, [])
@@ -1044,7 +1160,7 @@ class EnglishTableTests(RunnerTestBase):
         self.assertEqual(self.s.clicks, [])
 
     def test_unconfirmed_english_page_stops_the_run(self):
-        r = self.new_runner([L("Victory Rewards"), L("Secret Clue"), L("Confirm")])
+        r = self.new_runner([L("Some Result"), L("Other Words"), L("Confirm")])
         r.st.update(cur_round="3/6", plays=0)
         with self.assertRaises(runner._Stop):
             r._settle_action("play")

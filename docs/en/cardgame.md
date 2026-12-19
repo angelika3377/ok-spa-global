@@ -6,7 +6,7 @@ Start the task from the open world or main menu and it navigates to the Redvine 
 
 ## Before starting
 
-- On the English client only the table works so far: start the task at the table with your cards in view. In the shop between rounds it buys Lagers and Informants whose English effect text it knows (in-match currency only, never seals), clicks Next Round, and follows "Press anywhere to continue". Click through settlement yourself; the task clicks nothing there and continues at the next table.
+- On the English client, start the task on the character page (it clicks Challenge, then Begin for the difficulty the game has selected) or at the table with your cards in view. In the shop between rounds it buys Lagers and Informants whose English effect text it knows (in-match currency only, never seals), clicks Next Round, and follows "Press anywhere to continue". At the end it clicks Exit, never Try Again, and goes on with the next level. With `Claim Rewards` on it first claims all chests the game offers (5 Free Time each, up to 30). Click through other pages yourself; the task clicks nothing there and continues at the next table.
 - For the full run, the game uses Simplified Chinese UI, a resolution of at least 1280×720, and a 16:9 picture. Its window must be displayed normally, not minimized or fully covered.
 - You have finished the tutorial; you can start from the open world or main menu, or already be on the Redvine Card Game hand screen with cards, target score, shop, and reward buttons displaying normally.
 - Do not use the mouse or keyboard while the task runs, and do not run another one-time task at the same time.

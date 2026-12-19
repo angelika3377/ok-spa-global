@@ -97,7 +97,8 @@ class CardGamePilot:
             # them.  Another round, read twice, is a new table.
             other_round = status.get("round") not in (None, st.get("cur_round"))
             new_rounds = new_rounds + 1 if r._english and other_round else 0
-            page_changed = page_changed or (r._english and "点击任意处继续" in text)
+            page_changed = page_changed or (
+                r._english and any(marker in text for marker in ("点击任意处继续", "重新挑战", "领取奖励")))
             if acknowledged or page_changed or new_rounds >= 2:
                 r._next_lines = lines
                 return

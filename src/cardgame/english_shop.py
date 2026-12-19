@@ -56,7 +56,7 @@ _CARDS = {
     "长风之冠": ({"+3 integrity"}, (r"\bfeather",), r"moon|rose|snow"),
 }
 # Seals change or destroy cards and are never bought.
-_NEVER = re.compile(r"\binsignia\b|\bselected\b|of your choice|\bdestroy\b")
+_NEVER = re.compile(r"\binsignia\b|\bselected\b|of your choice|\bdestroy\b|\btransform up to\b")
 _AMOUNT = re.compile(r"([+x])\s*(\d+(?:\.\d+)?)\s*(chips|integrity)")
 _EDITION = re.compile(r"\b(fear|cunning|delight|joy|fated|ecstatic)\s*[:：]")
 
