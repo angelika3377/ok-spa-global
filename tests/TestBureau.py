@@ -89,6 +89,18 @@ class BureauTest(unittest.TestCase):
                 if other != key:
                     self.assertFalse(peak.seen(frame, other), (key, other))
 
+    def test_order_with_several_bases(self):
+        """Milk and ice can be ordered together; only the milk was read and the drink refused (19:08)."""
+        peak.load_templates()
+        for order in (("liquor", "small", "milk", "ice"), ("woody", "milk", "ice", "hotwater", "vanilla"),
+                      ("fruity", "large", "ice", "caramel", "float"), ("fruity",), ("woody", "medium")):
+            frame = np.full((1440, 2560, 3), 30, np.uint8)
+            for k, name in enumerate(order):
+                t = peak.T[name]
+                x, y = 268 + 133*k - t.shape[1]//2, 370 - t.shape[0]//2
+                frame[y:y+t.shape[0], x:x+t.shape[1]] = t
+            self.assertEqual(order, peak.read_order(frame))
+
     def test_route_is_read_from_text(self):
         city = [("City Affairs", 243, 88), ("Recreational Pursuits", 1280, 539), ("Property", 688, 786)]
         self.assertEqual(("city", (1280, 539)), peak.read_route(city))

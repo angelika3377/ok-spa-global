@@ -121,7 +121,10 @@ class CoffeeEngine:
         val, loc = vision.locate_mark(a)
         if val < 0.62:
             return
-        goal = 289 + loc[1]
+        self.hold_heat(289 + loc[1])
+
+    def hold_heat(self, goal):
+        """Hold Space until the fill reaches the mark at screen row ``goal`` (1920x1080)."""
         start = self.session.now()
         dt = 0.0
         try:

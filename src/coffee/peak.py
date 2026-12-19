@@ -129,10 +129,11 @@ def read_order(f, thr=0.72):
     bean = BEANS[int(np.argmax([m[y, x] for m in maps]))]
     cx, cy = 200 + x + 32, 230 + y + 40
     order, last = [bean], 0
-    for k in (1, 2, 3):
+    for k in range(1, 7):   # a cup, up to three bases (they can be combined), a syrup and a float
         sx = cx + 133 * k
         win = f[max(0, cy - 95):cy + 95, sx - 85:sx + 85]
-        scores = {n: best(win, n)[0] for n in CUPS + STEP2 if CATEGORY[n] > last}
+        scores = {n: best(win, n)[0] for n in CUPS + STEP2
+                  if CATEGORY[n] > last or (CATEGORY[n] == last and n in BASES and n not in order)}
         n = max(scores, key=scores.get) if scores else None
         if n is None or scores[n] < thr:
             break
@@ -214,6 +215,8 @@ class Peak:
         self.expect_ft = None
         self.lead, self.pace = .02, 1
         self.in_run = False
+        self.settle = .5
+        self.last_order, self.same_orders = None, 0
         self.travel = False
 
     def grab(self, box=(0, 0, W, H)):
@@ -399,10 +402,16 @@ class Peak:
             self.click(564,166)
             self.s.sleep(1)
             f = self.grab()
+            end = self.s.now() + 5   # the tab fades in
+            while not seen(f, "start_peak") and self.s.now() < end:
+                self.s.sleep(.3)
+                f = self.grab()
         start = seen(f, "start_peak")
         ft = self.fraction(f, FT_BOX)
         if not start or not ft:
-            raise RuntimeError("Peak Service or Free Time unclear.")
+            self.s.save(cv2.resize(f, (1920, 1080), interpolation=cv2.INTER_AREA), "peak_menu")
+            raise RuntimeError("Free Time is unclear." if start else
+                               "Peak Service shows no Start button; it may still be locked. A picture was saved.")
         if ft[0]-self.floor < CHEST_COST:
             self.runs = 0
             return
@@ -472,7 +481,10 @@ class Peak:
             if not todo:
                 return True
             self.click(*TILE[todo[0]])
+            shown = self.s.now() + .6   # a second click on a slowly drawn choice would undo it
             self.s.sleep(0.15)
+            while self.s.now() < shown and not is_selected(self.src.grab(), todo[0]):
+                self.s.sleep(0.05)
         self.s.log(f"Peak Service: tiles not accepted {todo}")
         return False
 
@@ -488,7 +500,12 @@ class Peak:
         order = self.read_order_stable()
         if not order:
             return
-        self.s.log("Peak Service order: " + "+".join(order))
+        self.s.log("Coffee order: " + "+".join(order))
+        self.same_orders = self.same_orders + 1 if order == self.last_order else 1
+        self.last_order = order
+        if self.same_orders == 4:   # probably a drink the customer keeps refusing
+            self.s.log("Coffeehouse: the same order came four times in a row, picture saved.")
+            self.s.save(cv2.resize(self.grab(), (1920, 1080), interpolation=cv2.INTER_AREA), "same_order")
         self.think(0.1, 0.3)  # read the ticket; Peak adds 3-4 s per drink, so ~3 s per order keeps the clock alive
         if random.random() < 0.04:
             self.think(0.3, 0.9)  # the occasional hesitation
@@ -505,7 +522,7 @@ class Peak:
         self.served += 1
         # let the hand-off start before the next order is read (the old order stays visible briefly)
         end = self.s.now() + 4.0
-        self.s.sleep(0.5)
+        self.s.sleep(self.settle)
         while self.s.now() < end:
             f = self.src.grab()
             if seen(f, "tamp_label"):

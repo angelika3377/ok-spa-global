@@ -63,6 +63,25 @@ class AutoPeakTask(BureauTask):
         Peak(session, reserve, shifts).run()
 
 
+class AutoStandardTask(BureauTask):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.name = "Coffeehouse - Standard Service (EN)"
+        self.icon = task_icon("coffee")
+        self.description = ("Start in the world or Coffeehouse menu. Plays the open stages that have no coffee "
+                            "beans yet and claims each reward once for the Free Time shown on the stage. "
+                            "Free Time is never refilled. English 16:9.")
+        self.default_config.update({"Free Time Reserve": 0, "Maximum Stages": 7})
+
+    def play(self, session):
+        from src.coffee.standard import STAGES, Standard
+        reserve = int(self.config.get("Free Time Reserve", 0))
+        stages = int(self.config.get("Maximum Stages", 7))
+        if not 0 <= reserve <= 300 or not 1 <= stages <= len(STAGES):
+            raise RuntimeError("Set reserve to 0-300 and maximum stages to 1-7.")
+        return Standard(session, reserve, stages).run()
+
+
 class AutoHotelTask(BureauTask):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

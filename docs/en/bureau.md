@@ -19,6 +19,10 @@ If a screen makes no progress, the task stops, shows the reason and saves a scre
 
 Start in the world or in the Coffeehouse menu. One shift is played by default. Each chest costs 2 Free Time; set **Free Time Reserve** to keep some. Nothing is claimed unless the chest count and the Free Time are read clearly.
 
+## Coffeehouse - Standard Service (EN)
+
+Start in the world or in the Coffeehouse menu. It plays the open stages without coffee beans in order and claims each reward once. A stage starts only when its name, its cost and your Free Time are read clearly, and the reward is claimed only for that same cost. It leaves each result with **Exit** and goes to the next open stage; **Try Again** is never clicked. A failed stage is started again from the list at most twice. Stages that already have beans are not replayed.
+
 ## Gift Guide
 
 A searchable page with each character's favourite gifts, Trust and prices in Antique Coins. Personal gifts have no price. **Copy MCP config** copies the definition of a local, read-only server with the same data; the exploration counts it can show come from a file saved by Bureau itself, if there is one.
