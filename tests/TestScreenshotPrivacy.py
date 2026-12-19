@@ -1,15 +1,14 @@
-"""Offline tests for default-on screenshot privacy masking."""
+"""Offline tests for default-on UID blackout privacy masking."""
 from types import SimpleNamespace
 import unittest
 
 import numpy as np
 from PIL import Image
 
+from src.screenshot_diagnostic import MASK_PRESETS
 from src.screenshot_privacy import (
-    DEFAULT_PRIVACY_LABELS,
+    EXTRA_PRIVATE_REGIONS,
     MASK_ENABLED_KEY,
-    MASK_REGIONS_KEY,
-    PRIVACY_REGION_LABELS,
     install_screenshot_privacy,
     mask_frame,
     privacy_mask_option,
@@ -18,6 +17,12 @@ from src.screenshot_privacy import (
 
 def _noise(width=320, height=180):
     return np.random.default_rng(7).integers(0, 256, (height, width, 3), dtype=np.uint8)
+
+
+def _uid_slices(width, height):
+    x1, y1, x2, y2 = MASK_PRESETS['uid']
+    return (slice(round(y1 * height), round(y2 * height)),
+            slice(round(x1 * width), round(x2 * width)))
 
 
 class _FakeScreenshot:
@@ -43,56 +48,51 @@ class _FakeGlobalConfig:
 
 
 class TestPrivacyPolicy(unittest.TestCase):
-    def test_option_defaults_are_enabled_and_documented(self):
-        self.assertTrue(privacy_mask_option.default_config[MASK_ENABLED_KEY])
-        self.assertEqual(privacy_mask_option.default_config[MASK_REGIONS_KEY], DEFAULT_PRIVACY_LABELS)
-        self.assertIn(MASK_ENABLED_KEY, privacy_mask_option.config_description)
+    def test_option_has_only_the_uid_blackout_switch(self):
+        self.assertEqual(privacy_mask_option.default_config, {MASK_ENABLED_KEY: True})
+        self.assertEqual(set(privacy_mask_option.config_type), {MASK_ENABLED_KEY})
+        self.assertEqual(set(privacy_mask_option.config_description), {MASK_ENABLED_KEY})
+        self.assertNotIn('Screenshot Privacy Regions', privacy_mask_option.default_config)
+        description = privacy_mask_option.description.lower()
+        detail = privacy_mask_option.config_description[MASK_ENABLED_KEY].lower()
+        for text in (description, detail):
+            self.assertIn('uid', text)
+            self.assertIn('solid black', text)
+            self.assertNotIn('mosaic', text)
         self.assertIn('Game recognition still uses the original image.', privacy_mask_option.config_description[MASK_ENABLED_KEY])
         self.assertIn('Template captures, logs, and reports are not masked', privacy_mask_option.description)
 
-    def test_default_mask_covers_private_regions_and_keeps_input_unmodified(self):
+    def test_default_mask_blacks_out_only_nickname_uid_and_chat(self):
         frame = _noise()
         original = frame.copy()
         masked = mask_frame(frame)
         self.assertIsNot(masked, frame)
-        self.assertTrue(np.array_equal(frame, original))
-        changed = np.any(masked != frame, axis=2)
-        self.assertTrue(changed.any())
+        self.assertTrue(np.array_equal(frame, original), 'masking mutated the input')
+        height, width = frame.shape[:2]
+        rows, cols = _uid_slices(width, height)
+        self.assertLess(cols.stop, width // 2, 'UID box must be on the left')
+        self.assertGreater(rows.start, height // 2, 'UID box must be near the bottom')
+        self.assertTrue(np.all(masked[rows, cols] == 0), 'UID box must be solid black')
 
-        height, width = changed.shape
-        # UID: bottom-right; top bar: top-right; chat: bottom-left.
-        uid = (slice(round(.95 * height), height), slice(round(.84 * width), width))
-        topbar = (slice(0, round(.07 * height)), slice(round(.60 * width), width))
-        chat = (slice(round(.68 * height), height), slice(0, round(.34 * width)))
-        for area in (uid, topbar, chat):
-            self.assertTrue(changed[area].any(), area)
-        outside = changed.copy()
-        for area in (uid, topbar, chat):
-            outside[area] = False
-        self.assertFalse(outside.any(), 'default mask changed pixels outside its three regions')
-        # The minimap is opt-in and stays untouched by default.
-        self.assertFalse(changed[:round(.36 * height), :round(.20 * width)].any())
+        expected = original.copy()
+        expected[rows, cols] = 0
+        self.assertEqual([region[0] for region in EXTRA_PRIVATE_REGIONS], ['topbar', 'chat'])
+        for _name, x1, y1, x2, y2 in EXTRA_PRIVATE_REGIONS:
+            expected[round(y1 * height):round(y2 * height), round(x1 * width):round(x2 * width)] = 0
+        self.assertTrue(np.array_equal(masked, expected), 'pixels outside the private areas changed')
 
-    def test_region_selection_and_disable(self):
+    def test_disable_and_legacy_region_values(self):
         frame = _noise()
-        chat_only = {
-            MASK_ENABLED_KEY: True,
-            MASK_REGIONS_KEY: [PRIVACY_REGION_LABELS['chat']],
-        }
-        masked = mask_frame(frame, chat_only)
-        changed = np.any(masked != frame, axis=2)
-        height, width = changed.shape
-        self.assertTrue(changed[round(.68 * height):, :round(.34 * width)].any())
-        self.assertFalse(changed[:height // 2, width // 2:].any())
-        self.assertFalse(changed[round(.95 * height):, round(.84 * width):].any())
-
-        disabled = {MASK_ENABLED_KEY: False, MASK_REGIONS_KEY: [PRIVACY_REGION_LABELS['uid']]}
+        disabled = {MASK_ENABLED_KEY: False, 'Screenshot Privacy Regions': ['Chat panel']}
         self.assertIs(mask_frame(frame, disabled), frame)
-        selected_nothing = {MASK_ENABLED_KEY: True, MASK_REGIONS_KEY: []}
-        self.assertIs(mask_frame(frame, selected_nothing), frame)
-        # Corrupt/unknown selection fails closed to the default private areas.
-        corrupt = {MASK_ENABLED_KEY: True, MASK_REGIONS_KEY: ['not-a-region']}
-        self.assertTrue(np.array_equal(mask_frame(frame, corrupt), mask_frame(frame)))
+        for corrupt in (None, 0, 'false', []):
+            with self.subTest(corrupt=corrupt):
+                self.assertTrue(np.array_equal(mask_frame(frame, {MASK_ENABLED_KEY: corrupt}), mask_frame(frame)))
+
+        # An old saved region list must not re-enable extra masks or disable the UID mask.
+        legacy = {MASK_ENABLED_KEY: True, 'Screenshot Privacy Regions': ['Chat panel']}
+        self.assertTrue(np.array_equal(mask_frame(frame, legacy), mask_frame(frame)))
+        self.assertTrue(np.array_equal(mask_frame(frame, {}), mask_frame(frame)))
 
     def test_pil_and_numpy_types_are_preserved(self):
         rgb = _noise()
@@ -101,16 +101,26 @@ class TestPrivacyPolicy(unittest.TestCase):
         self.assertIsInstance(masked_image, Image.Image)
         self.assertEqual(masked_image.mode, 'RGB')
         self.assertTrue(np.array_equal(np.asarray(image), rgb), 'PIL input was mutated')
-        self.assertFalse(np.array_equal(np.asarray(masked_image), rgb))
         self.assertTrue(np.array_equal(mask_frame(rgb), mask_frame(image)))
+        rows, cols = _uid_slices(rgb.shape[1], rgb.shape[0])
+        self.assertTrue(np.all(np.asarray(masked_image)[rows, cols] == 0))
+
+        rgba = Image.fromarray(np.dstack((rgb, np.full(rgb.shape[:2], 128, np.uint8))), 'RGBA')
+        masked_rgba = np.asarray(mask_frame(rgba))
+        self.assertEqual(masked_rgba.shape[2], 4)
+        self.assertTrue(np.all(masked_rgba[rows, cols, :3] == 0))
+        self.assertTrue(np.all(masked_rgba[rows, cols, 3] == 255), 'blackout must stay opaque in RGBA images')
+
+        gray = Image.fromarray(np.full((90, 160), 200, np.uint8), 'L')
+        masked_gray = mask_frame(gray)
+        self.assertEqual(masked_gray.mode, 'RGB')
+        rows, cols = _uid_slices(160, 90)
+        self.assertTrue(np.all(np.asarray(masked_gray)[rows, cols] == 0))
 
 
 class TestPrivacyInstall(unittest.TestCase):
     def test_screenshot_and_notification_wrappers_follow_live_setting(self):
-        config = {
-            MASK_ENABLED_KEY: True,
-            MASK_REGIONS_KEY: [PRIVACY_REGION_LABELS['uid']],
-        }
+        config = {MASK_ENABLED_KEY: True}
         app = SimpleNamespace(global_config=_FakeGlobalConfig(config))
         screenshot = _FakeScreenshot()
         notifications = _FakeNotifications()

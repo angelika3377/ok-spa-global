@@ -15,7 +15,10 @@ class TestRunControls(unittest.TestCase):
     def test_stop_pauses_and_cancels_only_enabled_one_time_tasks(self):
         stop_tasks(self.run, self.controller)
         self.controller.cancel_start.assert_not_called()
-        self.run.pause.assert_called_once()
+        # Once before cancelling, and again after task.unpause() calls
+        # executor.start(), so the explicit stop leaves the run paused.
+        self.assertEqual(self.run.pause.call_count, 2)
+        self.assertEqual(self.run.method_calls[-1][0], "pause")
         self.run.stop.assert_not_called()
         self.run.stop_current_task.assert_not_called()
         for task in (self.current, self.queued):
@@ -27,7 +30,7 @@ class TestRunControls(unittest.TestCase):
         self.controller.starting = True
         stop_tasks(self.run, self.controller)
         self.controller.cancel_start.assert_called_once()
-        self.run.pause.assert_called_once()
+        self.assertEqual(self.run.pause.call_count, 2)
 
     def test_leave_exclusive_runs_and_shutdown_alone(self):
         self.controller.starting = True

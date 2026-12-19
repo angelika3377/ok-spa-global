@@ -19,6 +19,23 @@ TRAINING_DUNGEON_CATEGORY = "Training Dungeon Category"
 CHOOSE = "请选择副本"
 NOT_SELECTED = "暂未选择"
 
+TRAINING_MODE_UNTIL_EMPTY = "Until Stamina Runs Out"
+TRAINING_MODE_FIXED = "Fixed Number of Runs"
+TRAINING_MODES = (TRAINING_MODE_UNTIL_EMPTY, TRAINING_MODE_FIXED)
+TRAINING_CLAIM_MULTIPLIERS = ("Auto", "1x", "2x")
+TRAINING_RUNS_DEFAULT = 3
+TRAINING_RUNS_MIN = 1
+TRAINING_RUNS_MAX = 99
+TRAINING_COMBAT_TIMEOUT_DEFAULT = 300.0
+TRAINING_COMBAT_TIMEOUT_MIN = 30
+TRAINING_COMBAT_TIMEOUT_MAX = 900
+TRAINING_DEFAULTS = {
+    "Training Mode": TRAINING_MODE_UNTIL_EMPTY,
+    "Training Runs": TRAINING_RUNS_DEFAULT,
+    "Training Claim Multiplier": "Auto",
+    "Training Combat Timeout (s)": TRAINING_COMBAT_TIMEOUT_DEFAULT,
+}
+
 # Only categories whose dungeons can reuse the ordinary detail -> combat ->
 # receipt flow are selectable.  ``重案回顾`` is excluded as a whole.
 SUPPORTED_CATEGORIES = tuple(

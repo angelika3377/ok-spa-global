@@ -27,20 +27,24 @@ END_OBSERVATION_TEMPLATE = "结束观察"
 # 「线索已集齐」也可能同时显示「继续观察」和「结束观察」两个按钮，右侧按钮较窄、位置偏右。
 END_OBSERVATION_TWO_BUTTON_TEMPLATE = "结束观察双按钮"
 END_OBSERVATION_TEMPLATES = (END_OBSERVATION_TEMPLATE, END_OBSERVATION_TWO_BUTTON_TEMPLATE)
+# 月卡等界面的金色「续订」按钮与结束观察按钮外形相近，只匹配整按钮轮廓会在月卡界面误触发。
+# 整按钮命中后再在按钮区域内匹配一次「结束观察」文字，确认确实是要点的按钮。
+END_OBSERVATION_TEXT_TEMPLATE = "结束观察文字"
+# 即使把 Match Threshold 调得很低，文字确认也不能低于该值，否则月卡界面的误命中仍可能通过。
+END_OBSERVATION_TEXT_MIN_THRESHOLD = 0.6
 # 只在右下角查找结束按钮：避免其它界面上的同名文字或相似按钮误触发。
 END_OBSERVATION_SEARCH_X = 0.70
 END_OBSERVATION_SEARCH_Y = 0.80
 # 点击后若界面尚未关闭，至少等待这么久再重试，避免连点。
 END_OBSERVATION_REARM_SECONDS = 5.0
-# The game draws the same button elsewhere, for example to buy in a shop, and it
-# scores as high as the English End Observation button.  Only its label tells
-# them apart, so an unknown or unreadable label is never clicked.
+# The game draws the same button elsewhere, for example to buy in a shop or to
+# save.  Only its label tells them apart, so any other or unreadable label is
+# never clicked.  The English client says "End Inspection".
 END_OBSERVATION_LABEL = re.compile(
-    r"观察|observ|\b(?:end|finish|conclude|stop|leave|exit)\b", re.IGNORECASE)
-UNSAFE_BUTTON_LABEL = re.compile(
-    r"继续|购买|支付|兑换|充值|消耗|解锁|确定|确认"
-    r"|continue|buy|purchas|pay|exchang|redeem|top.?up|spend|unlock|sell|trade|confirm",
-    re.IGNORECASE)
+    r"结束观察|\bend\s*(?:inspection|observation)\b", re.IGNORECASE)
+# The templates carry the Chinese label, so the English button scores about
+# 0.75-0.85.  The label check makes the lower score safe.
+END_OBSERVATION_THRESHOLD = 0.6
 END_OBSERVATION_OCR_THRESHOLD = 0.6
 
 # 寻找线索时右下角会显示缩放/移动镜头提示；即使界面标题没识别到，也据此确认仍在寻找线索。
@@ -200,7 +204,7 @@ class AutoCollectCluesTask(ForegroundGuard, GameTriggerTask):
 
     def _is_end_observation(self, frame, box):
         text = self._button_text(frame, box)
-        accepted = bool(END_OBSERVATION_LABEL.search(text)) and not UNSAFE_BUTTON_LABEL.search(text)
+        accepted = bool(END_OBSERVATION_LABEL.search(text))
         if not accepted:
             record_poll(
                 self, "end_button_rejected", interval=1.0,
@@ -360,20 +364,33 @@ class AutoCollectCluesTask(ForegroundGuard, GameTriggerTask):
         # 结束时界面标题会从「点击收集线索」变为「线索已集齐」，线索收集界面标记可能同时消失；
         # 因此结束观察不依赖该标记，但仍要求画面上没有可见线索，且只在右下角搜索。
         end_box = None
+        end_text_box = None
+        end_text_threshold = max(threshold, END_OBSERVATION_TEXT_MIN_THRESHOLD)
         for template in END_OBSERVATION_TEMPLATES:
-            end_box = self.find_one(
+            candidate = self.find_one(
                 template,
-                threshold=threshold,
+                threshold=min(threshold, END_OBSERVATION_THRESHOLD),
                 frame=frame,
                 x=END_OBSERVATION_SEARCH_X,
                 y=END_OBSERVATION_SEARCH_Y,
                 to_x=1,
                 to_y=1,
             )
-            if end_box and not self._is_end_observation(frame, end_box):
-                end_box = None
-            if end_box:
-                break
+            if not candidate:
+                continue
+            # 整按钮外观可能被「续订」等金色按钮命中；只接受按钮内确实有「结束观察」文字的命中。
+            # The text template is Chinese; the English label is read with OCR.
+            text_box = self.find_one(
+                END_OBSERVATION_TEXT_TEMPLATE,
+                threshold=end_text_threshold,
+                frame=frame,
+                box=candidate,
+            )
+            if not text_box and not self._is_end_observation(frame, candidate):
+                continue
+            end_box = candidate
+            end_text_box = text_box
+            break
         if not end_box:
             if searching_interface:
                 # 标题或右下提示确认还在寻找线索，但没有可见线索，也未出现结束按钮：按住 S 转动镜头继续找。
@@ -404,10 +421,12 @@ class AutoCollectCluesTask(ForegroundGuard, GameTriggerTask):
             self, "end_observation_ready",
             interface_box=describe_box(interface_box) if interface_box else None,
             box=describe_box(end_box),
+            text_box=describe_box(end_text_box) if end_text_box else None,
         )
         logger.info(
             f"Clue collection finished; End Observation button detected "
-            f"(confidence {end_box.confidence:.2f})."
+            f"(confidence {end_box.confidence:.2f}, confirmed by "
+            f"{'text template' if end_text_box else 'OCR label'})."
         )
         if not self._is_foreground():  # 匹配期间切到其他窗口则丢弃结果。
             record_poll(

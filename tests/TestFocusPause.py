@@ -255,6 +255,52 @@ class PauseControllerTests(unittest.TestCase):
         self.assertTrue(executor.paused)
         self.assertTrue(controller.auto_paused)
 
+    def test_manual_task_pause_after_focus_pause_is_not_auto_resumed(self):
+        executor, controller, state = self.make_controller(focus=False)
+        self.assertTrue(controller.tick())
+        self.assertTrue(controller.auto_paused)
+        task = executor.current_task
+
+        # The user presses the task's own pause button while focus is away.
+        task.paused = True
+        state["focus"] = True
+        self.assertFalse(controller.tick())
+        self.assertFalse(controller.auto_paused)
+        self.assertTrue(executor.paused)
+        self.assertTrue(controller.clock.paused)
+        for _ in range(3):
+            executor.time.value += 10.0
+            self.assertFalse(controller.tick())
+        self.assertTrue(task.paused)
+        self.assertEqual(executor.start_calls, [])
+        self.assertEqual(controller.clock.now(), 100.0)
+
+        # A later manual resume works normally; focus return never re-paused it.
+        task.paused = False
+        executor.paused = False
+        self.assertFalse(controller.tick())
+        self.assertFalse(controller.clock.paused)
+        self.assertFalse(executor.paused)
+        self.assertEqual(executor.start_calls, [])
+
+    def test_stopped_task_is_never_restarted_when_focus_returns(self):
+        executor, controller, state = self.make_controller(focus=False)
+        self.assertTrue(controller.tick())
+        task = executor.current_task
+        # Task.disable() clears the executor's current task and task.unpause()
+        # unpauses the executor; the old worker may still be unwinding.
+        task.enabled = False
+        executor.current_task = None
+        executor.paused = False
+        state["focus"] = True
+        self.assertFalse(controller.tick())
+        self.assertFalse(controller.auto_paused)
+        self.assertEqual(executor.start_calls, [])
+        for _ in range(3):
+            self.assertFalse(controller.tick())
+        self.assertEqual(executor.start_calls, [])
+        self.assertEqual(executor.pause_calls, [True])
+
     def test_no_pause_when_starting_exclusive_debug_stopping_idle_or_unknown(self):
         cases = (
             ("starting", lambda ex, ctl: setattr(ctl.start_controller, "starting", True)),

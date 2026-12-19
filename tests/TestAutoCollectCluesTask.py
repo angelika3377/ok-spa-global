@@ -19,6 +19,9 @@ from src.tasks.AutoCollectCluesTask import (
     END_OBSERVATION_SEARCH_Y,
     END_OBSERVATION_TEMPLATE,
     END_OBSERVATION_TEMPLATES,
+    END_OBSERVATION_TEXT_MIN_THRESHOLD,
+    END_OBSERVATION_TEXT_TEMPLATE,
+    END_OBSERVATION_THRESHOLD,
     END_OBSERVATION_TWO_BUTTON_TEMPLATE,
     SAME_CLUE_REARM_SECONDS,
     SEARCH_MOVE_HOLD_SECONDS,
@@ -103,6 +106,7 @@ class TestAutoCollectCluesTask(unittest.TestCase):
         task._test_search_prompt_box = None
         task._test_end_box = None
         task._test_two_button_end_box = None
+        task._test_end_text_box = Mock(confidence=0.99)
         task.find_one = Mock(
             side_effect=lambda name, **kwargs: (
                 task._test_interface_box
@@ -113,6 +117,8 @@ class TestAutoCollectCluesTask(unittest.TestCase):
                 if name == END_OBSERVATION_TEMPLATE
                 else task._test_two_button_end_box
                 if name == END_OBSERVATION_TWO_BUTTON_TEMPLATE
+                else task._test_end_text_box
+                if name == END_OBSERVATION_TEXT_TEMPLATE
                 else None
             )
         )
@@ -122,7 +128,9 @@ class TestAutoCollectCluesTask(unittest.TestCase):
 
     def test_same_looking_button_is_clicked_only_with_an_end_label(self):
         labels = {
-            "End Observation": True, "EndObservation": True, "结束观察": True, "Finish": True,
+            "End Observation": True, "EndObservation": True, "结束观察": True,
+            "End Inspection": True, "EndInspection": True, "Finish": False, "Save": False,
+            "End": False, "Continue": False, "Spend Inspection": False,
             "Buy": False, "Purchase": False, "Exchange": False, "购买": False, "Confirm": False,
             "Continue Observation": False, "继续观察": False, "Sender": False, "Recommend": False,
             "": False, "1,200": False,
@@ -137,6 +145,8 @@ class TestAutoCollectCluesTask(unittest.TestCase):
                         task._test_end_box = button
                     else:
                         task._test_two_button_end_box = button
+                    # No Chinese text on the button, so only the label decides.
+                    task._test_end_text_box = None
                     task._button_text.return_value = label
                     self.assertEqual(bool(task.run()), clicked)
                     self.assertEqual(task.click_box.called, clicked)
@@ -181,7 +191,7 @@ class TestAutoCollectCluesTask(unittest.TestCase):
         return [
             call(
                 template,
-                threshold=threshold,
+                threshold=END_OBSERVATION_THRESHOLD,
                 frame=frame,
                 x=END_OBSERVATION_SEARCH_X,
                 y=END_OBSERVATION_SEARCH_Y,
@@ -200,6 +210,14 @@ class TestAutoCollectCluesTask(unittest.TestCase):
             y=SEARCH_PROMPT_SEARCH_Y,
             to_x=1,
             to_y=1,
+        )
+
+    def end_observation_text_call(self, frame, box, threshold=0.8):
+        return call(
+            END_OBSERVATION_TEXT_TEMPLATE,
+            threshold=max(threshold, END_OBSERVATION_TEXT_MIN_THRESHOLD),
+            frame=frame,
+            box=box,
         )
 
     def test_registered_as_default_enabled_top_level_trigger(self):
@@ -609,6 +627,86 @@ class TestAutoCollectCluesTask(unittest.TestCase):
         self.assertEqual(task._last_end_click_at, 100.0)
         self.assertEqual(task.info_set.call_args.args, ("Last Match", "0.99"))
 
+    def test_text_confirmation_rejects_button_shaped_false_positive(self):
+        # 月卡界面的「续订」按钮会命中整按钮模板（模板 23 实测 0.834），但按钮内没有「结束观察」文字。
+        task = self.make_task()
+        frame = task.executor.frame
+        task._test_interface_box = None
+        false_button = Box(1551, 902, 321, 59, 0.834, END_OBSERVATION_TEMPLATE)
+        task._test_end_box = false_button
+        task._test_end_text_box = None
+        task._button_text.return_value = "续订"
+        with patch("src.tasks.AutoCollectCluesTask.time.monotonic", return_value=100.0):
+            self.assertFalse(task.run())
+
+        # 整按钮命中后必须用按钮框作为搜索区域做文字确认；文字不匹配时不能点击。
+        self.assertEqual(
+            self.find_one_calls(task, END_OBSERVATION_TEXT_TEMPLATE),
+            [self.end_observation_text_call(frame, false_button)],
+        )
+        # 单个模板候选被文字确认否决后，仍会继续尝试双按钮模板，但同样不会点击。
+        self.assertEqual(
+            self.find_one_calls(task, END_OBSERVATION_TWO_BUTTON_TEMPLATE),
+            [self.end_observation_calls(frame)[1]],
+        )
+        task.click_box.assert_not_called()
+        task.send_key.assert_not_called()
+        task.log_info.assert_not_called()
+        task.info_set.assert_not_called()
+        self.assertEqual(task._last_click_at, 0.0)
+        self.assertIsNone(task._last_end_click_at)
+
+    def test_text_confirmation_has_minimum_threshold_even_when_match_threshold_is_lowered(self):
+        task = self.make_task()
+        task.config["Match Threshold"] = 0.3
+        frame = task.executor.frame
+        task._test_interface_box = None
+        end_box = Box(1412, 959, 321, 59, 0.96, END_OBSERVATION_TEMPLATE)
+        task._test_end_box = end_box
+        with patch("src.tasks.AutoCollectCluesTask.time.monotonic", return_value=100.0):
+            self.assertTrue(task.run())
+
+        # 用户降低整按钮阈值时，文字确认仍不得低于保底阈值，避免月卡界面的低分文字误命中。
+        self.assertEqual(
+            self.find_one_calls(task, END_OBSERVATION_TEXT_TEMPLATE),
+            [self.end_observation_text_call(frame, end_box, threshold=0.3)],
+        )
+        text_call = self.find_one_calls(task, END_OBSERVATION_TEXT_TEMPLATE)[0]
+        self.assertEqual(text_call.kwargs["threshold"], END_OBSERVATION_TEXT_MIN_THRESHOLD)
+        task.click_box.assert_called_once_with(end_box, after_sleep=0.1)
+
+    def test_single_button_candidate_without_text_falls_through_to_confirmed_two_button_template(self):
+        task = self.make_task()
+        task._button_text.return_value = ""
+        frame = task.executor.frame
+        task._test_interface_box = None
+        rejected = Box(1310, 959, 321, 59, 0.9, END_OBSERVATION_TEMPLATE)
+        right_button = Box(1578, 959, 298, 59, 0.99, END_OBSERVATION_TWO_BUTTON_TEMPLATE)
+        confirmed_text = Box(1678, 973, 97, 31, 0.95, END_OBSERVATION_TEXT_TEMPLATE)
+        task.find_one = Mock(
+            side_effect=lambda name, **kwargs: {
+                CLUE_INTERFACE_TEMPLATE: None,
+                SEARCH_PROMPT_TEMPLATE: None,
+                END_OBSERVATION_TEMPLATE: rejected,
+                END_OBSERVATION_TWO_BUTTON_TEMPLATE: right_button,
+                END_OBSERVATION_TEXT_TEMPLATE: (
+                    confirmed_text if kwargs.get("box") is right_button else None
+                ),
+            }.get(name)
+        )
+        with patch("src.tasks.AutoCollectCluesTask.time.monotonic", return_value=100.0):
+            self.assertTrue(task.run())
+
+        self.assertEqual(
+            self.find_one_calls(task, END_OBSERVATION_TEXT_TEMPLATE),
+            [
+                self.end_observation_text_call(frame, rejected),
+                self.end_observation_text_call(frame, right_button),
+            ],
+        )
+        task.click_box.assert_called_once_with(right_button, after_sleep=0.1)
+        self.assertEqual(task._last_end_click_at, 100.0)
+
     def test_end_observation_retries_after_rearm_but_never_rapid_clicks(self):
         task = self.make_task()
         task._test_interface_box = None
@@ -688,6 +786,17 @@ class TestAutoCollectCluesTask(unittest.TestCase):
             template_folder=str(root / matching["template_folder"]),
         )
         return root, feature_set
+
+    def bind_real_find_one(self, task, feature_set):
+        def find_one(name, **kwargs):
+            frame = kwargs.pop("frame")
+            threshold = kwargs.pop("threshold")
+            boxes = feature_set.find_feature(
+                frame, name, threshold=threshold, limit=1, **kwargs
+            )
+            return max(boxes, key=lambda box: box.confidence) if boxes else None
+
+        task.find_one = Mock(side_effect=find_one)
 
     def all_clue_hits(self, feature_set, frame, threshold):
         hits = []
@@ -973,6 +1082,156 @@ class TestAutoCollectCluesTask(unittest.TestCase):
             self.assertEqual(
                 boxes, [], f"{filename} unexpectedly matched End Observation"
             )
+
+    def test_exported_end_observation_text_template_confirms_buttons_and_rejects_monthly_card(self):
+        root, feature_set = self.make_feature_set()
+        complete = cv2.imread(
+            str(root / "tests" / "images" / self.CLUE_COMPLETE_IMAGE)
+        )
+        self.assertIsNotNone(complete)
+        monthly = cv2.imread(
+            str(root / "tests" / "images" / "monthly_card_shop_16x9.png")
+        )
+        self.assertIsNotNone(monthly)
+        self.assertEqual(monthly.shape[:2], (1080, 1920))
+
+        resolutions = (
+            (1280, 720),
+            (1600, 900),
+            (1920, 1080),
+            (2304, 1296),
+            (2560, 1440),
+        )
+        for width, height in resolutions:
+            label = f"{width}x{height}"
+            complete_frame = (
+                complete
+                if (width, height) == (1920, 1080)
+                else cv2.resize(complete, (width, height), interpolation=cv2.INTER_AREA)
+            )
+            buttons = feature_set.find_feature(
+                complete_frame, END_OBSERVATION_TEMPLATE, threshold=0.8,
+                x=END_OBSERVATION_SEARCH_X, y=END_OBSERVATION_SEARCH_Y,
+                to_x=1, to_y=1, limit=1,
+            )
+            self.assertEqual(len(buttons), 1, label)
+            button = buttons[0]
+            texts = feature_set.find_feature(
+                complete_frame, END_OBSERVATION_TEXT_TEMPLATE, threshold=0.8,
+                box=button, limit=1,
+            )
+            self.assertEqual(len(texts), 1, label)
+            text = texts[0]
+            self.assertGreater(text.confidence, 0.85, label)
+            self.assertTrue(
+                button.x <= text.x
+                and button.y <= text.y
+                and text.x + text.width <= button.x + button.width
+                and text.y + text.height <= button.y + button.height,
+                f"{label}: text box {text} is outside button box {button}",
+            )
+
+            # 月卡界面的「续订」按钮会命中整按钮模板，但按钮内没有「结束观察」文字。
+            monthly_frame = (
+                monthly
+                if (width, height) == (1920, 1080)
+                else cv2.resize(monthly, (width, height), interpolation=cv2.INTER_AREA)
+            )
+            false_buttons = feature_set.find_feature(
+                monthly_frame, END_OBSERVATION_TEMPLATE, threshold=0.8,
+                x=END_OBSERVATION_SEARCH_X, y=END_OBSERVATION_SEARCH_Y,
+                to_x=1, to_y=1, limit=1,
+            )
+            self.assertEqual(len(false_buttons), 1, label)
+            self.assertGreater(false_buttons[0].confidence, 0.8, label)
+            self.assertEqual(
+                feature_set.find_feature(
+                    monthly_frame, END_OBSERVATION_TEXT_TEMPLATE,
+                    threshold=END_OBSERVATION_TEXT_MIN_THRESHOLD,
+                    box=false_buttons[0], limit=1,
+                ),
+                [],
+                f"{label}: monthly card unexpectedly matched End Observation text",
+            )
+            self.assertEqual(
+                feature_set.find_feature(
+                    monthly_frame, END_OBSERVATION_TWO_BUTTON_TEMPLATE, threshold=0.8,
+                    x=END_OBSERVATION_SEARCH_X, y=END_OBSERVATION_SEARCH_Y,
+                    to_x=1, to_y=1, limit=1,
+                ),
+                [],
+                f"{label}: monthly card unexpectedly matched two-button End Observation",
+            )
+
+        # 本地双按钮素材可用时，同一文字模板也要能确认右侧的「结束观察」按钮。
+        double = cv2.imread(str(root / "ok_templates" / "4.png"))
+        if double is not None:
+            for width, height in resolutions:
+                label = f"two-button {width}x{height}"
+                frame = (
+                    double
+                    if (width, height) == (1920, 1080)
+                    else cv2.resize(double, (width, height), interpolation=cv2.INTER_AREA)
+                )
+                buttons = feature_set.find_feature(
+                    frame, END_OBSERVATION_TWO_BUTTON_TEMPLATE, threshold=0.8,
+                    x=END_OBSERVATION_SEARCH_X, y=END_OBSERVATION_SEARCH_Y,
+                    to_x=1, to_y=1, limit=1,
+                )
+                self.assertEqual(len(buttons), 1, label)
+                texts = feature_set.find_feature(
+                    frame, END_OBSERVATION_TEXT_TEMPLATE, threshold=0.8,
+                    box=buttons[0], limit=1,
+                )
+                self.assertEqual(len(texts), 1, label)
+                self.assertGreater(texts[0].confidence, 0.85, label)
+
+    def test_monthly_card_shop_does_not_trigger_end_observation_with_real_templates(self):
+        root, feature_set = self.make_feature_set()
+        frame = cv2.imread(
+            str(root / "tests" / "images" / "monthly_card_shop_16x9.png")
+        )
+        self.assertIsNotNone(frame)
+        task = self.make_task()
+        task.executor.frame = frame
+        self.bind_real_find_one(task, feature_set)
+        task._button_text.return_value = "续订"
+
+        with patch("src.tasks.AutoCollectCluesTask.time.monotonic", return_value=100.0):
+            self.assertFalse(task.run())
+
+        # 整按钮模板确实在月卡界面命中，但按钮内没有「结束观察」文字，因此不会点击。
+        self.assertEqual(len(self.find_one_calls(task, END_OBSERVATION_TEMPLATE)), 1)
+        self.assertEqual(len(self.find_one_calls(task, END_OBSERVATION_TEXT_TEMPLATE)), 2)
+        task.find_feature.assert_not_called()
+        task.click_box.assert_not_called()
+        task.send_key.assert_not_called()
+        task.log_info.assert_not_called()
+        self.assertEqual(task._last_click_at, 0.0)
+        self.assertIsNone(task._last_end_click_at)
+
+    def test_completion_screen_clicks_end_observation_after_text_confirmation_with_real_templates(self):
+        root, feature_set = self.make_feature_set()
+        frame = cv2.imread(
+            str(root / "tests" / "images" / self.CLUE_COMPLETE_IMAGE)
+        )
+        self.assertIsNotNone(frame)
+        task = self.make_task()
+        task.executor.frame = frame
+        self.bind_real_find_one(task, feature_set)
+
+        with patch("src.tasks.AutoCollectCluesTask.time.monotonic", return_value=100.0):
+            self.assertTrue(task.run())
+
+        task.click_box.assert_called_once()
+        clicked = task.click_box.call_args.args[0]
+        self.assertEqual(
+            (clicked.x, clicked.y, clicked.width, clicked.height),
+            self.END_OBSERVATION_GEOMETRY,
+        )
+        self.assertEqual(task.click_box.call_args.kwargs, {"after_sleep": 0.1})
+        self.assertEqual(len(self.find_one_calls(task, END_OBSERVATION_TEXT_TEMPLATE)), 1)
+        self.assertEqual(task._last_end_click_at, 100.0)
 
     def test_exported_two_button_end_observation_template_matches_only_the_right_button(self):
         root, feature_set = self.make_feature_set()

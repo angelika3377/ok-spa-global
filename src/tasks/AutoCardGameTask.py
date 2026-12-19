@@ -10,6 +10,7 @@ from src.diagnostic_log import record_diagnostic
 from src.tasks.MyBaseTask import MyBaseTask
 from src.task_icons import task_icon
 from src.tasks.foreground import ForegroundGuard
+from src.task_control import is_task_cancel
 
 logger = Logger.get_logger(__name__)
 
@@ -78,6 +79,8 @@ class AutoCardGameTask(ForegroundGuard, MyBaseTask):
             )
             return False
         except Exception as exc:
+            if is_task_cancel(exc):
+                raise
             logger.exception(exc)
             message = (
                 f"Card Game stopped after an unexpected {type(exc).__name__}; "

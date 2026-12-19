@@ -10,10 +10,10 @@ import unittest
 from unittest.mock import Mock, patch
 
 from src.daily_plan import (
-    DAILY_STEPS, DEFAULT_PLAN_ORDER, LEGACY_MASTER_KEY, ORDER_KEY,
-    STEP_CONFIG_KEYS, VERSION_KEY, PLAN_VERSION, DailyStep, enabled_steps,
+    DAILY_GROUPS, DAILY_STEPS, DEFAULT_PLAN_ORDER, GROUP_BY_ID, LEGACY_MASTER_KEY, ORDER_KEY,
+    STEP_BY_ID, STEP_CONFIG_KEYS, VERSION_KEY, PLAN_VERSION, DailyStep, enabled_steps,
     execution_groups, migrate_plan, normalize_order, place_step, shift_step,
-    validate_order,
+    step_text, validate_order,
 )
 from src.daily_rewards import DailyRewardsRunner, RewardsReport
 
@@ -22,6 +22,38 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class TestDailyPlanModel(unittest.TestCase):
+    def test_step_and_group_metadata_cover_every_step_once(self):
+        self.assertEqual(len(DAILY_STEPS), len({step.id for step in DAILY_STEPS}))
+        self.assertEqual({step.id for step in DAILY_STEPS}, set(STEP_BY_ID))
+        self.assertEqual({step.group for step in DAILY_STEPS}, set(GROUP_BY_ID))
+        self.assertEqual(len(DAILY_GROUPS), len(GROUP_BY_ID))
+        for step in DAILY_STEPS:
+            self.assertEqual(
+                step_text(step.id),
+                (step.title_zh, step.help_zh, step.title_en, step.help_en),
+            )
+            self.assertTrue(all((step.title_zh, step.help_zh, step.title_en, step.help_en)))
+            self.assertIn(step.group, GROUP_BY_ID)
+
+    def test_training_defaults_have_one_runtime_source(self):
+        from src import training_options
+        from src.daily_tasks_page import _default_display_config
+        from src.tasks.AutoDailyTask import AutoDailyTask
+
+        task = AutoDailyTask(Mock(), None)
+        display = _default_display_config()
+        for key, value in training_options.TRAINING_DEFAULTS.items():
+            self.assertEqual(task.default_config[key], value)
+            self.assertEqual(display[key], value)
+        self.assertEqual(
+            tuple(task.config_type["Training Mode"]["options"]),
+            training_options.TRAINING_MODES,
+        )
+        self.assertEqual(
+            tuple(task.config_type["Training Claim Multiplier"]["options"]),
+            training_options.TRAINING_CLAIM_MULTIPLIERS,
+        )
+
     def test_order_must_list_every_known_step_exactly_once(self):
         self.assertIsNone(validate_order(list(DEFAULT_PLAN_ORDER)))
         self.assertIsNotNone(validate_order("roam,pass,plan"))
@@ -811,19 +843,24 @@ class TestDailyTasksPage(unittest.TestCase):
                     combo.setCurrentIndex(index)
                     app.processEvents()
 
-                page._plan.select_step('training')
-                app.processEvents()
                 panel = page.training_panel
-                assert panel.isVisible() and page.read_only_checkbox.isVisible()
+                page._plan.select_step('mail')
+                app.processEvents()
+                assert not panel.isVisible()
                 assert panel.category_combo.currentText() == training_options.NOT_SELECTED
                 assert panel.dungeon_combo.currentText() == training_options.CHOOSE
                 assert not panel.dungeon_combo.isEnabled()
                 assert panel.mode_combo.currentData() == 'Until Stamina Runs Out'
                 assert panel.multiplier_combo.currentData() == 'Auto'
                 assert not panel.runs_input.isVisible()
+                # Enabling training reveals its own settings automatically;
+                # the switch alone does not guess a dungeon for the user.
                 page._plan.rows['training'].switch.click()
                 app.processEvents()
                 assert task.config['Run Auto Training'] is True
+                assert page._plan.selected_step_id == 'training'
+                assert panel.isVisible() and page.read_only_checkbox.isVisible()
+                assert page.detail_title.text() == page._plan.rows['training'].title
                 assert not page.run_button.isEnabled()
                 assert '已启用自动历练，但还没选好副本' in page.run_button.toolTip()
 
@@ -1058,6 +1095,100 @@ class TestDailyTasksPage(unittest.TestCase):
             '''
         out = self._run_script(script)
         self.assertIn("HIDDEN_DAILY_PAGE_RUN_OK", out)
+
+    def test_idle_refresh_skips_unchanged_widgets_and_training_combo_rebuilds(self):
+        script = r'''
+            from types import SimpleNamespace
+            from unittest.mock import Mock
+            from PySide6.QtWidgets import QApplication
+            from ok import og
+            from ok.ui.qt.common.config import Language, cfg
+            from ok.task.TaskExecutor import TaskExecutor
+
+            app = QApplication.instance() or QApplication([])
+            cfg.language = Language.CHINESE_SIMPLIFIED
+            from src import training_options
+            from src.daily_tasks_page import DailyTasksPage
+            from src.tasks.AutoDailyTask import AutoDailyTask
+
+            task = AutoDailyTask(Mock(), None)
+            task.config = dict(task.default_config)
+            task.first_run_alert = None
+            category = training_options.SUPPORTED_CATEGORIES[0]
+            dungeon = training_options.dungeons_in(category)[0]
+            task.config[training_options.TRAINING_DUNGEON_CATEGORY] = category
+            task.config[category] = dungeon
+            task.config['Run Auto Training'] = True
+
+            executor = TaskExecutor.__new__(TaskExecutor)
+            executor.onetime_tasks = [task]
+            executor.trigger_tasks = []
+            executor._exclusive_owner = None
+            previous_executor, previous_app = og.executor, getattr(og, 'app', None)
+            og.executor = executor
+            og.app = SimpleNamespace(start_controller=SimpleNamespace(start=lambda task: None))
+            page = DailyTasksPage()
+            page.resize(1000, 850)
+            page.show()
+            try:
+                app.processEvents()
+                panel = page.training_panel
+                assert task.config['Training Runs'] != 4
+                # Patch the real widget methods so the assertions cover what
+                # Qt would have been asked to repaint, not an internal cache.
+                clear_mock = Mock(wraps=panel.dungeon_combo.clear)
+                add_mock = Mock(wraps=panel.dungeon_combo.addItem)
+                reload_mock = Mock(wraps=panel.reload)
+                text_mock = Mock(wraps=page.run_button.setText)
+                enable_mock = Mock(wraps=page.run_button.setEnabled)
+                panel.dungeon_combo.clear = clear_mock
+                panel.dungeon_combo.addItem = add_mock
+                panel.reload = reload_mock
+                page.run_button.setText = text_mock
+                page.run_button.setEnabled = enable_mock
+
+                # The page timer and task events both land in _refresh(). An
+                # idle refresh must not repaint widgets or reload the form.
+                page._refresh()
+                page._refresh()
+                assert reload_mock.call_count == 0
+                assert clear_mock.call_count == 0
+                assert add_mock.call_count == 0
+                assert text_mock.call_count == 0
+                assert enable_mock.call_count == 0
+
+                # Editing a training field still commits and reloads the form,
+                # but the unchanged dungeon list is not cleared/rebuilt.
+                panel.runs_input.setValue(4)
+                app.processEvents()
+                assert task.config['Training Runs'] == 4
+                assert reload_mock.call_count == 1
+                assert clear_mock.call_count == 0
+                assert add_mock.call_count == 0
+
+                page._refresh()
+                assert reload_mock.call_count == 1
+                assert clear_mock.call_count == 0
+
+                # A real category change does change the dungeon list, so that
+                # one path must still rebuild the combo.
+                new_category = training_options.SUPPORTED_CATEGORIES[1]
+                index = panel.category_combo.findText(new_category)
+                assert index >= 0
+                panel.category_combo.setCurrentIndex(index)
+                app.processEvents()
+                assert task.config[training_options.TRAINING_DUNGEON_CATEGORY] == new_category
+                assert clear_mock.call_count == 1
+                assert add_mock.call_count > 1
+                print('DAILY_PAGE_DIFF_REFRESH_OK')
+            finally:
+                page.dispose()
+                page.close()
+                og.executor, og.app = previous_executor, previous_app
+                app.processEvents()
+            '''
+        out = self._run_script(script)
+        self.assertIn("DAILY_PAGE_DIFF_REFRESH_OK", out)
 
 
 if __name__ == "__main__":

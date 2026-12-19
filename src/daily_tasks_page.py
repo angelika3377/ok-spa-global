@@ -32,17 +32,36 @@ from src.ui_polish import _confirm_dialog, config_has_changes
 _PLAN_KEYS = (*STEP_CONFIG_KEYS, ORDER_KEY)
 
 
+def _sync_enabled(widget, enabled: bool) -> None:
+    enabled = bool(enabled)
+    if widget.isEnabled() != enabled:
+        widget.setEnabled(enabled)
+
+
+def _sync_visible(widget, visible: bool) -> None:
+    visible = bool(visible)
+    if widget.isHidden() == visible:
+        widget.setVisible(visible)
+
+
+def _sync_text(widget, text: str) -> None:
+    if widget.text() != text:
+        widget.setText(text)
+
+
+def _sync_tooltip(widget, text: str) -> None:
+    if widget.toolTip() != text:
+        widget.setToolTip(text)
+
+
 def _default_display_config() -> dict:
     config = {step.config_key: step.default_enabled for step in DAILY_STEPS}
     config.update({
         ORDER_KEY: list(DEFAULT_PLAN_ORDER),
         VERSION_KEY: PLAN_VERSION,
         training_options.TRAINING_DUNGEON_CATEGORY: training_options.NOT_SELECTED,
-        "Training Mode": "Until Stamina Runs Out",
-        "Training Runs": 3,
-        "Training Claim Multiplier": "Auto",
-        "Training Combat Timeout (s)": 300.0,
     })
+    config.update(training_options.TRAINING_DEFAULTS)
     for category in training_options.SUPPORTED_CATEGORIES:
         config[category] = training_options.CHOOSE
     return config
@@ -354,39 +373,43 @@ class DailyTasksPage(CustomTab):
         plan.set_editing_enabled(editing, lock_reason)
         self.training_panel.set_editing_enabled(editing, lock_reason)
         self.vitality_panel.set_editing_enabled(editing, lock_reason)
-        self._syncing_read_only = True
-        try:
-            blocker = QSignalBlocker(self.read_only_checkbox)
-            self.read_only_checkbox.setChecked(
-                bool(plan.config.get("Read Only (No Claim)", True)),
-            )
-            del blocker
-        finally:
-            self._syncing_read_only = False
-        self.read_only_checkbox.setEnabled(editing)
-        self.read_only_checkbox.setToolTip(
+        read_only = bool(plan.config.get("Read Only (No Claim)", True))
+        if self.read_only_checkbox.isChecked() != read_only:
+            self._syncing_read_only = True
+            try:
+                blocker = QSignalBlocker(self.read_only_checkbox)
+                self.read_only_checkbox.setChecked(read_only)
+                del blocker
+            finally:
+                self._syncing_read_only = False
+        _sync_enabled(self.read_only_checkbox, editing)
+        _sync_tooltip(
+            self.read_only_checkbox,
             lock_reason if not editing else _tr(
                 "开启时只核对城市地产，不领取奖励也不执行自动历练。",
                 "When checked, only City Estate is checked; no rewards are claimed and Auto Training is skipped.",
-            )
+            ),
         )
 
         enabled_count = len(self._effective_steps())
-        self._syncing_select_all = True
-        try:
-            blocker = QSignalBlocker(self.select_all_checkbox)
-            if enabled_count == len(DAILY_STEPS):
-                self.select_all_checkbox.setCheckState(Qt.CheckState.Checked)
-            elif enabled_count == 0:
-                self.select_all_checkbox.setCheckState(Qt.CheckState.Unchecked)
-            else:
-                self.select_all_checkbox.setCheckState(Qt.CheckState.PartiallyChecked)
-            del blocker
-        finally:
-            self._syncing_select_all = False
-        self.select_all_checkbox.setEnabled(editing)
+        if enabled_count == len(DAILY_STEPS):
+            select_all_state = Qt.CheckState.Checked
+        elif enabled_count == 0:
+            select_all_state = Qt.CheckState.Unchecked
+        else:
+            select_all_state = Qt.CheckState.PartiallyChecked
+        if self.select_all_checkbox.checkState() != select_all_state:
+            self._syncing_select_all = True
+            try:
+                blocker = QSignalBlocker(self.select_all_checkbox)
+                self.select_all_checkbox.setCheckState(select_all_state)
+                del blocker
+            finally:
+                self._syncing_select_all = False
+        _sync_enabled(self.select_all_checkbox, editing)
 
-        self.reset_button.setEnabled(
+        _sync_enabled(
+            self.reset_button,
             task is not None and not busy and self._plan_is_dirty(task),
         )
 
@@ -401,10 +424,12 @@ class DailyTasksPage(CustomTab):
             ))
         )
         can_stop = task is not None and busy
-        self.run_button.setEnabled(can_run)
-        self.stop_button.setEnabled(can_stop)
-        self.run_button.setText(_tr("继续", "Resume") if paused
-                                else _tr("开始", "Start"))
+        _sync_enabled(self.run_button, can_run)
+        _sync_enabled(self.stop_button, can_stop)
+        _sync_text(
+            self.run_button,
+            _tr("继续", "Resume") if paused else _tr("开始", "Start"),
+        )
         if task is None:
             run_tip = _tr("日常任务尚未就绪。", "The daily task is not ready yet.")
         elif exclusive_owner:
@@ -439,11 +464,12 @@ class DailyTasksPage(CustomTab):
         else:
             run_tip = _tr("按当前顺序运行已启用的步骤。",
                           "Run the enabled steps in their saved order.")
-        self.run_button.setToolTip(run_tip)
-        self.stop_button.setToolTip(
+        _sync_tooltip(self.run_button, run_tip)
+        _sync_tooltip(
+            self.stop_button,
             _tr("停止当前日常任务。", "Stop the current daily task.")
             if can_stop else _tr("当前没有运行中的日常任务。",
-                                 "No daily task is running.")
+                                 "No daily task is running."),
         )
         self._refresh_detail(task)
 
@@ -462,12 +488,14 @@ class DailyTasksPage(CustomTab):
     def _refresh_detail(self, task) -> None:
         selected = self._selected_step(task)
         training = selected is not None and selected.id == "training"
-        self.training_panel.setVisible(training and self._chinese_training())
-        self.vitality_panel.setVisible(training)
-        self.overview_row.set_selected(selected is None)
+        _sync_visible(self.training_panel, training and self._chinese_training())
+        _sync_visible(self.vitality_panel, training)
+        overview_selected = selected is None
+        if bool(self.overview_row.property("selected")) != overview_selected:
+            self.overview_row.set_selected(overview_selected)
         if selected is None:
-            self.detail_title.setText(_tr("日常任务", "Daily Tasks"))
-            self.detail_description.setText(_tr(
+            _sync_text(self.detail_title, _tr("日常任务", "Daily Tasks"))
+            _sync_text(self.detail_description, _tr(
                 "按自己的顺序勾选并安排每天要执行的步骤。拖动左侧手柄调整先后，"
                 "点击一行查看说明；更改会自动保存。",
                 "Choose and arrange the steps for your daily routine. Drag the handle "
@@ -475,8 +503,8 @@ class DailyTasksPage(CustomTab):
             ))
             return
         row = self._plan.rows[selected.id]
-        self.detail_title.setText(row.title)
-        self.detail_description.setText(row.help_text)
+        _sync_text(self.detail_title, row.title)
+        _sync_text(self.detail_description, row.help_text)
 
     # -- actions -------------------------------------------------------------
     def _on_run(self) -> None:
@@ -501,7 +529,19 @@ class DailyTasksPage(CustomTab):
             self.logger.warning(f"Could not stop AutoDailyTask: {error}")
         self._refresh()
 
-    def _on_plan_changed(self, *_args) -> None:
+    def _on_plan_changed(self, key=None) -> None:
+        # Turning training on is not enough to run it: its dungeon choices must
+        # be configured.  Reveal those controls immediately instead of leaving
+        # the user with a disabled Start button and no indication of what to do.
+        # Turning it off (or changing another step) leaves the current detail
+        # selection alone.
+        if key == "Run Auto Training" and self._plan is not None:
+            config = self._plan.config
+            if config.get(key, False):
+                self._plan.select_step("training")
+            else:
+                self._refresh()
+            return
         self._refresh()
 
     def _on_training_changed(self) -> None:

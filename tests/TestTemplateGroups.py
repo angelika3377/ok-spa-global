@@ -70,6 +70,78 @@ class TestTemplateGroups(unittest.TestCase):
             self.book.assign('3.png', 'missing')
         self.assertEqual(TemplateGroupBook.for_coco(self.coco).members('B'), ['1.PNG'])
 
+    def _assert_image_index(self, book=None):
+        book = self.book if book is None else book
+        expected = {}
+        for name in book.groups():
+            for image in book.members(name):
+                expected[image.casefold()] = name
+        self.assertEqual(book._by_image, expected)
+        for key, name in expected.items():
+            self.assertEqual(book.group_of(key), name)
+
+    def test_group_of_uses_reverse_index_instead_of_scanning_every_group(self):
+        self.book.create_group('A')
+        self.book.assign('1.png', 'A')
+
+        class NoScan(dict):
+            def __iter__(self):
+                raise AssertionError('group_of scanned the group mapping')
+
+            def items(self):
+                raise AssertionError('group_of scanned the group mapping')
+
+            def values(self):
+                raise AssertionError('group_of scanned the group mapping')
+
+        self.book._groups = NoScan(self.book._groups)
+        self.assertEqual(self.book.group_of(r'C:\captures\1.PNG'), 'A')
+        self.assertIsNone(self.book.group_of('2.png'))
+
+    def test_reverse_index_stays_in_sync_across_mutations_and_reload(self):
+        self.book.create_group('A')
+        self.book.create_group('B')
+        for index in range(120):
+            self.book.assign(f'img{index}.png', 'A' if index % 2 else 'B')
+        self._assert_image_index()
+        self.assertEqual(self.book.group_of(r'Z:\captures\IMG119.PNG'), 'A')
+
+        self.book.assign('IMG118.PNG', 'A')
+        self.assertEqual(self.book.group_of('img118.png'), 'A')
+        self.assertNotIn('IMG118.PNG', self.book.members('B'))
+        self._assert_image_index()
+
+        self.book.rename_group('a', 'Renamed')
+        self.assertEqual(self.book.group_of('IMG119.PNG'), 'Renamed')
+        self._assert_image_index()
+
+        self.book.prune([f'img{index}.png' for index in range(100)])
+        self.assertIsNone(self.book.group_of('img119.png'))
+        self._assert_image_index()
+
+        self.book.delete_group('B')
+        self.assertIsNone(self.book.group_of('img0.png'))
+        self._assert_image_index()
+
+        self.book.unassign('img1.png')
+        self.assertIsNone(self.book.group_of('IMG1.PNG'))
+        self._assert_image_index()
+        self._assert_image_index(TemplateGroupBook.for_coco(self.coco))
+
+    def test_load_keeps_first_group_when_sidecar_lists_an_image_twice(self):
+        self.path.write_text(json.dumps({
+            'version': 1,
+            'groups': {
+                'First': ['1.png', '2.png'],
+                'Second': ['1.PNG', '3.png'],
+            },
+        }), encoding='utf-8')
+        loaded = TemplateGroupBook.for_coco(self.coco)
+        self.assertEqual(loaded.members('First'), ['1.png', '2.png'])
+        self.assertEqual(loaded.members('Second'), ['3.png'])
+        self.assertEqual(loaded.group_of('1.png'), 'First')
+        self._assert_image_index(loaded)
+
     def test_rename_and_delete_keep_templates_and_other_groups(self):
         self.book.create_group('Old')
         self.book.create_group('Other')

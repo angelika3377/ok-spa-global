@@ -6,9 +6,9 @@ like, and saves a privacy-masked preview plus a JSON report under ``reports/``.
 The source screenshot is never modified and never copied into the output.
 
 Mask regions are relative to the image (``0..1``) so they apply to any capture
-resolution.  ``DEFAULT_MASKS`` only covers the bottom-right UID / watermark
-strip; pass ``--mask chat`` / ``--mask minimap`` or custom relative rectangles
-when the capture shows those private areas as well.
+resolution.  ``DEFAULT_MASKS`` covers only the bottom-left UID strip and paints
+it solid black.  The offline tool also accepts custom relative rectangles for
+ad-hoc diagnostics; the app's own privacy switch only ever masks the UID.
 """
 from __future__ import annotations
 
@@ -22,13 +22,12 @@ from src.daily_rewards_reader import HEIGHT, WIDTH, RewardsReader, gray, normali
 
 # (name, x1, y1, x2, y2) with relative coordinates.
 MASK_PRESETS = {
-    "uid": (0.84, 0.95, 1.0, 1.0),        # UID / watermark, bottom-right
-    "chat": (0.0, 0.68, 0.34, 1.0),       # in-game chat box, bottom-left of the world HUD
-    "minimap": (0.0, 0.0, 0.20, 0.36),    # minimap, top-left
-    "topbar": (0.60, 0.0, 1.0, 0.07),     # currency / nickname strip, top-right
+    # UID text measured at 1920x1080: x 48..195, y 1054..1068.  The box leaves
+    # a small margin around it while excluding the Enter keycap above and the
+    # latency readout to its right.
+    "uid": (0.020, 0.969, 0.110, 0.998),
 }
 DEFAULT_MASKS = ("uid",)
-MOSAIC_BLOCK = 16
 
 PASS_TABS = ("pass_tasks", "pass_track")
 
@@ -62,30 +61,23 @@ def masks_from_args(specs, disable=False):
     return tuple(parse_region(spec) for spec in (specs or DEFAULT_MASKS))
 
 
-def mosaic(image, box, block=MOSAIC_BLOCK):
-    """Return a copy of ``image`` with the absolute pixel box mosaicked."""
-    out = image.copy()
-    height, width = out.shape[:2]
-    x1, y1, x2, y2 = (int(round(v)) for v in box)
-    x1, y1 = max(0, min(width, x1)), max(0, min(height, y1))
-    x2, y2 = max(0, min(width, x2)), max(0, min(height, y2))
-    if x2 <= x1 or y2 <= y1:
-        return out
-    region = out[y1:y2, x1:x2]
-    block = max(1, int(block))
-    small = cv2.resize(region, (max(1, (x2 - x1) // block), max(1, (y2 - y1) // block)),
-                       interpolation=cv2.INTER_AREA)
-    out[y1:y2, x1:x2] = cv2.resize(small, (x2 - x1, y2 - y1), interpolation=cv2.INTER_NEAREST)
-    return out
-
-
 def mask_private(image, regions=DEFAULT_MASKS):
-    """Return a masked copy; ``image`` itself is never modified."""
+    """Return a copy with each relative region painted solid black."""
     out = np.array(image, copy=True)
     height, width = out.shape[:2]
     for _name, x1, y1, x2, y2 in regions:
-        out = mosaic(out, (round(x1 * width), round(y1 * height),
-                           round(x2 * width), round(y2 * height)))
+        left = max(0, min(width, round(x1 * width)))
+        top = max(0, min(height, round(y1 * height)))
+        right = max(0, min(width, round(x2 * width)))
+        bottom = max(0, min(height, round(y2 * height)))
+        if right <= left or bottom <= top:
+            continue
+        region = out[top:bottom, left:right]
+        if out.ndim == 3 and out.shape[2] == 4:
+            region[..., :3] = 0
+            region[..., 3] = 255
+        else:
+            region[...] = 0
     return out
 
 

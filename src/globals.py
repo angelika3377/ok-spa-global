@@ -22,9 +22,11 @@ class Globals(QObject):
         from src.admin_mode_ui import install_admin_mode
         from src.app_icon import apply_icon
         from src.run_controls import StopHotkey
+        from src.run_state_notify import install_run_toggle_notifications
 
         apply_icon(window)
         install_admin_mode(window)
+        install_run_toggle_notifications(window)
         if not hasattr(self, 'connection_timer'):
             from ok import og
             from src.connection import ConnectionMonitor

@@ -23,8 +23,7 @@ class TestDevUpdateSource(unittest.TestCase):
         env = patch.dict(os.environ, {}, clear=False)
         env.start()
         self.addCleanup(env.stop)
-        for key in (dev.SOURCE_ENV, dev.CDK_ENV):
-            os.environ.pop(key, None)
+        os.environ.pop(dev.CDK_ENV, None)
 
     def tearDown(self):
         dev._installed = False
@@ -33,7 +32,7 @@ class TestDevUpdateSource(unittest.TestCase):
         dev._rid = ''
         dev._storage = None
 
-    def test_sources_default_to_github_and_reflect_saved_choice(self):
+    def test_sources_follow_cdk_presence_and_ignore_manual_choice(self):
         info = dev.get_update_sources()
         self.assertEqual(info, {
             'sources': ['github', 'mirrorchyan'],
@@ -43,15 +42,21 @@ class TestDevUpdateSource(unittest.TestCase):
             'mirrorchyan_rid': 'yiboTvT_ok-spa',
         })
 
-        self.assertEqual(dev.set_update_source('MirrorChyan')['selected'], 'mirrorchyan')
-        self.assertTrue(dev.get_update_sources()['chosen'])
-        self.assertEqual(self.fake_config[dev.KEY_SOURCE], 'mirrorchyan')
+        self.assertEqual(dev.set_update_source('MirrorChyan')['selected'], 'github')
+        self.assertEqual(dev.get_update_sources()['selected'], 'github')
+        self.assertFalse(dev.get_update_sources()['chosen'])
+        self.assertEqual(self.fake_config[dev.KEY_SOURCE], '')
         with self.assertRaises(ValueError):
             dev.set_update_source('http')
         self.assertEqual(dev.set_update_source('')['selected'], 'github')
+        dev.set_mirrorchyan_cdk('saved-cdk')
+        self.assertEqual(dev.get_update_sources()['selected'], 'mirrorchyan')
+        dev.set_update_source('github')
+        self.assertEqual(dev.get_update_sources()['selected'], 'mirrorchyan')
+        dev.set_mirrorchyan_cdk('')
+        self.assertEqual(dev.get_update_sources()['selected'], 'github')
 
-    def test_environment_overrides_source_and_cdk_without_logging_cdk(self):
-        os.environ[dev.SOURCE_ENV] = 'mirrorchyan'
+    def test_cdk_environment_selects_mirror_without_logging_cdk(self):
         os.environ[dev.CDK_ENV] = 'secret-cdk'
         info = dev.get_update_sources()
         self.assertEqual(info['selected'], 'mirrorchyan')
@@ -59,12 +64,17 @@ class TestDevUpdateSource(unittest.TestCase):
         self.assertNotIn('secret-cdk', repr(info))
 
         del os.environ[dev.CDK_ENV]
-        self.assertFalse(dev.get_update_sources()['has_mirrorchyan_cdk'])
+        info = dev.get_update_sources()
+        self.assertFalse(info['has_mirrorchyan_cdk'])
+        self.assertEqual(info['selected'], 'github')
         dev.set_mirrorchyan_cdk('  saved-cdk  ')
         self.assertEqual(self.fake_config[dev.KEY_CDK], 'saved-cdk')
-        self.assertTrue(dev.get_update_sources()['has_mirrorchyan_cdk'])
+        info = dev.get_update_sources()
+        self.assertTrue(info['has_mirrorchyan_cdk'])
+        self.assertEqual(info['selected'], 'mirrorchyan')
         dev.set_mirrorchyan_cdk('')
         self.assertEqual(self.fake_config[dev.KEY_CDK], '')
+        self.assertEqual(dev.get_update_sources()['selected'], 'github')
 
     def test_cdk_check_uses_windows_source_and_handles_validation_results(self):
         import pyappify
@@ -122,7 +132,7 @@ class TestDevUpdateSource(unittest.TestCase):
         self.assertEqual(entries[1]['relation'], 'older')
 
     def test_mirror_selection_routes_listing_and_failure_falls_back(self):
-        dev.set_update_source('mirrorchyan')
+        dev.set_mirrorchyan_cdk('saved-cdk')
         dev._github_version_list = Mock(return_value=['git-entry'])
         with patch.object(dev, '_mirrorchyan_version_list', return_value=['mirror-entry']) as mirror:
             self.assertEqual(dev._dev_get_version_list(number_versions=3, release_only=False, timeout=7),
@@ -137,7 +147,7 @@ class TestDevUpdateSource(unittest.TestCase):
             number_versions=3, release_only=False, timeout=7, exit_event=None,
         )
 
-        dev.set_update_source('github')
+        dev.set_mirrorchyan_cdk('')
         with patch.object(dev, '_mirrorchyan_version_list') as mirror:
             dev._dev_get_version_list()
         mirror.assert_not_called()
@@ -176,7 +186,14 @@ class TestDevUpdateSource(unittest.TestCase):
                     'GitHub', 'MirrorChyan']
                 assert card.cdk_edit.placeholderText() == 'MirrorChyan CD-KEY'
                 card.source_combo.setCurrentIndex(1)
-                assert dev.get_update_sources()['selected'] == 'mirrorchyan'
+                assert dev.get_update_sources()['selected'] == 'github'
+                dev.set_mirrorchyan_cdk('saved-cdk')
+                card.refresh()
+                assert card.selected_source() == 'mirrorchyan'
+                assert not card.source_combo.isHidden()
+                dev.set_mirrorchyan_cdk('')
+                card.refresh()
+                assert card.selected_source() == 'github'
             finally:
                 if card is not None:
                     card.deleteLater()
@@ -192,8 +209,7 @@ class TestDevUpdateSource(unittest.TestCase):
         """)
         env = os.environ.copy()
         env['QT_QPA_PLATFORM'] = 'offscreen'
-        for key in (dev.SOURCE_ENV, dev.CDK_ENV):
-            env.pop(key, None)
+        env.pop(dev.CDK_ENV, None)
         result = subprocess.run(
             [sys.executable, '-c', script], cwd=ROOT, env=env, capture_output=True,
             text=True, encoding='utf-8', errors='replace', timeout=60,

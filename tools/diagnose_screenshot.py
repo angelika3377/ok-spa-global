@@ -2,7 +2,7 @@
 
 Usage:
     python tools/diagnose_screenshot.py screenshot.png
-    python tools/diagnose_screenshot.py shot.png --mask uid --mask chat \
+    python tools/diagnose_screenshot.py shot.png --mask uid \
         --mask 0.0,0.0,0.2,0.1 --out reports/screenshot-diagnosis
 
 It never reads the game, sends input or runs OCR.  Outputs a privacy-masked
@@ -31,8 +31,8 @@ def main(argv=None):
     parser.add_argument("--out", default=os.path.join("reports", "screenshot-diagnosis"),
                         help="output root (default: reports/screenshot-diagnosis)")
     parser.add_argument("--mask", action="append", default=None, metavar="NAME|X1,Y1,X2,Y2",
-                        help="private area to mosaic in the preview: uid, chat, minimap, topbar "
-                             "or a relative rectangle. Repeatable. Default: uid")
+                        help="area to paint black in the preview: uid or a relative rectangle "
+                             "x1,y1,x2,y2. Repeatable. Default: uid")
     parser.add_argument("--no-mask", action="store_true",
                         help="do not mask the preview (only for images without private data)")
     args = parser.parse_args(argv)

@@ -13,9 +13,13 @@ from ok import Box
 
 from src.estate import (CITY, EMPTY, ESTATE, HOME, INCOME, MENU, UNKNOWN,
                         EstateReading, EstateView)
-
-REF_WIDTH = 1920
-REF_HEIGHT = 1080
+from src.frame_geometry import (
+    FrameGeometryError,
+    REF_HEIGHT,
+    REF_WIDTH,
+    client_area,
+    resize_reference,
+)
 
 INCOME_BUTTON = (317, 96, 428, 129)
 CITY_BUTTON = (318, 552, 507, 623)
@@ -24,16 +28,15 @@ ESTATE_BUTTON = (414, 556, 631, 619)
 
 def client(frame):
     """Return a 1920x1080 BGR image, or None for a non-16:9 client area."""
-    if frame is None:
+    try:
+        image = client_area(frame, inset_sides=True)
+    except FrameGeometryError:
         return None
-    # A full-desktop recording includes the 52 px title bar and 2 px frame.
-    if frame.shape[:2] == (1134, 1924):
-        frame = frame[52:1132, 2:1922]
-    height, width = frame.shape[:2]
-    if height <= 0 or abs(width / height - 16 / 9) > 0.015:
-        return None
-    return cv2.resize(frame[:, :, :3], (REF_WIDTH, REF_HEIGHT),
-                      interpolation=cv2.INTER_CUBIC)
+    return resize_reference(
+        image[:, :, :3],
+        interpolation=cv2.INTER_CUBIC,
+        always=True,
+    )
 
 
 def _unique(items):

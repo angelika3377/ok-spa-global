@@ -2,7 +2,7 @@
 
 本页面向希望运行源码、修改任务、调整模板或发布版本的贡献者。只想使用 ok-spa 请从[快速开始](getting-started.md)开始。
 
-项目使用 Python 3.12、ok-script 3（`ok-script==3.0.23`）和 PySide6 桌面界面，以 AGPL-3.0-or-later 许可开源。
+项目使用 Python 3.12、ok-script 3（`ok-script==3.0.27b7`）和 PySide6 桌面界面，以 AGPL-3.0-or-later 许可开源。
 
 ## 项目结构
 
@@ -11,12 +11,27 @@
 | `src/config.py` | 应用默认设置、任务注册和触发分支 |
 | `src/tasks/` | 一次性任务与常驻触发任务 |
 | `src/` | 视觉识别、输入、地产流程、模板分组、更新和诊断等模块 |
+| `src/run_coordinator.py` | 运行、焦点暂停与显式停止的协调入口 |
+| `src/foreground_session.py` | 咖啡工坊、红藤卡牌共用的前台会话生命周期 |
+| `src/frame_geometry.py` | 截图画面的客户区裁切、16:9 校验与参考分辨率换算 |
+| `src/compat/ok_script/` | ok-script / pyappify 兼容适配器的统一安装入口 |
 | `assets/` | 战斗、咖啡工坊、红藤卡牌、活动导航和通用模板资源 |
 | `tests/` | 离线单元测试、任务测试及 `images/`、`fixtures/` 样本 |
 | `tools/` | 检查脚本和 MCP 调试客户端 |
 | `i18n/` | `zh_CN` 与 `en_US` 的 gettext 文案 |
 | `docs/` | 中英文文档源文件，由 MkDocs 构建 |
 | `.github/workflows/` | 测试、打包、发布和可选上传流程 |
+
+## 架构边界
+
+- 运行协调：`RunCoordinator` 统一持有项目发起的焦点暂停与显式停止决策，`FocusPauseController` 只保留 Qt 定时器适配，停止热键和启动控制器通过同一协调器协作。ok-script 执行器仍是实际暂停、恢复动作的执行者；手动暂停、MCP 独占等外部状态保持权威，焦点恢复不会覆盖它们。
+- 前台会话：咖啡工坊和红藤卡牌的会话共用 `ForegroundSession` 的停止/暂停/焦点检查、抓帧、输入、计时和截图生命周期；玩法适配器只提供退出异常、帧归一化和各自的输入细节。截图画面的客户区裁切、16:9 校验和参考分辨率缩放集中在 `src/frame_geometry.py`。
+- 框架兼容：所有 ok-script / pyappify 私有接口适配由 `src/compat/ok_script/__init__.py` 的 `install()` 统一安装。`main.py` 使用 `full` 模式，`main_debug.py` 和 `web_main.py` 使用 `minimal` 模式；升级 ok-script 前先检查该入口和 `tests/TestCompatibilityFacade.py`。
+- 界面补丁自检：任务/设置界面、模板分组工具栏、更新来源按钮和 GitHub 更新地址由 `src/ui_polish.py`、`src/template_groups_ui.py`、`src/update_source_ui.py`、`src/update_mirror.py` 在运行时 monkeypatch。每个安装入口都会先经过 `src/ui_patch_guard.py`：只有已安装的 ok-script 版本等于 `SUPPORTED_OK_SCRIPT_VERSION`，且该功能依赖的上游类、方法和常量全部存在时才替换；版本不符或接口缺失会记录日志并跳过整组补丁，界面回退到 ok-script 原版，不会留下半套补丁。升级 ok-script 时先更新 `requirements.txt` / `pyproject.toml` 的固定版本，再核对 `ui_patch_guard.py` 中的版本与契约，并运行 `tests/TestUiPatchGuard.py`。
+- 流程拆分：`TrainingFlow` 对外的流程方法保持不变，内部将历练导航和战斗循环拆成可单独测试的步骤，回归用例覆盖原有分支和输入释放顺序。
+- 红藤卡牌：`CardGameRunner` 保留会话、OCR 与战役流程，并把状态持久化、商店交易、回合出牌分别委托给 `src/cardgame/store.py`、`shop.py`、`pilot.py`；原有 runner 方法名继续作为兼容入口，便于测试和渐进迁移。
+- 日常任务：`src/daily_plan.py` 统一保存步骤/执行组元数据及中英文标题、说明，`src/training_options.py` 统一保存历练默认值、选项和范围；面板只负责渲染。自定义内联双语文案的语言选择集中在 `src/ui_text.py`。日常页每秒的定时刷新和任务事件刷新只写入实际变化的控件状态；历练设置重载时，只有分类对应的副本列表变化才清空并重建下拉框，避免空闲刷新导致闪烁或打断正在操作的下拉菜单。
+- 诊断日志：`src/diagnostic_log.py` 复用单个轮转文件 handler，并在目标变更、重置和进程退出时关闭；写入失败仍不影响任务执行。
 
 ## 本地运行
 
@@ -42,9 +57,9 @@ py -3.12 -m venv .venv
 
 - 开发、截图、标定和测试以真实 **16:9** 画面为主，首选 2304×1296 采集，同时兼容 1920×1080 等常见分辨率和最低 1280×720 的客户端区域。不要把 16:10 截图拉伸后当作 16:9 样本。
 - 16:10 模板仅作历史兼容。旧的 16:10 模板在重新拍摄并标定前，按尚未适配 16:9 处理。
-- 模板页的分组用于整理同一界面的不同外观样本或不同用途的截图，例如同一线索图标的多个变体。分组保存在 `ok_templates/template_groups.json`，不会修改原始模板图片或 COCO 标注，也不代表任意新截图都能被识别。
+- 模板页的分组用于整理同一界面的不同外观样本或不同用途的截图，例如同一线索图标的多个变体。分组保存在 `ok_templates/template_groups.json`，不会修改原始模板图片或 COCO 标注，也不代表任意新截图都能被识别。`TemplateGroupBook` 维护按不区分大小写的文件名建立的反向索引，查询图片所属分组为常数时间；增删、改名、移动和清理时同步维护该索引。
 - 修改识别规则后，应分别验证正面样本、外观变体、遮挡、失焦和不匹配画面，确认不会在普通界面上误触发。
-- 固定截图模板统一走 `src/template_vision.py`：先按原模板、原阈值做普通彩色匹配，命中即原样返回；仅有未命中时才用灰度高通轮廓响应参与兜底，并只在 0.9～1.1 的轻微缩放范围内搜索。特征模板查询由 `RobustFeatureMixin` 接入，自定义预处理、掩码、内联模板和非默认匹配方法仍走 ok-script 原流程。咖啡工坊的定位复用上述灰度兜底。卡牌点数先按原二值字形做原始模板相关匹配，低分时沿用原有的二值差分稳健评分；仍低于接受阈值时，才对原始灰度字形做一次有限的亮度和轻微缩放兜底，只有高分且明显领先第二候选才采信。该兜底不修改模板，也不放宽最终置信度，偏暗、发灰或低对比的手牌仍须通过原有的 `rank_conf` / `suit_conf` 校验。`src/battle_vision.py` 已有自己的稳健匹配，不改用此流程。新增模板或识别入口时应复用这些适配器，并补充原路径命中、缩放/亮度退化命中与负例测试。
+- 固定截图模板统一走 `src/template_vision.py`：先按原模板、原阈值做普通彩色匹配，命中即原样返回；仅有未命中时才用灰度高通轮廓响应参与兜底，并只在 0.9～1.1 的轻微缩放范围内搜索。特征模板查询由 `RobustFeatureMixin` 接入，自定义预处理、掩码、内联模板和非默认匹配方法仍走 ok-script 原流程。咖啡工坊的定位复用上述灰度兜底。卡牌点数先按原二值字形做原始模板相关匹配，低分时沿用原有的二值差分稳健评分；仍低于接受阈值时，才对原始灰度字形做一次有限的亮度和轻微缩放兜底，只有高分且明显领先第二候选才采信。该兜底不修改模板，也不放宽最终置信度，偏暗、发灰或低对比的手牌仍须通过原有的 `rank_conf` / `suit_conf` 校验。卡牌花色先按原高饱和颜色投票识别；低饱和图案未达阈值时，才在固定花色区域内检查颜色差掩码的领先幅度及放宽色相后的占比，证据不足仍返回不确定。`src/battle_vision.py` 已有自己的稳健匹配，不改用此流程。新增模板或识别入口时应复用这些适配器，并补充原路径命中、缩放/亮度退化命中与负例测试。
 
 ### Windows 抓屏兼容性 {#screen-capture-compatibility}
 
@@ -66,7 +81,8 @@ ok-spa 启动时会于 ok-script 初始化前检查抓屏能力。在 Windows 10
 - 视觉和输入判断应验证画面条件、冷却、释放按键和恢复执行，不要把帧率或固定耗时写进测试假设。
 - 领取类任务共用的安全机制分为两层：`src/input_guard.py` 在每次输入前以只读方式检查任务是否已停止、游戏窗口是否有效、执行器是否暂停；当游戏实际位于前台时，还会检查用户是否正按着修饰键或鼠标键。任何一项无法确认都拒绝发送输入；`src/action_journal.py` 与 `src/action_gateway.py` 则在点击领取前把意图持久化写入守卫文件，只有画面给出预期回执后才清除，崩溃、超时或读数不确定时会保留记录并阻止下一次领取。城市地产使用 `configs/estate-guard.json`，「日常任务」页的奖励章节使用同目录下的 `configs/daily-guard.json`，自动历练的扣费与结算使用同目录下的 `configs/training-guard.json`。新增领取入口应复用这两层，而不是各自实现重试。
 - `tests/TestSyntheticWindow.py` 在离屏 Qt 画布上用代码绘制合成界面，再交给真实识别器读取，用于验证「界面渲染 → 抓图 → 识别」链路而不依赖游戏窗口；合成样本只补充真实截图，不能替代真机验证。`tests/TestInputGuard.py` 与 `tests/TestDailyClaimGuard.py` 覆盖用户按键占用、失焦、守卫文件损坏与重复运行等拒绝路径。
-- 截图隐私逻辑在 `src/screenshot_privacy.py`：默认开启的 `Mask Private Info in Screenshots` 与 `Screenshot Privacy Regions` 控制写入磁盘的截图副本和通知外发图片。它包装 `Screenshot.to_pil_image` 与 `NotificationManager._send` 并实时读取全局设置，不修改识别用的原始帧，也不处理模板采集；模板采集需要原始像素，打码会破坏模板资产，所以只能在设置说明中提醒用户不要分享未打码模板。不要把遮罩放到识别链路的帧源里，也不要把日志或报告称为已脱敏。`tools/diagnose_screenshot.py` 的独立遮罩参数也是另一条路径。`tests/TestScreenshotPrivacy.py` 覆盖默认区域、关闭与异常配置回退、原图不变、通知打码；`tests/TestWgcCompat.py` 覆盖构建号门槛、接口探测与安装。模板/截图相关测试不依赖真实游戏窗口。
+- 截图隐私逻辑在 `src/screenshot_privacy.py`：默认开启的 `Mask Private Info in Screenshots` 开关只控制一个固定区域——按 1920×1080 实机截图标定的左下角 UID 框，用黑色纯色填充，不再提供其他区域选项。它包装 `Screenshot.to_pil_image` 与 `NotificationManager._send` 并实时读取全局设置，不修改识别用的原始帧，也不处理模板采集；模板采集需要原始像素，遮挡会破坏模板资产，所以只能在设置说明中提醒用户不要分享未打码模板。不要把遮罩放到识别链路的帧源里，也不要把日志或报告称为已脱敏。`tools/diagnose_screenshot.py` 的独立遮罩参数也是另一条路径，预设只保留 `uid`，自定义相对坐标矩形仅供离线诊断使用。`tests/TestScreenshotPrivacy.py` 覆盖 UID 位置与纯黑填充、旧区域配置被忽略、显式关闭、原图不变和通知遮挡；`tests/TestWgcCompat.py` 覆盖构建号门槛、接口探测与安装。模板/截图相关测试不依赖真实游戏窗口。
+- 错误截图与日志导出由 `src/error_screenshots.py` 和 `src/log_export.py` 接管 ok-script 的扩展点：`TaskExecutor.error_screenshot_name` 只记录任务类名与异常类名，`Screenshot.add_task` 对 `screenshots/error/` 改为在回调内同步调用 `generate_screen_shot`（保留隐私遮挡与标注框），并把相对路径写入 `ok-script.log`、诊断日志和事件日志；`Screenshot._cleanup_folders` 在老化或清空其他截图时保留 `error/`，只把它裁剪到最新 40 张。`install_log_export()` 替换 `ok.util.log_export.build_log_archive`：错误截图最先写入且不受 24 小时限制（最多 8 张、不超过 20 MB 预算的一半，最新一张始终保留），`logs/` 下的 PNG 等二进制文件不再按文本日志处理而只在剩余空间里加入，随后是文本日志与其他近期截图。`tests/TestErrorScreenshots.py` 与 `tests/TestLogExport.py` 离线覆盖这些规则；不要改回依赖异步队列保存错误截图，也不要让普通截图清理清空 `error/`。
 
 ### 离线截图诊断 {#offline-screenshot-diagnosis}
 
@@ -74,10 +90,10 @@ ok-spa 启动时会于 ok-script 初始化前检查抓屏能力。在 Windows 10
 
 ```powershell
 .\.venv\Scripts\python.exe tools\diagnose_screenshot.py screenshot.png
-.\.venv\Scripts\python.exe tools\diagnose_screenshot.py shot.png --mask uid --mask chat --mask 0.0,0.0,0.2,0.1 --out reports/screenshot-diagnosis
+.\.venv\Scripts\python.exe tools\diagnose_screenshot.py shot.png --mask uid --mask 0.0,0.0,0.2,0.1 --out reports/screenshot-diagnosis
 ```
 
-工具只读取本地图片，不抓屏、不发送输入、不运行 OCR，也不修改原图。它在输出目录（默认 `reports/screenshot-diagnosis/<文件名>/`，已被 git 忽略）生成打码后的预览图和 JSON 报告；退出码 `0` 表示画面可用，`2` 表示不可用或输入无法读取，报告仍会写出。默认对 `uid` 区域打码，可重复使用 `--mask` 追加 `chat`、`minimap`、`topbar` 或相对坐标矩形，只有确认图片不含隐私信息时才使用 `--no-mask`。不要把包含 UID、聊天或昵称的原始截图直接贴到公开 Issue。
+工具只读取本地图片，不抓屏、不发送输入、不运行 OCR，也不修改原图。它在输出目录（默认 `reports/screenshot-diagnosis/<文件名>/`，已被 git 忽略）生成遮挡后的预览图和 JSON 报告；退出码 `0` 表示画面可用，`2` 表示不可用或输入无法读取，报告仍会写出。默认将 `uid` 区域涂黑，预设只有 `uid`；离线诊断可重复使用 `--mask` 追加相对坐标矩形，只有确认图片不含隐私信息时才使用 `--no-mask`。不要把包含 UID、聊天或昵称的原始截图直接贴到公开 Issue。
 
 ## 使用 MCP 调试
 
@@ -130,10 +146,10 @@ ok-spa 启动时会于 ok-script 初始化前检查抓屏能力。在 Windows 10
 - 打包后、生成增量补丁前，工作流运行 `python test_http_setup.py pyappify_dist`。脚本确认原版 Git setup 含 Git 仓库与 pip，并检查 HTTP setup 不含 Git 仓库、入口文件与更新源完整、包清单与全量 ZIP 一致、文件哈希匹配；在管理员权限下还会启动安装后的探测入口，核对版本、profile、包更新模式与更新源。若在非管理员环境运行，脚本仍检查包内容，但跳过实际启动探测。
 - 打包完成后，工作流会运行 `tools/build_incremental_updates.py`：读取本次全量包内的文件清单，通过 GitHub API 找到最近 10 个可用的旧版本发布，并用范围请求只读取旧全量包内的清单，为每个旧版本生成 `*-patch-<新版本>-from-<旧版本>.zip`。补丁包只包含新增和修改的文件及 `changes.json`；如果补丁不会比全量包小，则不为该版本写入补丁。生成的补丁和校验信息会写入更新索引的 `deltas`，并随 Release 一起发布。
 - 发布步骤之前，工作流会运行 `tools/verify_release.py --dist pyappify_dist --index pyappify_dist/ok-spa-win32-Global-update.json --expect-version "<标签>"` 校验真正要上传的产物：更新索引与嵌入清单的版本一致、全量包和每个补丁的大小与 SHA-256 与索引相符、压缩包可读且清单列出的文件内容一致、没有混入 `configs/`、`logs/`、`reports/`、`screenshots/`、`cache/`、`site/` 等本机产物，并且每个补丁确实比全量包小。校验失败会让工作流在该步骤停止，不会发布。也可以用同一命令在本地检查 `pyappify_dist/` 中的构建结果。
-- 现有 PyAppify 更新器会优先选择 `deltas` 中 `from` 与已安装版本清单一致的补丁包，下载后校验 SHA-256 和基础文件，再替换变更文件；校验失败或没有匹配补丁时自动回退到按需读取或全量下载。旧版本没有补丁条目也能正常更新，因此客户端无需另写一套更新器。`GitHub Mirror` 同样作用于补丁下载。
+- 现有 PyAppify 更新器会优先选择 `deltas` 中 `from` 与已安装版本清单一致的补丁包，下载后校验 SHA-256 和基础文件，再替换变更文件；校验失败或没有匹配补丁时自动回退到按需读取或全量下载。旧版本没有补丁条目也能正常更新，因此客户端无需另写一套更新器。自定义 GitHub 镜像站同样作用于补丁下载。
 - 发布前应确认真实版本变更和可下载的 Release 资产，不要伪造版本号或随意创建标签。
-- 从 GitHub 下载较慢时，用户可在关于页配置 GitHub Mirror；检查版本列表仍会访问 `api.github.com`。对应设置保存在 `configs/update_mirror.json`，也可用环境变量 `OK_SPA_UPDATE_MIRROR` 指定。
-- 源码运行由 `src/dev_update_source.py` 接入同一套更新源检查体验：仅在 `pyappify.is_package_install()` 为假时，把发布包的更新源选择、Mirror 酱 CDK 校验／保存和版本列表查询适配到源码模式；选择保存在 `configs/dev_update_source.json`，可用 `PYAPPIFY_UPDATE_SOURCE=mirrorchyan` 与 `PYAPPIFY_MIRRORCHYAN_CDK` 覆盖。Mirror 酱版本查询使用与 `pyappify.yml` 一致的 `rid: yiboTvT_ok-spa` 和 `os: win`，不携带 CDK，不占用每日下载次数；查询失败时与发布包一样回退到 GitHub 列表。该适配只绕过 UI 的源码门禁，不伪装成已安装包，也不替换 `update_to_version`，所以源码升级仍由原有 Git 更新流程执行，不会下载或应用发布包。CDN 的未鉴权发布说明可能只是占位提示；不要提交包含 CDK 的本地配置。
+- 从 GitHub 下载较慢时，用户可在**关于 → App update**的**自定义GitHub镜像站(可选)**中配置；检查版本列表仍会访问 `api.github.com`。对应设置保存在 `configs/update_mirror.json`，也可用环境变量 `OK_SPA_UPDATE_MIRROR` 指定。`src/update_mirror.py` 将更新源路由改为自动选择：有 Mirror 酱 CDK 时优先 Mirror 酱，失败后回退 GitHub；没有 CDK 时只走 GitHub，经自定义镜像站（若已配置）或直连。`src/update_source_ui.py` 将 CDK 输入、保存和购买按钮合入应用更新卡片，不再显示独立更新源栏或手动选择器；无 CDK 时不显示 Mirror 酱所需的提示，也不查询或尝试 Mirror 酱。
+- 源码运行由 `src/dev_update_source.py` 接入同一套自动更新源检查体验：仅在 `pyappify.is_package_install()` 为假时，把发布包的自动路由、Mirror 酱 CDK 校验／保存和版本列表查询适配到源码模式。CDK 保存在 `configs/dev_update_source.json`，也可用 `PYAPPIFY_MIRRORCHYAN_CDK` 提供；旧的 `PYAPPIFY_UPDATE_SOURCE` 与已保存的手动选择不再生效。Mirror 酱版本查询使用与 `pyappify.yml` 一致的 `rid: yiboTvT_ok-spa` 和 `os: win`，不携带 CDK，不占用每日下载次数；查询失败时与发布包一样回退到 GitHub 列表。该适配只绕过 UI 的源码门禁，不伪装成已安装包，也不替换 `update_to_version`，所以源码升级仍由原有 Git 更新流程执行，不会下载或应用发布包。CDN 的未鉴权发布说明可能只是占位提示；不要提交包含 CDK 的本地配置。
 - 发布前需在上游仓库配置 Actions Secret `MirrorChyanUploadToken`。Release 附件上传完成后，构建工作流会触发上传，将推荐给用户的 HTTP setup（`win/x64`）和全量 ZIP（`win`，架构留空）同步到 Mirror 酱的 `yiboTvT_ok-spa`。应用内更新使用 ZIP，补丁和更新索引保留在 GitHub；Release 正文末尾附有带来源标记的 Mirror 酱入口。发布说明由 `MirrorChyan/release-note-action` 从 Release 正文同步；修改 Release 正文触发 `release` 的 `edited` 事件，也可手动触发该工作流，而应用通过未携带 CDK 的版本接口读取说明时可能得到占位内容。
 - GitHub 推送受限时，可使用 `gh api` 或等价的认证方式。不要为此改写提交历史或泄露凭据。
 

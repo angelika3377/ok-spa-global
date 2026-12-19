@@ -22,7 +22,7 @@ from ok import Logger
 from ok.ui.qt.kit.buttons import Button
 from ok.ui.qt.kit.feedback import Pill, show_toast
 from ok.util.process import is_admin
-from src.task_ui_i18n import uses_simplified_chinese_ui
+from src.ui_text import uses_simplified_chinese_ui
 
 logger = Logger.get_logger(__name__)
 

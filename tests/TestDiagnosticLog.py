@@ -53,6 +53,14 @@ class TestDiagnosticLog(unittest.TestCase):
         self.assertIn("...(+8)", entry["nested"]["items"][-1])
         self.assertNotIn("secret", self.path.read_text(encoding="utf-8"))
 
+    def test_reuses_the_handler_for_repeated_records(self):
+        diagnostic_log.record_diagnostic("ExampleTask", "first")
+        handler = diagnostic_log._handler
+        self.assertIsNotNone(handler)
+        diagnostic_log.record_diagnostic("ExampleTask", "second")
+        self.assertIs(handler, diagnostic_log._handler)
+        self.assertEqual(2, len(read_entries(self.path)))
+
     def test_throttle_records_suppressed_count(self):
         with patch.object(diagnostic_log.time, "monotonic", side_effect=[10.0, 10.2, 11.1]):
             self.assertTrue(diagnostic_log.record_diagnostic(
@@ -312,6 +320,7 @@ class TestTaskDecisionDiagnostics(unittest.TestCase):
                 clicked = next(entry for entry in entries if entry["event"] == "skip_clicked")
                 self.assertEqual("button", clicked["stage"])
                 self.assertEqual("skip_button", clicked["box"]["name"])
+                diagnostic_log.close_diagnostic_handler()
 
 
 if __name__ == "__main__":

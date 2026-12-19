@@ -1,4 +1,4 @@
-"""Keep Windows' own Acrylic visible instead of ok-script's painted Mica.
+"""Own ok-spa's appearance defaults and keep native Windows backdrops visible.
 
 ok-script 3.0.27/3.0.28 sets the DWM backdrop of a kit window to
 ``DWMSBT_TRANSIENTWINDOW`` (Acrylic) for the Acrylic choice, but then
@@ -23,34 +23,55 @@ from __future__ import annotations
 import sys
 
 
-DEFAULT_WINDOW_MATERIAL = "acrylic"
+DEFAULT_WINDOW_MATERIAL = "mica"
+DEFAULT_WINDOW_THEME = "light"
+_WINDOW_THEMES = ("light", "dark", "auto")
 
 
-def install_default_window_material(material: str = DEFAULT_WINDOW_MATERIAL) -> None:
-    """Make Acrylic ok-spa's default without overriding an explicit choice.
+def install_default_appearance(
+    theme_mode: str = DEFAULT_WINDOW_THEME,
+    material: str = DEFAULT_WINDOW_MATERIAL,
+) -> None:
+    """Make the light theme and Mica the defaults without overriding a saved choice.
 
     ok-script reads its module-level ``DEFAULT_BACKDROP`` when
-    ``configs/ui_config.json`` has no valid ``backdrop``.  Keep that fallback on
-    Acrylic even if a framework update changes it, and update the live config
-    when it was built from the default.  Saved Mica/None choices (including
-    legacy MicaEnabled=false) stay untouched.  The preference is not written
-    back as if the user had selected it.
+    ``configs/ui_config.json`` has no valid ``backdrop`` and falls back to Auto
+    when no valid theme is stored.  Update those live defaults while preserving
+    saved Light/Dark/Auto themes and Mica/Acrylic/None materials, including
+    legacy ``MicaEnabled=false``.  Neither preference is written back as if the
+    user had selected it.
     """
     from ok.ui.qt.common import config as ui_config_module
 
+    if theme_mode not in _WINDOW_THEMES:
+        raise ValueError(f"Unsupported window theme: {theme_mode!r}")
     if material not in ui_config_module.BACKDROPS:
         raise ValueError(f"Unsupported window material: {material!r}")
     ui_config_module.DEFAULT_BACKDROP = material
     current = ui_config_module.cfg
     data = current._read()
+    changed = False
+
+    legacy_theme = (data.get("QFluentWidgets") or {}).get("ThemeMode")
+    saved_theme = str(data.get("theme", legacy_theme)).lower()
+    if saved_theme not in _WINDOW_THEMES and current.theme_mode != theme_mode:
+        current.theme_mode = theme_mode
+        changed = True
+
     saved = str(data.get("backdrop", "")).lower()
-    if saved in ui_config_module.BACKDROPS:
-        return
-    legacy_on = data.get("mica", (data.get("MainWindow") or {}).get("MicaEnabled", True))
-    if not legacy_on or current.backdrop == material:
-        return
-    current.backdrop = material
-    current.theme_changed.emit()
+    if saved not in ui_config_module.BACKDROPS:
+        legacy_on = data.get("mica", (data.get("MainWindow") or {}).get("MicaEnabled", True))
+        if legacy_on and current.backdrop != material:
+            current.backdrop = material
+            changed = True
+
+    if changed:
+        current.theme_changed.emit()
+
+
+def install_default_window_material(material: str = DEFAULT_WINDOW_MATERIAL) -> None:
+    """Backward-compatible entry point for applying the appearance defaults."""
+    install_default_appearance(material=material)
 
 
 def install_native_acrylic() -> bool:

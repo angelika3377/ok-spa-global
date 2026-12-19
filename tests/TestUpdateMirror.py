@@ -8,6 +8,10 @@ from src import update_mirror as um
 
 class TestUpdateMirror(unittest.TestCase):
     def tearDown(self):
+        if um._original_ordered_sources is not None:
+            from pyappify import package_update
+            package_update._ordered_sources = um._original_ordered_sources
+            um._original_ordered_sources = None
         um._installed = False
         um._storage = None
         um._ui_installed = False
@@ -113,6 +117,20 @@ class TestUpdateMirror(unittest.TestCase):
             card.deleteLater()
             app.processEvents()
 
+    def test_ordered_sources_follow_cdk_and_never_try_mirror_without_it(self):
+        from pyappify import package_update
+        github = {'type': package_update.SOURCE_GITHUB}
+        mirrorchyan = {'type': package_update.SOURCE_MIRRORCHYAN}
+        custom = {'type': 'http', 'url': 'https://updates.example/'}
+        sources = [mirrorchyan, custom, github]
+        with patch.object(package_update, '_cdk', return_value='') as cdk:
+            ordered = um.ordered_update_sources('/app', sources)
+        self.assertEqual(ordered, [github, custom])
+        cdk.assert_called_once_with('/app')
+        with patch.object(package_update, '_cdk', return_value='saved-cdk'):
+            ordered = um.ordered_update_sources('/app', sources)
+        self.assertEqual(ordered, [mirrorchyan, github, custom])
+
     def test_mirror_tooltip_follows_simplified_chinese_ui(self):
         with patch.object(um, '_uses_simplified_chinese_ui', return_value=True):
             self.assertEqual(um.mirror_tooltip(), um.MIRROR_TOOLTIP)
@@ -211,11 +229,14 @@ class TestUpdateMirror(unittest.TestCase):
             um.install_update_mirror()
             wrapped_update = package_update._open
             wrapped_range = package_range.RemoteFile._open
+            wrapped_sources = package_update._ordered_sources
             self.assertIsNot(wrapped_update, first_update)
             self.assertIsNot(wrapped_range, first_range)
+            self.assertIs(wrapped_sources, um.ordered_update_sources)
             um.install_update_mirror()
             self.assertIs(package_update._open, wrapped_update)
             self.assertIs(package_range.RemoteFile._open, wrapped_range)
+            self.assertIs(package_update._ordered_sources, wrapped_sources)
 
 
 if __name__ == '__main__':
