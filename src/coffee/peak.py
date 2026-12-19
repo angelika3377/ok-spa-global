@@ -1,5 +1,4 @@
 """Peak Service adapted from MurasakiYou/silver-palace-bureau (MIT, see third_party)."""
-import logging
 import random
 import re
 from pathlib import Path
@@ -11,7 +10,6 @@ from src.daily_rewards import TaskRewardsSession
 
 TPL_DIR = Path(__file__).resolve().parents[2] / "assets/bureau/coffee"
 W, H = 2560, 1440
-log = logging.getLogger("sp")
 
 BEANS, CUPS = ["fruity", "liquor", "woody"], ["small", "medium", "large"]
 BASES, SYRUPS = ["milk", "ice", "hotwater"], ["vanilla", "hazelnut", "caramel"]
@@ -66,11 +64,54 @@ def best(img, name):
     return s, loc
 
 
+TEXT_SCALES = (1.025, 1.05)   # a 1920x1080 game draws its text slightly larger than the 1440p templates
+_VIEWS = {}
+
+
+def _views(name):
+    """The template, then the same one as a 1080p game shows it: softer and with larger text."""
+    t = T[name]
+    cached = _VIEWS.get(name)
+    if cached is None or cached[0] is not t:
+        soft = cv2.resize(cv2.resize(t, None, fx=.75, fy=.75, interpolation=cv2.INTER_AREA), t.shape[1::-1])
+        cached = _VIEWS[name] = [t, soft] + [cv2.resize(soft, None, fx=k, fy=k) for k in TEXT_SCALES]
+    return cached
+
+
 def seen(f, name, thr=0.75):
     x0, y0, x1, y1 = SEARCH[name]
-    s, (x, y) = best(f[y0:y1, x0:x1], name)
-    th, tw = T[name].shape[:2]
-    return (x0 + x + tw // 2, y0 + y + th // 2) if s >= thr else None
+    area = f[y0:y1, x0:x1]
+    for t in _views(name):
+        th, tw = t.shape[:2]
+        if th > area.shape[0] or tw > area.shape[1]:
+            continue
+        _, s, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(area, t, cv2.TM_CCOEFF_NORMED))
+        if s >= thr:
+            return x0 + x + tw // 2, y0 + y + th // 2
+    return None
+
+
+def letters(text):
+    return re.sub(r"[^a-z]", "", text.lower())
+
+
+def read_route(words):
+    """The route step for a screen given as (text, centre x, centre y) in 2560x1440 pixels: (step, text point).
+
+    Only used when no template matched. Screen titles count in their own corner only."""
+    def find(name, x0, y0, x1, y1):
+        return next(((round(x), round(y)) for t, x, y in words
+                     if letters(t) == name and x0 <= x <= x1 and y0 <= y <= y1), None)
+
+    if find("recreationalpursuits", 60, 60, 640, 180):
+        return "recreation", find("coffeehouse", 60, 500, 1000, 1300)
+    if find("cityaffairs", 60, 40, 640, 140):
+        return "city", find("recreationalpursuits", 700, 200, 1900, 1000)
+    if find("coffeehouse", 1780, 30, 2300, 150):
+        return "map", None
+    if find("cityaffairs", 400, 700, 700, 850) and find("cityevents", 400, 560, 720, 700):
+        return "menu", find("cityaffairs", 400, 700, 700, 850)
+    return None
 
 
 def read_order(f, thr=0.72):
@@ -167,6 +208,9 @@ class Peak:
         self.served = self.steps_walked = 0
         self.arrived = self.last_menu = -1000
         self.route_seen = {}
+        self.unknown_since = None
+        self.last_read = -1000
+        self.saved = False
         self.expect_ft = None
         self.lead, self.pace = .02, 1
         self.in_run = False
@@ -196,8 +240,12 @@ class Peak:
         deadline = self.s.now()+180
         end = self.s.now()+900*self.runs
         while self.s.now() < min(deadline, end):
-            if self.dispatch(self.grab(), self.s.now()):
+            f = self.grab()
+            if self.dispatch(f, self.s.now()) or self.read_screen(f, self.s.now()):
                 deadline = self.s.now()+180
+                self.unknown_since = None
+            else:
+                self.unknown(f, self.s.now())
             if not self.runs:
                 return
             self.s.sleep(.12)
@@ -231,37 +279,77 @@ class Peak:
             self.s.press("f")
             self.s.sleep(2)
         elif seen(f, "map_coffee"):
-            self.route("Fast Travel")
-            self.click(2156, 1320)
-            self.travel = True
-            self.s.sleep(5)
+            self.go("map", None, f)
         elif seen(f, "rp_title"):  # screen titles: the node labels sit on animated art and match poorly live
-            self.route("Coffeehouse")
-            self.click(244, 740)
-            self.s.sleep(3)
+            self.go("recreation", None, f)
         elif seen(f, "ca_title"):
-            self.route("Recreational Pursuits")
-            self.click(1282, 400)
-            self.s.sleep(2.5)
+            self.go("city", None, f)
         elif seen(f, "menu_logo"):
-            self.route("City Affairs")
-            self.click(520, 770)
-            self.s.sleep(3)
+            self.go("menu", None, f)
         elif seen(f, "hud"):  # walking around the world
-            if self.travel:
-                self.travel = False
-                self.arrived = now
-            if self.arrived > 0 and (now - self.arrived >= 45 or self.steps_walked >= 25):
-                raise RuntimeError("Approach the Coffeehouse counter manually.")
-            if now - self.arrived < 45 and self.steps_walked < 25:
-                self.walk(f)  # just fast-travelled: head for the counter until the F prompt shows
-            else:
-                self.route("open the main menu")
-                self.s.press("esc")
-                self.s.sleep(1.5)
+            self.world(f, now)
         else:
             return False
         return True
+
+    def world(self, f, now):
+        if self.travel:
+            self.travel = False
+            self.arrived = now
+        if self.arrived > 0 and (now - self.arrived >= 45 or self.steps_walked >= 25):
+            raise RuntimeError("Approach the Coffeehouse counter manually.")
+        if now - self.arrived < 45 and self.steps_walked < 25:
+            self.walk(f)  # just fast-travelled: head for the counter until the F prompt shows
+        else:
+            self.route("open the main menu")
+            self.s.press("esc")
+            self.s.sleep(1.5)
+
+    def go(self, step, point, f):
+        """Click one step of the route: on the text that was read, else at its usual place."""
+        name, usual, wait = {"menu": ("City Affairs", (520, 770), 3), "city": ("Recreational Pursuits", (1282, 400), 2.5),
+                             "recreation": ("Coffeehouse", (244, 740), 3), "map": ("Fast Travel", (2156, 1320), 5)}[step]
+        if step == "map":
+            button = {letters(t) for t, _, _ in self.words(f, (1800, 1240, 2560, 1400))}
+            if button & {"go", "track", "untrack", "stoptracking"}:
+                raise RuntimeError("The Coffeehouse has no Fast Travel yet. Walk to its counter and start again.")
+            self.travel = True
+        self.route(name)
+        self.click(*(point or usual))
+        self.s.sleep(wait)
+
+    def words(self, f, box=(0, 0, W, H)):
+        """OCR of one area as (text, centre x, centre y) in 2560x1440 pixels."""
+        x, y, r, b = box
+        crop = cv2.resize(f[y:b, x:r], None, fx=.75, fy=.75, interpolation=cv2.INTER_AREA)
+        found = self.s.task.ocr(frame=np.ascontiguousarray(crop), threshold=.7, log=False, screenshot=False) or ()
+        return [(o.name or "", x + (o.x + o.width/2)/.75, y + (o.y + o.height/2)/.75) for o in found]
+
+    def read_screen(self, f, now):
+        """Second opinion for a screen no template knows, at most once a second and never during a shift."""
+        if self.in_run or now - self.last_read < 1:
+            return False
+        self.last_read = now
+        step = read_route(self.words(f))
+        if step:
+            self.go(*step, f)
+        elif TaskRewardsSession(self.s.task)._is_world(cv2.resize(f, (1280, 720), interpolation=cv2.INTER_AREA)):
+            self.world(f, now)
+        else:
+            return False
+        return True
+
+    def unknown(self, f, now):
+        """Keep a picture of a screen that stays unknown, then stop instead of waiting for minutes."""
+        if self.unknown_since is None:
+            self.unknown_since = now
+        waited = now - self.unknown_since
+        if waited >= 8 and not self.saved:
+            self.saved = True
+            self.s.log("Peak Service: unknown screen, picture saved.")
+            self.s.save(cv2.resize(f, (1920, 1080), interpolation=cv2.INTER_AREA), "peak_unknown")
+        if waited >= 90:
+            raise RuntimeError("Peak Service does not know this screen. A picture is in the screenshots folder.")
 
     def route(self, step):
         """Log a route step. Any step a 4th time before the café menu is reached means we are going in circles."""
@@ -269,7 +357,7 @@ class Peak:
         if self.route_seen[step] > 3:
             self.snap("lost")
             raise RuntimeError(f"lost: '{step}' repeated without reaching the Coffeehouse menu")
-        log.info("route: %s", step)
+        self.s.log(f"Peak Service route: {step}")
 
 
     def walk(self, f):
@@ -385,7 +473,7 @@ class Peak:
                 return True
             self.click(*TILE[todo[0]])
             self.s.sleep(0.15)
-        log.warning("tiles not accepted: %s", todo)
+        self.s.log(f"Peak Service: tiles not accepted {todo}")
         return False
 
     def wait_for(self, name, timeout):
@@ -400,7 +488,7 @@ class Peak:
         order = self.read_order_stable()
         if not order:
             return
-        log.info("order %s", "+".join(order))
+        self.s.log("Peak Service order: " + "+".join(order))
         self.think(0.1, 0.3)  # read the ticket; Peak adds 3-4 s per drink, so ~3 s per order keeps the clock alive
         if random.random() < 0.04:
             self.think(0.3, 0.9)  # the occasional hesitation
@@ -456,7 +544,7 @@ class Peak:
                     break
         finally:
             self.key(False)
-        log.info("tamp: notch %d, released at fill %d after %.2fs (%d samples)", notch, top, trace[-1][0], len(trace))
+        self.s.log(f"Peak Service tamp: notch {notch}, released at {top} after {trace[-1][0]:.2f} s")
         self.s.sleep(0.35)
         self.snap("tamp_result")
 
@@ -494,7 +582,7 @@ class Peak:
             if hold:
                 self.key(False)
 
-        log.info("froth done after %.1fs", self.s.now() - t0)
+        self.s.log(f"Peak Service froth: {self.s.now() - t0:.1f} s")
         self.snap("froth_result")
 
 

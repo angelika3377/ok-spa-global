@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+import cv2
 import numpy as np
 
 from src import bureau_guide as guide
@@ -72,3 +73,52 @@ class BureauTest(unittest.TestCase):
                 runner.walk(None)
             session.return_value.turn.assert_called_once_with(counts)
         runner.s.key_down.assert_not_called()
+
+    def test_templates_at_1080p_with_larger_text(self):
+        """A 1080p game draws softer and about 2.5% larger text; City Affairs was not recognised (18:43)."""
+        peak.load_templates()
+        for key in peak.SEARCH:
+            x, y, r, b = peak.SEARCH[key]
+            t = cv2.resize(peak.T[key], None, fx=1.025, fy=1.025)
+            frame = np.zeros((1440, 2560, 3), np.uint8)
+            y0, x0 = min(y+6, b-t.shape[0]), min(x+6, r-t.shape[1])
+            frame[y0:y0+t.shape[0], x0:x0+t.shape[1]] = t
+            frame = cv2.resize(cv2.resize(frame, (1920, 1080), interpolation=cv2.INTER_AREA), (2560, 1440))
+            self.assertTrue(peak.seen(frame, key), key)
+            for other in ("ca_title", "rp_title", "map_coffee", "menu_logo", "claim", "start_peak"):
+                if other != key:
+                    self.assertFalse(peak.seen(frame, other), (key, other))
+
+    def test_route_is_read_from_text(self):
+        city = [("City Affairs", 243, 88), ("Recreational Pursuits", 1280, 539), ("Property", 688, 786)]
+        self.assertEqual(("city", (1280, 539)), peak.read_route(city))
+        self.assertEqual(("recreation", (250, 1060)), peak.read_route(
+            [("City Affairs", 200, 80), ("Recreational Pursuits", 260, 115), ("Coffeehouse", 250, 1060)]))
+        self.assertEqual(("menu", (600, 801)), peak.read_route([("City Events", 600, 643), ("City Affairs", 600, 801)]))
+        self.assertEqual(("map", None), peak.read_route([("Coffeehouse", 1990, 85)]))
+        self.assertIsNone(peak.read_route([("Store", 200, 80), ("Purchase", 2200, 1300)]))
+
+    def test_unrecognised_screen_is_read_and_clicked_on_its_text(self):
+        s = Mock()
+        s.task.ocr.return_value = [Mock(x=44, y=42, width=186, height=47), Mock(x=882, y=394, width=156, height=20)]
+        s.task.ocr.return_value[0].name = "City Affairs"
+        s.task.ocr.return_value[1].name = "Recreational Pursuits"
+        runner = peak.Peak(s, 0, 1)
+        self.assertTrue(runner.read_screen(np.zeros((1440, 2560, 3), np.uint8), 10))
+        s.click.assert_called_once_with(960, 404)
+
+    def test_no_click_without_fast_travel(self):
+        runner = peak.Peak(Mock(), 0, 1)
+        runner.words = Mock(return_value=[("Go", 2150, 1320)])
+        with self.assertRaisesRegex(RuntimeError, "Fast Travel"):
+            runner.go("map", None, None)
+        runner.s.click.assert_not_called()
+
+    def test_unknown_screen_is_saved_once_then_stops(self):
+        runner = peak.Peak(Mock(), 0, 1)
+        frame = np.zeros((1440, 2560, 3), np.uint8)
+        for now in (0, 9, 20):
+            runner.unknown(frame, now)
+        runner.s.save.assert_called_once()
+        with self.assertRaises(RuntimeError):
+            runner.unknown(frame, 91)
