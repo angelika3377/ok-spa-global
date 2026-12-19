@@ -110,6 +110,19 @@ class StandardTest(unittest.TestCase):
         r.s.click.assert_called_once_with(705, 990)
         self.assertTrue(r.claimed)
 
+    def test_regained_free_time_is_no_wrong_amount(self):
+        """One point came back during the stage and the finished claim was reported as wrong (19:19)."""
+        r = self.runner()
+        r.claimed = True
+        r.words, r.fraction = Mock(return_value=AFTER), Mock(return_value=(289, 300))
+        self.assertTrue(r.result(FRAME))
+        r.s.click.assert_called_once_with(705, 990)
+        r = self.runner()
+        r.claimed = True
+        r.words, r.fraction = Mock(return_value=AFTER), Mock(return_value=(270, 300))
+        with self.assertRaisesRegex(RuntimeError, "another amount"):
+            r.result(FRAME)
+
     def test_unread_free_time_never_replays(self):
         r = self.runner()
         r.words, r.fraction = Mock(return_value=AFTER), Mock(return_value=None)

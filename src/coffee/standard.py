@@ -5,8 +5,7 @@ import re
 import cv2
 
 from src.coffee import vision
-from src.coffee.engine import CoffeeEngine
-from src.coffee.peak import BAR_BOT, FT_BOX, TAMP_BOX, Peak, fill_top, letters, seen
+from src.coffee.peak import FT_BOX, Peak, letters, seen
 
 STAGES = ("Beginner's Guide", "Small, Medium, or Large?", "A Marriage of Coffee and Milk", "Sweetness in the Bitter",
           "Bold Experimentation", "A Mild Challenge", "Theory & Practice")
@@ -16,6 +15,7 @@ LIST_BOX = (90, 270, 620, 1250)
 TITLE_BOX = (740, 290, 1500, 390)     # "Sweetness in the Bitter" and its Free Time cost
 RESULT_BOX = (500, 1040, 2100, 1420)  # the buttons under a result
 MAX_RETRIES = 2
+REGAINED = 4  # Free Time that may come back during a stage; less than the cheapest stage costs
 
 
 def card(stage):
@@ -201,7 +201,7 @@ class Standard(Peak):
         f = self.grab()
         now = self.buttons(f)
         free = self.fraction(f, FT_BOX)
-        if "claim" not in now and free and free[0] == self.free - self.cost:
+        if "claim" not in now and free and 0 <= free[0] - (self.free - self.cost) <= REGAINED:
             self.claimed = True   # also when the player pressed Claim Rewards
         if "claim" in now:
             if self.claimed:
@@ -217,9 +217,9 @@ class Standard(Peak):
             self.s.sleep(2)
         elif "again" in now and "exit" in now:   # leave with Exit; Try Again is never clicked
             if self.claimed:
-                if free and free[0] != self.free - self.cost:
+                if free and not self.spent(f, self.free - self.cost, REGAINED):
                     self.stop(f, "Free Time changed by another amount. Check the rewards.")
-            elif not free or free[0] != self.free or seen(f, "complete"):
+            elif not free or not 0 <= free[0] - self.free <= REGAINED or seen(f, "complete"):
                 self.stop(f, "It is unclear whether the reward was claimed. Nothing was clicked.")
             elif self.retries >= MAX_RETRIES:
                 self.stop(f, f"{STAGES[self.stage]} failed {self.retries + 1} times.")
@@ -233,20 +233,3 @@ class Standard(Peak):
         else:
             return False
         return True
-
-    # ---- mini-games: the 1080p timing proven by the Coffee Workshop engine
-    def tamp(self):
-        label = seen(self.grab(), "adjust_label", 0.6)
-        if not label:
-            return self.s.sleep(.1)
-        if fill_top(self.grab(TAMP_BOX)) < BAR_BOT - 10:  # already tamped; its result is still on screen
-            return self.s.sleep(.1)
-        CoffeeEngine(self.s).hold_heat(round(label[1]*.75))
-
-    def froth(self):
-        engine = CoffeeEngine(self.s)
-        frame = self.s.screen()
-        if vision.match(frame, "foam") > .56:
-            engine._foam(frame)
-        else:
-            super().froth()

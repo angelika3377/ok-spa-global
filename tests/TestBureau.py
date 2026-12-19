@@ -119,6 +119,29 @@ class BureauTest(unittest.TestCase):
         self.assertTrue(runner.read_screen(np.zeros((1440, 2560, 3), np.uint8), 10))
         s.click.assert_called_once_with(960, 404)
 
+    def test_unknown_frame_after_start_does_not_crash(self):
+        """The world check used a method that does not exist; a plain Mock session hid it (19:20)."""
+        s = Mock()
+        s.task = type("Task", (), {"ocr": lambda self, **kw: []})()
+        runner = peak.Peak(s, 0, 1)
+        frame = np.zeros((1440, 2560, 3), np.uint8)
+        self.assertFalse(runner.read_screen(frame, 10))
+        runner.grab, runner.fraction = Mock(return_value=frame), Mock(return_value=(238, 300))
+        with patch.object(peak, "seen", return_value=(2200, 1253)):
+            runner.menu(frame, 100)
+        s.click.assert_called_once()
+        self.assertTrue(runner.in_run)
+        self.assertFalse(runner.read_screen(frame, 200))
+
+    def test_peak_claim_is_followed_by_one_exit(self):
+        runner = peak.Peak(Mock(), 0, 1)
+        runner.expect_ft, runner.grab = 222, Mock()
+        runner.fraction = Mock(side_effect=[(238, 300), (223, 300)])   # the counter is still running down
+        with patch.object(peak, "seen", return_value=(940, 1320)):
+            runner.after_claim(None)
+        runner.s.click.assert_called_once()
+        self.assertEqual(0, runner.runs)
+
     def test_no_click_without_fast_travel(self):
         runner = peak.Peak(Mock(), 0, 1)
         runner.words = Mock(return_value=[("Go", 2150, 1320)])

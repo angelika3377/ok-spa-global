@@ -6,7 +6,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from src.coffee import vision
+from src.coffee.engine import CoffeeEngine
 from src.daily_rewards import TaskRewardsSession
+from src.daily_rewards_reader import RewardsReader, gray
 
 TPL_DIR = Path(__file__).resolve().parents[2] / "assets/bureau/coffee"
 W, H = 2560, 1440
@@ -157,9 +160,6 @@ SEL_THR = 120
 
 BAR_TOP, BAR_BOT = 372, 1052          # inside of the mini-game bar (empty = V~12, fill/band = V 150-250)
 TAMP_BOX = (BAR_X - 6, BAR_TOP, BAR_X + 7, BAR_BOT)
-FROTH_BOX = (1610, BAR_TOP, 1925, 1140)  # arrow strip, bar and the progress ring
-_ang = np.linspace(-np.pi / 2, 1.5 * np.pi, 72, endpoint=False)[4:]  # clockwise from 12 o'clock, minus the fixed tick
-RING = ((1062 - BAR_TOP + 67 * np.sin(_ang)).astype(int), (1845 - 1610 + 67 * np.cos(_ang)).astype(int))
 
 
 def fill_top(img):
@@ -167,19 +167,6 @@ def fill_top(img):
     v = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)[..., 2].mean(axis=1)
     dark = np.nonzero(v[::-1] <= 120)[0]
     return BAR_BOT - (dark[0] if len(dark) else len(v))
-
-
-def froth_read(img):
-    """Froth: (arrow y, (band top, band bottom), ring progress 0-1) from a FROTH_BOX grab; None where unseen."""
-    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV).astype(int)
-    col = hsv[:BAR_BOT - BAR_TOP, BAR_X + 5 - 1610:BAR_X + 17 - 1610, 2].mean(axis=1)  # right half: the arrow tip pokes into the left
-    band = np.nonzero(col > 100)[0]
-    if len(band):  # longest unbroken run; the arrow's glow adds a separate bright patch
-        band = max(np.split(band, np.nonzero(np.diff(band) > 3)[0] + 1), key=len)
-    s, (_, y) = best(img[:BAR_BOT - BAR_TOP + 40, :1712 - 1610], "arrow")  # brass behind it defeats colour masks
-    ring = float((hsv[RING[0], RING[1], 2] > 200).mean())
-    return (y + 23 + BAR_TOP if s > 0.5 else None,
-            (band.min() + BAR_TOP, band.max() + BAR_TOP) if len(band) else None, ring)
 
 
 # ---------------------------------------------------------------- frame sources
@@ -212,8 +199,8 @@ class Peak:
         self.unknown_since = None
         self.last_read = -1000
         self.saved = False
+        self.reader = None
         self.expect_ft = None
-        self.lead, self.pace = .02, 1
         self.in_run = False
         self.settle = .5
         self.last_order, self.same_orders = None, 0
@@ -228,9 +215,6 @@ class Peak:
 
     def think(self, lo, hi):
         self.s.sleep((lo+hi)/2)
-
-    def key(self, down):
-        (self.s.key_down if down else self.s.key_up)("space")
 
     def tap(self):
         self.s.press("space")
@@ -336,11 +320,16 @@ class Peak:
         step = read_route(self.words(f))
         if step:
             self.go(*step, f)
-        elif TaskRewardsSession(self.s.task)._is_world(cv2.resize(f, (1280, 720), interpolation=cv2.INTER_AREA)):
+        elif self.in_world(f):
             self.world(f, now)
         else:
             return False
         return True
+
+    def in_world(self, f):
+        if self.reader is None:
+            self.reader = RewardsReader(self.s.task)
+        return self.reader.world(gray(cv2.resize(f, (1280, 720), interpolation=cv2.INTER_AREA)))
 
     def unknown(self, f, now):
         """Keep a picture of a screen that stays unknown, then stop instead of waiting for minutes."""
@@ -418,7 +407,21 @@ class Peak:
         self.last_menu = now
         self.route_seen.clear()
         self.click(*start)
+        self.in_run = True   # the countdown is no screen of the route
         self.s.sleep(3)
+
+    def spent(self, f, expected, regained):
+        """Free Time once it shows the expected amount; a few points may have come back meanwhile."""
+        if expected is None:
+            return None
+        for _ in range(8):
+            ft = self.fraction(f, FT_BOX)
+            if ft and expected <= ft[0] <= expected + regained:
+                return ft
+            self.s.sleep(.4)
+            f = self.grab()
+        self.s.log(f"Coffeehouse: Free Time {ft and ft[0]}, expected {expected}")
+        return None
 
     def rewards(self, f):
         if self.expect_ft is not None:
@@ -444,8 +447,8 @@ class Peak:
         self.s.sleep(3)
 
     def after_claim(self, f):
-        ft = self.fraction(f,FT_BOX)
-        if not ft or ft[0] != self.expect_ft:
+        ft = self.spent(f, self.expect_ft, 1)
+        if not ft:
             raise RuntimeError("Verify claimed rewards before continuing.")
         self.runs -= 1
         self.expect_ft = None
@@ -533,74 +536,19 @@ class Peak:
                 return
             self.s.sleep(0.05)
 
+    # ---- mini-games: the 1080p timing proven by the Coffee Workshop engine
     def tamp(self):
-        """Hold Space; release when the fill reaches the notch (minus lag lead)."""
-        f = self.src.grab()
-        lab = seen(f, "adjust_label", 0.6)
-        if not lab:
-            return self.snap("tamp_no_notch")
-        notch = lab[1]
-        if fill_top(self.src.grab(TAMP_BOX)) < BAR_BOT - 10:  # already tamped; its result is still on screen
-            return self.s.sleep(0.1)
-        lead = self.lead + random.uniform(-0.01, 0.02) * (self.pace > 0)  # a hand is never exact
-        trace, t0, presses = [], self.s.now(), 1
-        self.key(True)
-        try:
-            while self.s.now() - t0 < 6:
-                top = fill_top(self.src.grab(TAMP_BOX))
-                now = self.s.now() - t0
-                if top >= BAR_BOT - 2 and now > 0.6 * presses and presses < 4:  # press landed before the UI took input
-                    self.key(False)
-                    self.s.sleep(0.08)
-                    self.key(True)
-                    presses += 1
-                trace.append((now, top))
-                old = [s for s in trace if now - s[0] <= 0.2]
-                v = (old[0][1] - top) / max(1e-3, now - old[0][0]) if len(old) > 1 else 0
-                if top - v * lead <= notch:
-                    break
-        finally:
-            self.key(False)
-        self.s.log(f"Peak Service tamp: notch {notch}, released at {top} after {trace[-1][0]:.2f} s")
-        self.s.sleep(0.35)
-        self.snap("tamp_result")
+        label = seen(self.grab(), "adjust_label", 0.6)
+        if not label:
+            return self.s.sleep(.1)
+        if fill_top(self.grab(TAMP_BOX)) < BAR_BOT - 10:  # already tamped; its result is still on screen
+            return self.s.sleep(.1)
+        CoffeeEngine(self.s).hold_heat(round(label[1]*.75))
 
     def froth(self):
-        """Hold Space while the arrow is inside the gold band (the ring only fills then, per the
-        capture). If the arrow sits below the band, hold too, in case Space is what lifts it."""
-        if froth_read(self.src.grab(FROTH_BOX))[2] >= 0.8:  # finished round still fading out
-            return self.s.sleep(0.1)
-        hold, t0, gone, below_since, shot = False, self.s.now(), 0, None, -1.0
-        try:
-            while self.s.now() - t0 < 20:
-                now = self.s.now() - t0
-                img = self.src.grab(FROTH_BOX)
-                ay, band, ring = froth_read(img)
-
-                if ay is None or band is None or ring >= 0.97:  # the arrow template is the reliable "UI is up" signal
-                    gone += 1
-                    if hold and ring >= 0.97:
-                        self.key(False)
-                        hold = False
-                    if gone > 25:  # ~0.3 s
-                        break
-                    continue
-                gone = 0
-                m = (band[1] - band[0]) * 0.15
-                inside = ay is not None and band[0] + m <= ay <= band[1] - m
-                below = ay is not None and ay > band[1] - m  # screen y grows downward
-                below_since = (below_since or now) if below else None
-                want = inside or (below_since is not None and now - below_since > 0.5)
-                if want != hold:
-                    self.key(want)
-                    hold = want
-
-        finally:
-            if hold:
-                self.key(False)
-
-        self.s.log(f"Peak Service froth: {self.s.now() - t0:.1f} s")
-        self.snap("froth_result")
-
-
-# ---------------------------------------------------------------- offline replay
+        engine = CoffeeEngine(self.s)
+        frame = self.s.screen()
+        if vision.match(frame, "foam") > .56:
+            engine._foam(frame)
+        else:
+            self.s.sleep(.1)
