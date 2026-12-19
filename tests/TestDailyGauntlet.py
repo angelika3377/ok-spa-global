@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from src import gauntlet
-from src.daily_rewards import DailyRewardsRunner, RewardWalk, RewardsError
+from src.daily_rewards import DailyRewardsRunner, RewardWalk, RewardsError, TaskRewardsSession
 
 
 class TestDailyGauntlet(unittest.TestCase):
@@ -272,6 +272,13 @@ class TestDailyGauntlet(unittest.TestCase):
             self.assertNotIn(None, runs, pixels)
             times = sorted(r[0] for r in runs)
             self.assertLess(times[len(times) // 2], 20, pixels)
+
+    def test_session_turns_by_counts_or_by_a_named_step(self):
+        for value, parts in (("right_fine", [200]), ("left", [-1800]), (4000, [1800, 1800, 400]), (-300, [-300])):
+            session = TaskRewardsSession(Mock())
+            with patch("src.training_flow.TrainingFlow._turn") as turn, patch.object(session, "sleep"):
+                self.assertTrue(session.turn(value))
+            self.assertEqual([c.args[0] for c in turn.call_args_list], parts)
 
     def test_player_opening_the_reward_page_ends_the_walk(self):
         for page, result in ((("dialog", (180, 1)), "dialog"), (("receipt", "repeat"), "receipt")):

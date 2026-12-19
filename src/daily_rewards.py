@@ -108,8 +108,10 @@ class TaskRewardsSession:
         self.task.send_key("w", down_time=seconds, after_sleep=.03)
 
     def turn(self, counts):
-        """Turn the camera by mouse counts (1920 px wide client), right is positive."""
-        from src.training_flow import TrainingFlow
+        """Turn by mouse counts (1920 px wide client, right is positive) or a named step."""
+        from src.training_flow import _TURN_STEPS, TrainingFlow
+        if isinstance(counts, str):
+            counts = _TURN_STEPS[counts]
         flow = TrainingFlow(self.task, self, None, lambda: None)
         try:
             while counts:
