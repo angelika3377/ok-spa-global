@@ -1,0 +1,24 @@
+# Hotel, Peak Service and Gift Guide
+
+These features for the English game client are adapted from [Silver Palace Bureau](https://github.com/MurasakiYou/silver-palace-bureau) by Murasaki (MIT license, kept in [`third_party`](https://github.com/angelika3377/ok-spa-global/tree/main/third_party/silver-palace-bureau)). Use a 16:9 game window and foreground input. Automation may break the game's rules and put your account at risk.
+
+## Hilbert's Hotel (EN)
+
+Check in yourself, turn on **Auto Battle** (and Auto Dodge / Auto Resolve), and start the task inside a room. It starts fights, picks the reward card of the best quality, answers random events with the topmost option, finds the next door and walks through it, up to the last room.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| Avoid Elite Rooms | on | Take an elite door only when there is no other door. |
+| Buy in Shops | off | Spend this stay's Hospitality Vouchers. When off, a shop is only closed with `Esc`; nothing is clicked in it. |
+| Claim Incentives with Vitality | off | Claim the Check-In Incentives in the last room: 2x, or 1x when Vitality is too low. Vitality is never refilled. |
+| Check Out at the End | off | Finish the stay. When off, the task stops in the last room. |
+
+If a screen makes no progress, the task stops, shows the reason and saves a screenshot.
+
+## Coffeehouse - Peak Service (EN)
+
+Start in the world or in the Coffeehouse menu. One shift is played by default. Each chest costs 2 Free Time; set **Free Time Reserve** to keep some. Nothing is claimed unless the chest count and the Free Time are read clearly.
+
+## Gift Guide
+
+A searchable page with each character's favourite gifts, Trust and prices in Antique Coins. Personal gifts have no price. **Copy MCP config** copies the definition of a local, read-only server with the same data; the exploration counts it can show come from a file saved by Bureau itself, if there is one.

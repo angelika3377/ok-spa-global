@@ -101,6 +101,7 @@ config = {
     # dragging or arrow keys, then run.
     'custom_tabs': [
         ['src.daily_tasks_page', 'DailyTasksPage'],
+        ['src.gift_page', 'GiftPage'],
     ],
     'onetime_tasks': [
         ['src.tasks.AutoDailyTask', 'AutoDailyTask'],
@@ -108,6 +109,8 @@ config = {
         ['src.tasks.AutoEstateTask', 'AutoEstateTask'],
         ['src.tasks.AutoCardGameTask', 'AutoCardGameTask'],
         ['src.tasks.AutoCoffeeTask', 'AutoCoffeeTask'],
+        ['src.tasks.BureauTasks', 'AutoPeakTask'],
+        ['src.tasks.BureauTasks', 'AutoHotelTask'],
     ],
     'trigger_tasks': [
         ['src.tasks.AutoLoginTask', 'AutoLoginTask'],  # Click to enter when the login screen appears.

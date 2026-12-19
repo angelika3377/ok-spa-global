@@ -1,0 +1,500 @@
+[
+  {
+    "name": "Alf",
+    "name_zh": "阿芙",
+    "gifts": [
+      {
+        "name": "Automaton Cat Doll",
+        "name_zh": "自律机械猫咪玩偶",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Bunny Milk Sweets",
+        "name_zh": "大耳兔奶糖",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Silverium Terrarium",
+        "name_zh": "观赏型液银生物",
+        "trust": 400,
+        "price": 10000
+      }
+    ]
+  },
+  {
+    "name": "Argos",
+    "name_zh": "尔阁",
+    "gifts": [
+      {
+        "name": "Gossip Magazine",
+        "name_zh": "花边杂志",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Vintage Records",
+        "name_zh": "复古唱片",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Honey Gin",
+        "name_zh": "柔蜜金酒",
+        "trust": 400,
+        "price": 10000
+      }
+    ]
+  },
+  {
+    "name": "Ashley",
+    "name_zh": "厄什栗",
+    "gifts": [
+      {
+        "name": "Scientific Frontiers: The Compendium",
+        "name_zh": "《科学前沿（合订本）》",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Exotic Finery",
+        "name_zh": "精致的异国衣装",
+        "trust": 400,
+        "price": 10000
+      },
+      {
+        "name": "Preserved Bouquet",
+        "name_zh": "永生花束",
+        "trust": 400,
+        "price": 10000
+      }
+    ]
+  },
+  {
+    "name": "Bentham",
+    "name_zh": "边沁",
+    "gifts": [
+      {
+        "name": "Enamel Pocket Watch",
+        "name_zh": "珐琅怀表",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Vintage Records",
+        "name_zh": "复古唱片",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Key Intel",
+        "name_zh": "关键情报",
+        "trust": 400,
+        "price": 10000
+      },
+      {
+        "name": "Bespoke Gold-Embossed Card Case",
+        "name_zh": "定制烫金名片夹",
+        "trust": 1000,
+        "price": null
+      }
+    ]
+  },
+  {
+    "name": "Captain Kaboom",
+    "name_zh": "咯噔队长",
+    "gifts": [
+      {
+        "name": "Bunny Milk Sweets",
+        "name_zh": "大耳兔奶糖",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Magician's Cards",
+        "name_zh": "魔术扑克",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Pocket Silverium Calliper",
+        "name_zh": "袖珍液银卡尺",
+        "trust": 400,
+        "price": 10000
+      },
+      {
+        "name": "Milk Punch Voucher",
+        "name_zh": "牛奶一击兑换券",
+        "trust": 1000,
+        "price": null
+      }
+    ]
+  },
+  {
+    "name": "Cordelia",
+    "name_zh": "考狄莱",
+    "gifts": [
+      {
+        "name": "Hardy Foliage",
+        "name_zh": "观叶植物",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Exotic Finery",
+        "name_zh": "精致的异国衣装",
+        "trust": 400,
+        "price": 10000
+      },
+      {
+        "name": "Limited-Edition Lipstick",
+        "name_zh": "限量口红",
+        "trust": 400,
+        "price": 10000
+      }
+    ]
+  },
+  {
+    "name": "Cynthia II",
+    "name_zh": "馨西亚二世",
+    "gifts": [
+      {
+        "name": "Automaton Cat Doll",
+        "name_zh": "自律机械猫咪玩偶",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Bunny Milk Sweets",
+        "name_zh": "大耳兔奶糖",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Rare Tropical Fruit",
+        "name_zh": "珍稀热带水果",
+        "trust": 400,
+        "price": 10000
+      },
+      {
+        "name": "Special Adviser Appointment Letter",
+        "name_zh": "特别顾问聘请书",
+        "trust": 1000,
+        "price": null
+      }
+    ]
+  },
+  {
+    "name": "Feys",
+    "name_zh": "菲斯",
+    "gifts": [
+      {
+        "name": "Gossip Magazine",
+        "name_zh": "花边杂志",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Limited-Edition Lipstick",
+        "name_zh": "限量口红",
+        "trust": 400,
+        "price": 10000
+      },
+      {
+        "name": "Rare Tropical Fruit",
+        "name_zh": "珍稀热带水果",
+        "trust": 400,
+        "price": 10000
+      }
+    ]
+  },
+  {
+    "name": "Firtho",
+    "name_zh": "法索",
+    "gifts": [
+      {
+        "name": "Enamel Pocket Watch",
+        "name_zh": "珐琅怀表",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Scientific Frontiers: The Compendium",
+        "name_zh": "《科学前沿（合订本）》",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Silverium Terrarium",
+        "name_zh": "观赏型液银生物",
+        "trust": 400,
+        "price": 10000
+      },
+      {
+        "name": "Quartz Instrument Set",
+        "name_zh": "石英仪器套组",
+        "trust": 1000,
+        "price": null
+      }
+    ]
+  },
+  {
+    "name": "Gratia",
+    "name_zh": "库拉蒂",
+    "gifts": [
+      {
+        "name": "Fortuitous Amulet",
+        "name_zh": "好运护符",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Gossip Magazine",
+        "name_zh": "花边杂志",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Small Weights Set",
+        "name_zh": "小型训练器械组",
+        "trust": 400,
+        "price": 10000
+      },
+      {
+        "name": "Carrot Medal",
+        "name_zh": "胡萝卜勋章",
+        "trust": 1000,
+        "price": null
+      }
+    ]
+  },
+  {
+    "name": "Grimm",
+    "name_zh": "格林",
+    "gifts": [
+      {
+        "name": "Gossip Magazine",
+        "name_zh": "花边杂志",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Magician's Cards",
+        "name_zh": "魔术扑克",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Exotic Finery",
+        "name_zh": "精致的异国衣装",
+        "trust": 400,
+        "price": 10000
+      }
+    ]
+  },
+  {
+    "name": "Gucia",
+    "name_zh": "古科",
+    "gifts": [
+      {
+        "name": "Hardy Foliage",
+        "name_zh": "观叶植物",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Pocket Silverium Calliper",
+        "name_zh": "袖珍液银卡尺",
+        "trust": 400,
+        "price": 10000
+      },
+      {
+        "name": "Silverium Terrarium",
+        "name_zh": "观赏型液银生物",
+        "trust": 400,
+        "price": 10000
+      },
+      {
+        "name": "Silverillia Terrarium",
+        "name_zh": "液银生物生态瓶",
+        "trust": 1000,
+        "price": null
+      }
+    ]
+  },
+  {
+    "name": "Lorin",
+    "name_zh": "劳伦",
+    "gifts": [
+      {
+        "name": "Automaton Cat Doll",
+        "name_zh": "自律机械猫咪玩偶",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Honey Gin",
+        "name_zh": "柔蜜金酒",
+        "trust": 400,
+        "price": 10000
+      },
+      {
+        "name": "Key Intel",
+        "name_zh": "关键情报",
+        "trust": 400,
+        "price": 10000
+      },
+      {
+        "name": "Barrel of Iced Drinks",
+        "name_zh": "桶装冰镇饮料",
+        "trust": 1000,
+        "price": null
+      }
+    ]
+  },
+  {
+    "name": "Morgane",
+    "name_zh": "摩戈",
+    "gifts": [
+      {
+        "name": "Vintage Records",
+        "name_zh": "复古唱片",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Limited-Edition Lipstick",
+        "name_zh": "限量口红",
+        "trust": 400,
+        "price": 10000
+      },
+      {
+        "name": "Preserved Bouquet",
+        "name_zh": "永生花束",
+        "trust": 400,
+        "price": 10000
+      }
+    ]
+  },
+  {
+    "name": "Red Rose",
+    "name_zh": "红蔷薇",
+    "gifts": [
+      {
+        "name": "Hardy Foliage",
+        "name_zh": "观叶植物",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Honey Gin",
+        "name_zh": "柔蜜金酒",
+        "trust": 400,
+        "price": 10000
+      },
+      {
+        "name": "Limited-Edition Lipstick",
+        "name_zh": "限量口红",
+        "trust": 400,
+        "price": 10000
+      },
+      {
+        "name": "Gem-Set Silver Rosin Box",
+        "name_zh": "银质宝石松香盒",
+        "trust": 1000,
+        "price": null
+      }
+    ]
+  },
+  {
+    "name": "Rex",
+    "name_zh": "雷可司",
+    "gifts": [
+      {
+        "name": "Enamel Pocket Watch",
+        "name_zh": "珐琅怀表",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Small Weights Set",
+        "name_zh": "小型训练器械组",
+        "trust": 400,
+        "price": 10000
+      }
+    ]
+  },
+  {
+    "name": "Skink",
+    "name_zh": "蓝舌",
+    "gifts": [
+      {
+        "name": "Magician's Cards",
+        "name_zh": "魔术扑克",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Vintage Records",
+        "name_zh": "复古唱片",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Key Intel",
+        "name_zh": "关键情报",
+        "trust": 400,
+        "price": 10000
+      }
+    ]
+  },
+  {
+    "name": "Susan",
+    "name_zh": "梭闪",
+    "gifts": [
+      {
+        "name": "Automaton Cat Doll",
+        "name_zh": "自律机械猫咪玩偶",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Rare Tropical Fruit",
+        "name_zh": "珍稀热带水果",
+        "trust": 400,
+        "price": 10000
+      },
+      {
+        "name": "Small Weights Set",
+        "name_zh": "小型训练器械组",
+        "trust": 400,
+        "price": 10000
+      }
+    ]
+  },
+  {
+    "name": "Tinsley",
+    "name_zh": "汀思黎",
+    "gifts": [
+      {
+        "name": "Bunny Milk Sweets",
+        "name_zh": "大耳兔奶糖",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Scientific Frontiers: The Compendium",
+        "name_zh": "《科学前沿（合订本）》",
+        "trust": 200,
+        "price": 2000
+      },
+      {
+        "name": "Pocket Silverium Calliper",
+        "name_zh": "袖珍液银卡尺",
+        "trust": 400,
+        "price": 10000
+      }
+    ]
+  }
+]
