@@ -310,12 +310,35 @@ class TestBattleVision(unittest.TestCase):
         frame = cv2.GaussianBlur(noise, (0, 0), 0.4)
         self.assertIsNone(find_dodge_prompt(frame))
         frame[top:top + keycap.shape[0], left:left + keycap.shape[1]] = keycap
-        with patch("src.battle_vision._dodge_keycap_templates", return_value=()):
+        with patch("src.battle_vision._prompt_key_templates", return_value=()):
             self.assertIsNone(find_dodge_prompt(frame))  # The wider templates miss it.
         found = find_dodge_prompt(frame)
         self.assertIsNotNone(found)
         self.assertLess(abs(found.x - left), 4)
         self.assertIsNone(find_resolve_prompt(frame))
+
+    def test_mouse_without_the_chinese_label_is_a_resolve_prompt(self):
+        """The English parry prompt was recognised late: only the mouse is the same."""
+        capture = cv2.imread(str(
+            Path(__file__).resolve().parents[1] / "assets/navigation/templates/sp_auto_combat_parry_bright_1920x1080_938_686.png"))
+        mouse = capture[4:34, 11:33]
+        mask = np.zeros(mouse.shape[:2], np.uint8)
+        cv2.rectangle(mask, (9, 1), (12, 28), 255, -1)
+        cv2.rectangle(mask, (1, 9), (20, 20), 255, -1)
+        for center in ((9, 9), (12, 9), (9, 20), (12, 20)):
+            cv2.circle(mask, center, 8, 255, -1)
+        old_misses = 0
+        for name in ("combat_16x9_dodge_a.png", "combat_16x9_dodge_b.png", "main.png",
+                     "login_screen.png", "skip_story_screen.png", "combat_16x9_shifted_hud.png"):
+            frame = cv2.resize(_read(name), (1920, 1080), interpolation=cv2.INTER_AREA)
+            self.assertIsNone(find_resolve_prompt(frame), name)
+            frame[692:722, 950:972][mask > 0] = mouse[mask > 0]
+            found = find_resolve_prompt(frame)
+            self.assertIsNotNone(found, name)
+            self.assertLess(abs(found.x + found.width / 2 - 961), 8, name)
+            with patch("src.battle_vision._prompt_key_templates", return_value=()):
+                old_misses += find_resolve_prompt(frame) is None
+        self.assertGreater(old_misses, 0)
 
     def test_prompts_match_by_icon_when_the_label_text_differs(self):
         # Blur the lower half of the prompt band, where the 化解/闪避 label is.
