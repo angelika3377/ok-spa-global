@@ -739,31 +739,36 @@ def _prompt_template_variants(path):
     return full, icon
 
 
-# The Shift keycap inside the 16:9 dodge templates: (x0, y0, x1, y1).  The
+# Only the key inside the 16:9 templates: (x0, y0, x1, y1).  The
 # English client draws it about 3% smaller, and the scenery around it lowers
 # the score of the wider templates to barely the threshold.  Measured on an
 # English frame: 0.85 for the keycap alone against 0.70; other screens with
-# enough contrast stay below 0.45.
-_DODGE_KEYCAPS = {
+# enough contrast stay below 0.45.  The mouse of the resolve prompt has the
+# same problem: English matches were 0.60-0.82, so some frames were missed and
+# the parry came late.  Drawn without a label on other screens, it was found in
+# 96% of the frames by the mouse alone against 89%; other screens reach 0.42.
+_PROMPT_KEYS = {
     "dodge_8_2304x1296.png": (16, 8, 92, 40),
     "dodge_9_2304x1296.png": (6, 15, 82, 47),
+    "resolve_10_2304x1296.png": (12, 0, 37, 36),
+    "resolve_11_2304x1296.png": (12, 0, 37, 36),
 }
-_DODGE_KEYCAP_SCALES = (1.0, 0.985, 0.97, 0.955)
+_PROMPT_KEY_SCALES = {"dodge": (1.0, 0.985, 0.97, 0.955), "resolve": (1.0, 0.97)}
 
 
 @lru_cache(maxsize=None)
-def _dodge_keycap_templates(path):
-    """High-pass templates of only the Shift keycap, in the sizes clients use."""
-    box = _DODGE_KEYCAPS.get(path.name)
+def _prompt_key_templates(path):
+    """High-pass templates of only the key or mouse, in the sizes clients use."""
+    box = _PROMPT_KEYS.get(path.name)
     patch = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE) if box else None
     if patch is None:
         return ()
     left, top, right, bottom = box
-    keycap = patch[top:bottom, left:right]
+    key = patch[top:bottom, left:right]
     templates = []
-    for scale in _DODGE_KEYCAP_SCALES:
-        sized = keycap if scale == 1.0 else cv2.resize(
-            keycap, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    for scale in _PROMPT_KEY_SCALES[path.name.split("_")[0]]:
+        sized = key if scale == 1.0 else cv2.resize(
+            key, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
         gray = cv2.GaussianBlur(sized.astype(np.float32), (0, 0), _PROMPT_PREBLUR_SIGMA)
         templates.append(gray - cv2.GaussianBlur(gray, (0, 0), _PROMPT_CONTRAST_SIGMA))
     return tuple(templates)
@@ -882,13 +887,13 @@ def find_prompt(frame, kind, threshold=_DEFAULT_PROMPT_THRESHOLD, region=_DEFAUL
     search = _prompt_search_image(canvas, bounds)
     variants = [_prompt_template_variants(path) for path in template_paths]
     best = _best_prompt_match(search, [full for full, _ in variants], threshold)
-    if best is None:
-        # The label under the icon differs outside the Chinese client.
+    keys = [key for path in template_paths for key in _prompt_key_templates(path)]
+    if best is None and not (kind == "resolve" and keys):
+        # The label under the icon differs outside the Chinese client.  The
+        # mouse alone replaces these wider crops: better and no slower.
         best = _best_prompt_match(search, [icon for _, icon in variants], threshold)
-    if best is None and kind == "dodge":
-        best = _best_prompt_match(
-            search, [keycap for path in template_paths
-                     for keycap in _dodge_keycap_templates(path)], threshold)
+    if best is None:
+        best = _best_prompt_match(search, keys, threshold)
     if best is None:
         return None
     score, location, template_width, template_height = best
