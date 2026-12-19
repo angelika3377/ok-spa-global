@@ -36,10 +36,12 @@ def reward_prompt(reader, img):
 
 
 def reward_marker(reader, raw):
-    """Horizontal offset (1920 px wide) of the visible reward crest, or None.
+    """(offset, metres) of the visible reward crest, or None.
 
-    The crest without a distance below it means the reward is behind the
-    character, so it never gives a direction.
+    The offset is in pixels of a 1920 px wide screen; metres is None when the
+    distance cannot be read. The wide side crest without a distance means the
+    reward is behind the character, so it never gives a direction. The narrow
+    crests score .89/.98 in front of the character and .36/.46 behind it.
     """
     from src.activity_nav import load_templates
     from src.training_flow import _reward_distance_visible, normalize_frame
@@ -57,19 +59,23 @@ def reward_marker(reader, raw):
             _, score, _, (x, y) = cv2.minMaxLoc(scores)
             if score < .5:
                 break
-            peaks.append((score, left + x + width // 2, top + y + height // 2))
+            peaks.append((score, left + x + width // 2, top + y + height // 2,
+                          key != "training_reward_side" and score >= .80))
             scores[max(0, y-height):y+height, max(0, x-width):x+width] = 0
     checked = []
-    for score, x, y in sorted(peaks, reverse=True):
+    for score, x, y, _ in sorted(peaks, reverse=True):
         if any(abs(x-a) < 30 and abs(y-b) < 30 for a, b in checked):
             continue
         checked.append((x, y))
-        if score >= .70 and _reward_distance_visible(frame, x, y):
-            return x - 960
+        ahead = any(front and abs(x-a) < 30 and abs(y-b) < 30 for _, a, b, front in peaks)
         label = frame[y+14:y+52, max(0, x-60):x+60]
         words = reader.words(label, 0, 0, label.shape[1], label.shape[0], .6, 3)
-        if re.fullmatch(r"\d{1,3}m", "".join(w[0] for w in sorted(words, key=lambda w: w[1])).casefold()):
-            return x - 960
+        metres = re.fullmatch(r"(\d{1,3})m",
+                              "".join(w[0] for w in sorted(words, key=lambda w: w[1])).casefold())
+        if metres:
+            return x - 960, int(metres[1])
+        if ahead or score >= .70 and _reward_distance_visible(frame, x, y):
+            return x - 960, None
     return None
 
 

@@ -104,17 +104,26 @@ class TaskRewardsSession:
     def step_forward(self):
         self.task.send_key("w", down_time=.22, after_sleep=.3)
 
-    def step_to_reward(self):
-        self.task.send_key("w", down_time=.18, after_sleep=.08)
+    def step_to_reward(self, seconds):
+        self.task.send_key("w", down_time=seconds, after_sleep=.03)
 
-    def turn(self, direction):
-        """Turn the camera by one calibrated step of the training module."""
-        from src.training_flow import TrainingFlow
+    def turn(self, counts):
+        """Turn by mouse counts (1920 px wide client, right is positive) or a named step."""
+        from src.training_flow import _TURN_STEPS, TrainingFlow
+        if isinstance(counts, str):
+            counts = _TURN_STEPS[counts]
+        flow = TrainingFlow(self.task, self, None, lambda: None)
         try:
-            TrainingFlow(self.task, self, None, lambda: None)._turn(direction)
+            while counts:
+                # One jump must fit inside the game window.
+                part = max(-1800, min(1800, counts))
+                flow._turn(part)
+                counts -= part
+                self.sleep(.04)
         except RuntimeError as exc:
             self.log(str(exc))
             return False
+        self.sleep(.08)  # The next screen must show the finished turn.
         return True
 
     def save_frame(self, name):
@@ -195,41 +204,96 @@ REWARD_WALK_SECONDS = 90
 
 
 class RewardWalk:
-    """Choose the next move towards the reward from the crest's screen position."""
+    """Choose the next move towards the reward from the crest's screen position.
+
+    A move is (turn, hold): mouse counts to turn the camera by (right is
+    positive), then seconds to hold W. (0, 0) means look again without moving.
+    """
+
+    ALIGNED = 64        # A wider tolerance walks diagonally past the reward.
+    STEER = 220         # Up to here one move turns and walks.
+    FIRST_TURN = 1800   # Counts per turn until this client's camera is measured.
+    MAX_TURN = 5400
+    LOST_WAIT = 1.0     # The crest blinks, and hides just before the F prompt.
+    CIRCLE = 14         # Search turns before one step to another spot.
 
     def __init__(self, since):
         self.since = since
         self.stopped = False
-        self._blind = None  # Steps since a followed crest vanished; None = never seen.
-        self._side = None
-        self._level = 0
-        self._scans = 0
+        self.failed_turns = 0
+        self.lost = 0           # Times a followed crest disappeared.
+        self._pixels = .083     # Screen pixels per mouse count.
+        self._measured = False
+        self._turned = None     # (offset before, counts) of the last pure turn.
+        self._last = None       # Last trusted (offset, metres).
+        self._doubt = None      # Reading far from the last one, to be confirmed.
+        self.missing = None     # Since when the crest is not visible.
+        self._nudged = False
+        self._side = 1
+        self._searches = 0
 
-    def next(self, offset):
-        if offset is None:
-            # A followed crest hides right before the F prompt: a few more steps.
-            if self._blind is not None and self._blind < 4:
-                self._blind += 1
-                return "forward"
-            self._blind = None
-            self._side = None
-            self._scans += 1
-            return "right" if self._scans % 12 < 8 else "right_small"
-        self._blind = 0
-        self._scans = 0
-        if abs(offset) <= 180:
-            self._side = None
-            return "forward"
-        side = "right" if offset > 0 else "left"
-        near = abs(offset) < 340
-        if self._side is None:
-            self._level = int(near)
-        elif side != self._side:
-            self._level = min(2, self._level + 1)
-        if near:
-            self._level = max(self._level, 1)
-        self._side = side
-        return side + ("", "_small", "_fine")[self._level]
+    def next(self, marker, now):
+        if marker is None:
+            return self._search(now)
+        offset, metres = marker
+        if (self._last is not None and self.missing is None and self._turned is None
+                and abs(offset - self._last[0]) > 450):
+            if self._doubt is None or abs(offset - self._doubt) > 120:
+                self._doubt = offset
+                return 0, 0
+        self._doubt = None
+        self.missing = None
+        self._nudged = False
+        self._searches = 0
+        self._learn(offset)
+        self._last = marker
+        self._side = 1 if offset >= 0 else -1
+        if abs(offset) <= self.ALIGNED:
+            return 0, self._hold(metres)
+        limit = self.MAX_TURN if self._measured else self.FIRST_TURN
+        counts = int(max(-limit, min(limit, offset * .95 / self._pixels)))
+        if self._measured and abs(offset) <= self.STEER:
+            return counts, self._hold(metres)
+        self._turned = offset, counts
+        return counts, 0
+
+    def _learn(self, offset):
+        if self._turned is not None:
+            before, counts = self._turned
+            pixels = (before - offset) / counts
+            if .02 <= pixels <= 1:
+                self._pixels = pixels
+                self._measured = True
+        self._turned = None
+
+    @staticmethod
+    def _hold(metres):
+        """Long steps far away, short ones near the reward, so it is not passed."""
+        if metres is None:
+            return .25
+        return round(max(.18, min(.8, .12 * (metres - 2))), 2)
+
+    def _search(self, now):
+        self._turned = self._doubt = None
+        if self.missing is None:
+            self.missing = now
+            if self._last is not None:
+                self.lost += 1
+        if now - self.missing < self.LOST_WAIT:
+            return 0, 0
+        if self._last is not None and not self._nudged:
+            offset, metres = self._last
+            self._nudged = True
+            if abs(offset) <= self.ALIGNED and (metres is None or metres <= 4):
+                # Straight ahead and almost there: one short step, then wait again.
+                self.missing = now
+                return 0, .18
+        self._last = None
+        self._searches += 1
+        if self._searches % self.CIRCLE == 0:
+            return 0, .4
+        # Turn one way only, starting with the side where the crest was last seen.
+        return self._side * int(min(self.MAX_TURN if self._measured else 3600, 500 / self._pixels)), 0
 
 
 class DailyRewardsRunner:
@@ -687,6 +751,7 @@ class DailyRewardsRunner:
             self._train(target)
 
     def _fight(self, tasks):
+        """Fight and reach the reward; return the page the player already opened, if any."""
         battle = tasks[-1]
         deadline = self._clock() + self.loading_timeout
         started = False
@@ -709,10 +774,16 @@ class DailyRewardsRunner:
                     if gauntlet.reward_prompt(self.reader, frame):
                         battle._release_inputs("gauntlet_reward")
                         if prompt_seen:
-                            return
+                            return None
                         prompt_seen = True
                     else:
                         prompt_seen = False
+                        if hud_at is not None and now - hud_at >= 1 and (
+                                walk is None or walk.stopped or walk.missing is not None):
+                            # The player may press F, and even claim, first.
+                            opened = self._opened_by_player(frame)
+                            if opened:
+                                return opened
                 if not prompt_seen:
                     hud = battle._detect_combat_hud(frame) is not None
                     if hud:
@@ -744,26 +815,34 @@ class DailyRewardsRunner:
             battle._release_inputs("gauntlet_end")
         raise RewardsError("Timed out waiting for combat or F Claim Rewards.")
 
+    def _opened_by_player(self, img):
+        if gauntlet.dialog(self.reader, img) is not None:
+            return "dialog"
+        return "receipt" if gauntlet.receipt(self.reader, img) is not None else None
+
     def _step_to_reward(self, walk, now):
-        """One camera turn or one short step; never moves while the player does."""
+        """One turn and/or one step; never moves while the player does."""
         if walk.stopped or self._held():
             return
-        if now - walk.since >= REWARD_WALK_SECONDS:
-            move = None
-        else:
-            move = walk.next(gauntlet.reward_marker(self.reader, self._raw))
-        if move == "forward":
+        marker = gauntlet.reward_marker(self.reader, self._raw)
+        lost = walk.lost
+        turn, hold = walk.next(marker, now)
+        if walk.lost == 1 and not lost:
+            self._save_frame("reward-crest-lost")
+        if turn or hold:
+            self.session.log(f"Reward walk: crest {marker}, turn {turn}, W {hold} s")
+        if turn:
             self._check()
-            self.session.step_to_reward()
-        elif move is None or not self._turn_camera(move):
+            # The cursor can be outside the game for a moment: try again later.
+            walk.failed_turns = 0 if self.session.turn(turn) else walk.failed_turns + 1
+        if hold and not walk.failed_turns:
+            self._check()
+            self.session.step_to_reward(hold)
+        if walk.failed_turns >= 12 or now - walk.since >= REWARD_WALK_SECONDS:
             walk.stopped = True
             self._save_frame("reward-not-reached")
             self._note("Could not reach the reward. Walk to it until F Claim Rewards appears; "
                        "the rest continues by itself.")
-
-    def _turn_camera(self, direction):
-        self._check()
-        return self.session.turn(direction)
 
     def _save_frame(self, name):
         save = getattr(self.session, "save_frame", None)
@@ -801,24 +880,45 @@ class DailyRewardsRunner:
             return
         self._click(1114, 660)
         while left >= 30:
-            self._fight(tasks)
-            self._press("f")
-            read = lambda img: gauntlet.dialog(self.reader, img)
-            current, selected = self._stable(read, "Reward options not confirmed.")
-            if current < balance or current < 30:
-                raise RewardsError("Unexpected Vitality change. No claim sent.")
+            opened = self._fight(tasks)
             mult = 2 if self.vitality_mode != "x1" and left >= 60 else 1
-            if selected != mult:
-                current = self._choose_multiplier(read, mult)
-            elif current < 30 * mult:
-                raise RewardsError("Not enough Vitality for the selected multiplier.")
-            cost = 30 * mult
-            self._claim("vitality", f"{target} x{mult} ({cost} Vitality)", 754, 509)
+            if opened != "receipt":
+                if opened is None:
+                    self._press("f")
+                read = lambda img: gauntlet.dialog(self.reader, img)
+                current, selected = self._stable(read, "Reward options not confirmed.")
+                spent = balance - current
+                if spent > 0:
+                    # The player claimed a round: it counts towards today's budget.
+                    if spent % 30:
+                        raise RewardsError("Unexpected Vitality change. No claim sent.")
+                    left -= spent
+                    if self.vitality_mode == "x2":
+                        left -= left % 60
+                    self._note(f"You spent {spent} Vitality yourself. "
+                               f"Remaining budget: {max(0, left)}.")
+                    if left < 30:
+                        raise RewardsError("Today's Vitality budget is used up. "
+                                           "This reward was left for you to claim.")
+                    mult = 2 if self.vitality_mode != "x1" and left >= 60 else 1
+                if current < 30:
+                    raise RewardsError("Unexpected Vitality change. No claim sent.")
+                if selected != mult:
+                    current = self._choose_multiplier(read, mult)
+                elif current < 30 * mult:
+                    raise RewardsError("Not enough Vitality for the selected multiplier.")
+                balance = current
+                self._claim("vitality", f"{target} x{mult} ({30 * mult} Vitality)", 754, 509)
             result = self._stable(lambda img: gauntlet.receipt(self.reader, img),
                                   "Gauntlet receipt not confirmed.", timeout=self.loading_timeout)
-            self._verified("gauntlet_complete", f"Obtained after x{mult} claim")
+            cost = 30 * mult
+            if opened == "receipt":
+                # Its price is not shown here; the next dialog corrects the balance.
+                self._note(f"You claimed this reward yourself; counted as x{mult}.")
+            else:
+                self._verified("gauntlet_complete", f"Obtained after x{mult} claim")
             left -= cost
-            balance = current - cost
+            balance -= cost
             self._note(f"{target} x{mult} completed. Remaining budget: {left}.")
             if left and result == "repeat":
                 self._click(809, 662)
