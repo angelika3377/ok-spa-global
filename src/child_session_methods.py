@@ -121,9 +121,30 @@ def install_child_session_methods(tab_module=None, device_manager_module=None) -
 
     tab_class = tab_module.ChildSessionTab
     if not getattr(tab_class, _TAB_FLAG, False):
+        original_init = tab_class.__init__
+        original_apply_status = tab_class._apply_status
         original_enable = tab_class.enable_child_sessions
         original_login_complete = tab_class._on_login_complete
         original_stop = tab_class.stop_session
+
+        def init(self, *args, **kwargs):
+            original_init(self, *args, **kwargs)
+            if hasattr(self, "aspect_view"):
+                try:
+                    from src.child_session_preview import add_preview_controls
+
+                    add_preview_controls(self)
+                except Exception as exc:
+                    logger.error(f"failed to add child session preview controls: {exc}")
+
+        def apply_status(self, status):
+            result = original_apply_status(self, status)
+            # The upstream handler discards old launch generations.
+            if self._status is status and not self._disposed:
+                from src.child_session_preview import sync_window_status
+
+                sync_window_status(self, status)
+            return result
 
         def enable_child_sessions(self, *args, **kwargs):
             result = original_enable(self, *args, **kwargs)
@@ -153,6 +174,8 @@ def install_child_session_methods(tab_module=None, device_manager_module=None) -
                 logger.error(f"failed to restore the capture and interaction methods: {exc}")
             return result
 
+        tab_class.__init__ = init
+        tab_class._apply_status = apply_status
         tab_class.enable_child_sessions = enable_child_sessions
         tab_class._on_login_complete = _on_login_complete
         tab_class.stop_session = stop_session

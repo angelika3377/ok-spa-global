@@ -37,6 +37,7 @@ class TestUiPatchGuard(unittest.TestCase):
             ("About changelog", guard.UPDATE_CHANGELOG_UI_REQUIREMENTS),
             ("run bar launch stage", guard.RUN_BAR_PHASE_REQUIREMENTS),
             ("child session methods", guard.CHILD_SESSION_METHODS_REQUIREMENTS),
+            ("child session capture", guard.CHILD_SESSION_CAPTURE_REQUIREMENTS),
         ):
             with self.subTest(feature=feature):
                 result = guard.check_ui_patch(feature, requirements)

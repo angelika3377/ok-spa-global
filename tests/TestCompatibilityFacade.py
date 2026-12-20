@@ -34,6 +34,10 @@ class TestOkScriptCompatibilityFacade(unittest.TestCase):
                 "src.capture_health",
                 install_capture_health=self._installer("capture_health"),
             ),
+            "src.child_session_capture": _module(
+                "src.child_session_capture",
+                install_child_session_capture=self._installer("child_session_capture"),
+            ),
             "src.wgc_compat": _module(
                 "src.wgc_compat", install_wgc_compat=self._installer("wgc")
             ),
@@ -122,6 +126,7 @@ class TestOkScriptCompatibilityFacade(unittest.TestCase):
             [
                 ("config_guard", (), {}),
                 ("capture_health", (), {}),
+                ("child_session_capture", (), {}),
                 ("wgc", (), {}),
             ],
         )
@@ -135,6 +140,7 @@ class TestOkScriptCompatibilityFacade(unittest.TestCase):
             [
                 ("config_guard", (), {}),
                 ("capture_health", (), {}),
+                ("child_session_capture", (), {}),
                 ("privacy", (app,), {}),
                 ("error_screenshots", (app,), {}),
                 ("log_export", (), {}),
@@ -168,6 +174,7 @@ class TestOkScriptCompatibilityFacade(unittest.TestCase):
             [
                 ("config_guard", (), {}),
                 ("capture_health", (), {}),
+                ("child_session_capture", (), {}),
                 ("error_screenshots", (app,), {}),
                 ("log_export", (), {}),
                 ("child_session_python", (), {}),

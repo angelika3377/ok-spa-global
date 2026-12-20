@@ -13,6 +13,8 @@ Framework surfaces covered by the installers behind this facade:
   the aliases already imported into ``ok.*`` modules.
 * Capture health: ``ok.device.capture_methods.base.BaseCaptureMethod.get_frame``
   (passive counters only, read by the log exporter).
+* Child session: ``ok.device.capture_methods.child_session.ChildSessionCaptureMethod``
+  uses a dedicated agent connection for WGC frames.
 * Screenshot privacy: ``ok.core.screenshot.Screenshot.to_pil_image`` and
   ``ok.notification.manager.NotificationManager._send``.
 * Error capture: ``ok.task.TaskExecutor.error_screenshot_name``,
@@ -60,9 +62,11 @@ def _install_wgc_probe():
 def _install_foundations():
     from src.config_guard import install_config_guard
     from src.capture_health import install_capture_health
+    from src.child_session_capture import install_child_session_capture
 
     install_config_guard()
     install_capture_health()
+    install_child_session_capture()
 
 
 def _install_runtime_policies(app):

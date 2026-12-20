@@ -699,9 +699,9 @@ class ChildSessionGameLauncher:
             described = _describe_process(launcher_pid)
             if described is not None:
                 name, _cmdline, exe = described
-                from src.quick_launch import LAUNCHER_EXE_NAME, LAUNCHER_UI_EXE_NAME
+                from src.quick_launch import LAUNCHER_EXE_NAME, LAUNCHER_UI_EXE_NAMES
 
-                is_launcher = (name == LAUNCHER_UI_EXE_NAME.lower()
+                is_launcher = (name in [ui.lower() for ui in LAUNCHER_UI_EXE_NAMES]
                                or (name == LAUNCHER_EXE_NAME.lower() and 'silverpalace' in exe))
                 if is_launcher:
                     if _kill_process(launcher_pid):

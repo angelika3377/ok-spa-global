@@ -148,6 +148,12 @@ class TestChildSessionHooks(unittest.TestCase):
                 self.device_manager = device_manager
                 self.calls = []
                 self._stopping = False
+                self._status = {}
+                self._disposed = False
+
+            def _apply_status(self, status):
+                if status.get("generation") == 1:
+                    self._status = status
 
             def enable_child_sessions(self, *args, **kwargs):
                 self.calls.append("enable")
@@ -180,6 +186,26 @@ class TestChildSessionHooks(unittest.TestCase):
         with patch.object(methods, "guard_ui_patch", return_value=True):
             self.assertTrue(methods.install_child_session_methods(tab_module, manager_module))
         return tab_module.ChildSessionTab(manager), manager_module.DeviceManager
+
+    def test_delayed_child_window_updates_the_run_bar_only_for_active_session(self):
+        manager = _FakeDeviceManager.build(capture="ChildSession", interaction="ChildSession")
+        manager.hwnd_window = types.SimpleNamespace(is_child_session=True)
+        manager.capture_method = types.SimpleNamespace()
+        tab, _ = self._install(manager)
+        device = manager.get_preferred_device()
+        ready = {"exists": True, "width": 1920, "height": 1080}
+        tab._apply_status({"generation": 1, "agent": {"exists": False}})
+        self.assertFalse(device["connected"])
+        tab._apply_status({"generation": 1, "agent": ready})
+        self.assertTrue(device["connected"])
+        self.assertEqual(device["resolution"], "1920x1080")
+        tab._apply_status({"generation": 0, "agent": None})
+        self.assertTrue(device["connected"])
+        tab._apply_status({"generation": 1, "agent": None})
+        self.assertFalse(device["connected"])
+        manager.config["capture"] = "WGC"
+        tab._apply_status({"generation": 1, "agent": ready})
+        self.assertFalse(device["connected"])
 
     def test_enable_login_and_stop_switch_then_restore(self):
         manager = _FakeDeviceManager.build()
@@ -264,6 +290,8 @@ class TestChildSessionHooks(unittest.TestCase):
             {
                 "ok.ui.qt.child_session.child_session_tab": (
                     "ChildSessionTab",
+                    "ChildSessionTab.__init__",
+                    "ChildSessionTab._apply_status",
                     "ChildSessionTab.enable_child_sessions",
                     "ChildSessionTab._on_login_complete",
                     "ChildSessionTab.stop_session",
