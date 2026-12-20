@@ -118,11 +118,17 @@ PROGRESS_CURRENT_KEY = "Daily Plan Current"
 PROGRESS_DONE_KEY = "Daily Plan Done"
 PROGRESS_TOTAL_KEY = "Daily Plan Total"
 PROGRESS_PREFIX = "Daily Plan State: "
+RESULT_REASON_PREFIX = "Daily Plan Reason: "
 
 
 def step_state_key(step_id: str) -> str:
     """Stable task-info key holding the last published state of one step."""
     return f"{PROGRESS_PREFIX}{step_id}"
+
+
+def step_reason_key(step_id: str) -> str:
+    """Stable task-info key holding the failure/skip explanation for one step."""
+    return f"{RESULT_REASON_PREFIX}{step_id}"
 
 
 def validate_order(value) -> str | None:

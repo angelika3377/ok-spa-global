@@ -27,18 +27,27 @@ class ModuleResult:
     outcome: str | None = None
     returned_home: bool | None = None
     claim_confirmed: bool = False
-    guard_pending: bool = False
     notes: list[str] = field(default_factory=list)
     report: str = ""
+    # Per-step final states for a module that runs several steps (rewards,
+    # extras).  Empty for single-step modules; readers fall back to ``status``.
+    steps: dict[str, str] = field(default_factory=dict)
+    # Per-step explanations for failed/partial/skipped outcomes; surfaced as
+    # hover text beside the step title.  Successful steps need no explanation.
+    reasons: dict[str, str] = field(default_factory=dict)
 
     def as_dict(self):
         return asdict(self)
 
 
-def aggregate_status(results):
+def aggregate_status(results, *, cancelled=False):
     """A daily run succeeds only when every module finished and returned home."""
+    if cancelled:
+        return "stopped"
     if not results:
         return "failed"
+    if any(result.status == "stopped" for result in results):
+        return "stopped"
     if any(result.status == "blocked" for result in results):
         return "blocked"
     if any(result.status == "failed" for result in results):
@@ -51,9 +60,9 @@ def aggregate_status(results):
 
 
 def build_report(*, run_id, started_at, finished_at, duration_seconds, results, message="",
-                 task_name="AutoDailyTask"):
+                 task_name="AutoDailyTask", cancelled=False):
     """Build a JSON-safe report; never include raw frames, OCR boxes, or UIDs."""
-    status = aggregate_status(results)
+    status = aggregate_status(results, cancelled=cancelled)
     return {
         "schema": REPORT_SCHEMA,
         "task": task_name,

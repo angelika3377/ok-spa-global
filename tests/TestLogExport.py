@@ -176,6 +176,60 @@ class TestErrorAwareLogExport(unittest.TestCase):
         self.assertTrue("line 000000" not in tail)
         self.assertTrue(tail.endswith("\n"))
 
+    def test_scripts_notes_and_archives_under_logs_are_not_exported(self):
+        _write(self.logs / "_probe_capture.py", b"print('probe')\n" * 50, age_seconds=HOUR)
+        _write(self.logs / "release-notes.md", b"# notes\n" * 50, age_seconds=HOUR)
+        _write(self.logs / "tools" / "build.ps1", b"Write-Host hi\n" * 50, age_seconds=HOUR)
+        _write(self.logs / "tools" / "run.bat", b"@echo off\n" * 50, age_seconds=HOUR)
+        _write(self.logs / "icon-diag" / "patch.zip", b"PK" + b"z" * 20_000, age_seconds=HOUR)
+        _write(self.logs / "ok-script.log", b"2026-12-19 INFO started\n" * 20, age_seconds=HOUR)
+        _write(self.logs / "ok-script.2026-12-18.log", b"2026-12-18 INFO old\n" * 20, age_seconds=2 * HOUR)
+        _write(self.logs / "ok-spa-diagnostics.jsonl", b'{"event": "start"}\n' * 20, age_seconds=HOUR)
+        _write(self.logs / "ok-spa-diagnostics.jsonl.1", b'{"event": "rotated"}\n' * 20, age_seconds=HOUR)
+        _write(self.logs / "mcp" / "connection.json", b'{"port": 8765}', age_seconds=HOUR)
+
+        result, names, manifest = self._build()
+
+        for expected in (
+            "logs/ok-script.log",
+            "logs/ok-script.2026-12-18.log",
+            "logs/ok-spa-diagnostics.jsonl",
+            "logs/ok-spa-diagnostics.jsonl.1",
+            "logs/mcp/connection.json",
+        ):
+            self.assertIn(expected, names)
+            self.assertIn(expected, result.included)
+        for unwanted in (
+            "logs/_probe_capture.py",
+            "logs/release-notes.md",
+            "logs/tools/build.ps1",
+            "logs/tools/run.bat",
+            "logs/icon-diag/patch.zip",
+        ):
+            self.assertNotIn(unwanted, names)
+            self.assertNotIn(unwanted, result.skipped_too_large)
+        # Development scratch is ignored, not reported as aged out.
+        self.assertEqual(result.skipped_old, 0)
+
+    def test_extracted_old_exports_and_scratch_dirs_are_skipped(self):
+        old = self.logs / "analysis_20261219_132924"
+        _write(old / "export_info.txt", b"included: 18\n", age_seconds=HOUR)
+        _write(old / "logs" / "ok-script.log", b"2026-12-19 old export\n" * 20, age_seconds=HOUR)
+        _write(old / "screenshots" / "error" / "old_error.png", b"\x89PNG" + b"o" * 5000, age_seconds=HOUR)
+        _write(self.logs / "nested" / "logs" / "ok-script.log", b"nested copy\n" * 20, age_seconds=HOUR)
+        _write(self.logs / "__pycache__" / "cached.json", b"{}", age_seconds=HOUR)
+        _write(self.logs / "mcp" / "observations" / "obs.png", b"\x89PNG" + b"x" * 10_000, age_seconds=HOUR)
+        _write(self.logs / "ok-script.log", b"line\n" * 50, age_seconds=HOUR)
+
+        _result, names, _manifest = self._build()
+
+        self.assertIn("logs/ok-script.log", names)
+        self.assertIn("logs/mcp/observations/obs.png", names)
+        self.assertEqual([name for name in names if name.startswith("logs/analysis_")], [])
+        self.assertNotIn("logs/nested/logs/ok-script.log", names)
+        self.assertNotIn("logs/__pycache__/cached.json", names)
+        self.assertFalse(any("old_error.png" in name for name in names))
+
     def test_install_swaps_the_framework_builder_once(self):
         original = framework_export.build_log_archive
         self.addCleanup(setattr, framework_export, "build_log_archive", original)

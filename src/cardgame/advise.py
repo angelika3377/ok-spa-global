@@ -60,6 +60,9 @@ def val(c):
     return 11 if c[0] == 'A' else min(10, RANKS.index(c[0]) + 2)
 
 
+# Chips that one level adds, used to read a hand's level back from its chips.
+LEVEL_CHIPS = {'散证': 10, '族中秘闻': 40, '四家族': 40, '成对': 15, '双发': 20,
+               '同族': 15, '连环': 30, '三方': 20, '三二互证': 25}
 suit_bonus = {'金月之冠': 'M', '霜雪之冠': 'S', '血蔷之冠': 'R', '长风之冠': 'F'}
 
 
@@ -77,6 +80,7 @@ def evaluate(cards, st, joy=(), discards=4):
         if len(set(v)) == 5 and all(1 <= b - a <= 2 for a, b in zip(v, v[1:])):
             name = '族中秘闻' if name == '同族' else '连环'
     blue, red = st['levels'].get(name, BASE[name])
+    level = 1 + max(0, blue - BASE[name][0]) // LEVEL_CHIPS[name]
     cnt = Counter(c[0] for c in cards)
     if 'radiate' in ks:  # 辐射: every played card scores
         used = list(cards)
@@ -103,6 +107,8 @@ def evaluate(cards, st, joy=(), discards=4):
                     red += 2
                 elif effect == '偶合之冠' and even:
                     red += 4
+                elif effect == '奇巧之冠' and c[0] in 'A9753':
+                    blue += 31
                 elif effect == '首秀' and face:
                     red += 6
                 elif effect == '上流阶层' and face:
@@ -133,9 +139,9 @@ def evaluate(cards, st, joy=(), discards=4):
             blue += 60
         if n == '二进之冠' and len(used) == 2:
             red += 15
-        if offline and n == '同乐之冠' and flush:
+        if n == '同乐之冠' and flush:
             red += 10
-        if offline and n == '镜中之冠' and name in ('双发', '三二互证'):
+        if n == '镜中之冠' and name in ('双发', '三二互证'):
             red += 10
         if n == '血亲之冠' and flush:
             blue += 60
@@ -151,6 +157,14 @@ def evaluate(cards, st, joy=(), discards=4):
             red *= 3
         if n == '饱和集' and len(used) == 5:
             red += 4
+        if n == '众者之冠' and name in ('三方', '三二互证', '四家族'):
+            red += 12
+        if n == '三位之冠' and name in ('三方', '三二互证', '四家族'):
+            blue += 80
+        if n == '高等教育':
+            blue += 15 * level
+        if n == '孤行之冠':
+            red += 4 * (len(cards) - len(used))
         if n == '弃子之冠':
             blue += 20 * (len(cards) - len(used))
         if n == '互斥集' and len(used) >= 2 and len(cnt) == len(cards):

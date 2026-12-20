@@ -209,6 +209,10 @@ class TestTaskDiagnosticsMixin(unittest.TestCase):
         entries = read_entries(self.path)
         self.assertEqual(["run_start", "run_error"], [entry["event"] for entry in entries])
         self.assertEqual("ValueError", entries[-1]["error_type"])
+        site = entries[-1]["failure_site"]
+        self.assertEqual("tests/TestDiagnosticLog.py", site["file"])
+        self.assertEqual("run", site["function"])
+        self.assertGreater(site["line"], 0)
 
     def test_trigger_normal_polls_are_not_logged_but_errors_are(self):
         trigger = object.__new__(DummyTriggerTask)
@@ -218,6 +222,9 @@ class TestTaskDiagnosticsMixin(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "trigger failed"):
             failing.run()
         self.assertEqual(["run_error"], self.events())
+        site = read_entries(self.path)[-1]["failure_site"]
+        self.assertEqual("tests/TestDiagnosticLog.py", site["file"])
+        self.assertEqual("run", site["function"])
 
     def test_terminal_click_is_logged_once_and_relative_call_is_deduplicated(self):
         self.assertTrue(self.task.click(0.5, 0.5))

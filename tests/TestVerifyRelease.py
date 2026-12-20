@@ -213,9 +213,12 @@ class VerifyReleaseTests(unittest.TestCase):
                 self.assertProblem(self.fx.verify(), "file table entry")
 
     def test_development_artefacts_in_manifest_or_archive_are_rejected(self):
-        for rel in ("logs/run.log", "configs/settings.json", "reports/daily/a.json",
+        for rel in ("logs/run.log", "src/logs/run.log", "configs/settings.json", "reports/daily/a.json",
                     "screenshots/a.png", "cache/x.bin", "site/index.html", ".venv/pyvenv.cfg",
-                    "src/__pycache__/app.cpython-312.pyc", "src/app.pyc", ".git/config"):
+                    "src/__pycache__/app.cpython-312.pyc", "src/app.pyc", ".git/config",
+                    "python/Lib/site-packages/pkg/__pycache__/mod.cpython-312.pyc",
+                    "python/Lib/site-packages/pkg/mod.pyc",
+                    "python/Lib/site-packages/pkg/.git/config"):
             with self.subTest(rel=rel):
                 files = dict(self.fx.files)
                 files[rel] = b"artifact"
@@ -224,6 +227,21 @@ class VerifyReleaseTests(unittest.TestCase):
                 members[PREFIX + "pyappify-package.json"] = manifest
                 self.fx.rebuild_full(members=members)
                 self.assertProblem(self.fx.verify(), "development artefact")
+
+    def test_vendored_package_dirs_named_like_runtime_output_are_allowed(self):
+        for rel in ("python/Lib/site-packages/opentelemetry/logs/__init__.py",
+                    "python/Lib/site-packages/opentelemetry/logs/py.typed",
+                    "python/Lib/site-packages/pkg/cache/__init__.py",
+                    "python/Lib/site-packages/pkg/reports/__init__.py"):
+            with self.subTest(rel=rel):
+                files = dict(self.fx.files)
+                files[rel] = b"dependency"
+                manifest = manifest_bytes(VERSION, files)
+                members = {PREFIX + r: data for r, data in files.items()}
+                members[PREFIX + "pyappify-package.json"] = manifest
+                self.fx.rebuild_full(members=members)
+                result = self.fx.verify()
+                self.assertTrue(result.ok, result.problems)
 
     def test_unlisted_artefact_in_archive_is_rejected(self):
         members = {PREFIX + rel: data for rel, data in self.fx.files.items()}
@@ -346,6 +364,10 @@ class VerifyReleaseTests(unittest.TestCase):
         self.assertEqual(vr.forbidden_path("logs/mcp/a.json"), "logs")
         self.assertEqual(vr.forbidden_path("src/mod.pyc"), "mod.pyc")
         self.assertIsNone(vr.forbidden_path(".gitignore"))
+        self.assertIsNone(vr.forbidden_path("python/Lib/site-packages/opentelemetry/logs/__init__.py"))
+        self.assertEqual(vr.forbidden_path("src/logs/run.log"), "logs")
+        self.assertEqual(
+            vr.forbidden_path("python/Lib/site-packages/pkg/__pycache__/mod.pyc"), "__pycache__")
 
 
 if __name__ == "__main__":

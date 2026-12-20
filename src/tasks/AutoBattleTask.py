@@ -3,7 +3,14 @@ import time
 
 from ok import Logger, communicate
 from src.battle_vision import find_combat_hud, find_locked_marker
-from src.combat_input import combat_input, send_lock_click
+from src.combat_input import (
+    clear_interrupt_presses,
+    combat_input,
+    drain_interrupt_presses,
+    host_left_button_down,
+    send_lock_click,
+    supports_stationary_click,
+)
 from src.diagnostic_log import record_diagnostic
 from src.held_inputs import register_pause_listener
 from src.runtime_clock import active_monotonic
@@ -204,10 +211,40 @@ class AutoBattleTask(ForegroundGuard, GameTriggerTask):
             if not self._holding_attack:
                 self.mouse_down(key="left")
                 self._holding_attack = True
+                if self._uses_host_pointer():
+                    # Our own lock click / prompt input must not be mistaken
+                    # for a manual dodge or resolve on the next poll.
+                    clear_interrupt_presses()
                 record_diagnostic(
                     self, "attack_hold", action="press",
                     result="ok", reason=reason,
                 )
+
+    def _uses_host_pointer(self):
+        """Whether the hold is real OS input whose state can be probed."""
+        interaction = getattr(getattr(self, "executor", None), "interaction", None)
+        return supports_stationary_click(interaction)
+
+    def _attack_hold_lost(self):
+        """Why a hold the task still tracks is gone, or None if it is intact.
+
+        A manual left click releases the OS button behind the task's back, and
+        a manual Shift / right-click (dodge / resolve) makes the game drop the
+        combo while the button stays down.  Neither passes through the task's
+        release paths, so without this probe the hold stays "held" forever
+        until a prompt response happens to release and resume it.
+        """
+        if not self._uses_host_pointer():
+            return None
+        down = host_left_button_down()
+        if down is None:
+            return None
+        if not down:
+            return "left_button_released"
+        foreign = drain_interrupt_presses()
+        if foreign:
+            return "foreign_" + "_".join(foreign)
+        return None
 
     def _record_state(self, state, *, interval=2.0, **fields):
         """Log state changes immediately and heartbeats at a bounded rate."""
@@ -299,6 +336,18 @@ class AutoBattleTask(ForegroundGuard, GameTriggerTask):
             and now - previous_hud <= self._session_gap()
         )
         was_holding = self._holding_attack
+        if was_holding:
+            lost_reason = self._attack_hold_lost()
+            if lost_reason is not None:
+                # The real button state says the combo was interrupted outside
+                # this task.  Drop the stale hold and press again below rather
+                # than waiting for a prompt response to reset the flag.
+                record_diagnostic(
+                    self, "attack_hold", action="lost", result="ok",
+                    reason=lost_reason,
+                )
+                self._release_attack("attack_hold_lost")
+                was_holding = False
         if was_holding and not continuing_session:
             # The trigger loop may have been paused without a missing-HUD
             # tick. Do not carry a stale hold into a later, separate fight.

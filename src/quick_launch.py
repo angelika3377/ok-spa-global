@@ -79,6 +79,23 @@ LAUNCHER_MAX_RESTARTS = 2
 LAUNCH_CONFIRM_TIMEOUT = 30.0
 LAUNCH_CONFIRM_POLL_INTERVAL = 0.25
 
+# The child-session launch helper turns the game window into a borderless window
+# that covers the child session's desktop.  This only changes the window style
+# at runtime; the game's saved display settings (shared with the main session)
+# are never touched.
+FULLSCREEN_WINDOW_TIMEOUT = 90.0
+FULLSCREEN_WINDOW_POLL_INTERVAL = 0.5
+FULLSCREEN_SETTLE_DELAY = 0.6
+FULLSCREEN_APPLY_ATTEMPTS = 3
+_BORDERLESS_REMOVE_STYLES = (
+    'WS_CAPTION', 'WS_THICKFRAME', 'WS_BORDER', 'WS_DLGFRAME', 'WS_SYSMENU',
+    'WS_MINIMIZEBOX', 'WS_MAXIMIZEBOX', 'WS_MAXIMIZE', 'WS_MINIMIZE',
+)
+_BORDERLESS_ADD_STYLES = ('WS_POPUP', 'WS_VISIBLE', 'WS_CLIPSIBLINGS', 'WS_CLIPCHILDREN')
+_BORDERLESS_REMOVE_EXSTYLES = (
+    'WS_EX_WINDOWEDGE', 'WS_EX_CLIENTEDGE', 'WS_EX_DLGMODALFRAME', 'WS_EX_STATICEDGE',
+)
+
 # A closing game process can linger for a few seconds after its window is gone.
 # Wait for it to exit (then launch once) or for a starting window to appear
 # (then restore it) instead of giving up or starting a duplicate process.
@@ -121,6 +138,38 @@ class _LaunchCancelled(Exception):
 # and finishes the run bar's "starting" state, so all launcher waits just need
 # to unwind quietly without showing an error.
 _cancel_check: ContextVar = ContextVar('quick_launch_cancel_check', default=None)
+
+# Set by the child-session launch helper (src.child_session_launch) so the
+# launcher stages it drives are written to its status file.  The helper runs in
+# another process, so ok-script's starting_emulator events emitted here never
+# reach the run bar.  ``reporter(phase, message, remaining)`` is called from the
+# thread that is driving the launcher; ``remaining`` is the seconds left until
+# the launcher update times out, or None when the stage has no deadline.
+_launch_reporter: ContextVar = ContextVar('quick_launch_launch_reporter', default=None)
+
+# The launcher window this launch is driving: its pid, and whether this process
+# started the launcher (a reused launcher belongs to the user).
+_active_launch: dict = {'launcher_pid': None, 'launcher_owned': False}
+
+
+def _report_launch_progress(phase: str, message: str, remaining: float | None = None) -> None:
+    reporter = _launch_reporter.get()
+    if reporter is None:
+        return
+    try:
+        reporter(phase, message, remaining)
+    except Exception as e:
+        logger.debug(f'failed to report the launch stage: {e}')
+
+
+def _window_pid(hwnd) -> int | None:
+    try:
+        import win32process
+
+        _thread, pid = win32process.GetWindowThreadProcessId(hwnd)
+        return int(pid) or None
+    except Exception:
+        return None
 
 
 def _raise_if_cancelled() -> None:
@@ -307,6 +356,128 @@ def restore_game_window(*, quiet: bool = False) -> int:
     else:
         logger.warning(f'could not bring the running Silver Palace window {hwnd} to the front')
     return hwnd
+
+
+def enable_dpi_awareness() -> None:
+    """Use physical pixels for Win32/UIA coordinates in the calling process."""
+    if os.name != 'nt':
+        return
+    try:
+        import ctypes
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        except Exception:
+            ctypes.windll.user32.SetProcessDPIAware()
+    except Exception as e:
+        logger.debug(f'failed to enable DPI awareness: {e}')
+
+
+def _screen_size() -> tuple[int, int]:
+    import win32api
+    import win32con
+    return (win32api.GetSystemMetrics(win32con.SM_CXSCREEN),
+            win32api.GetSystemMetrics(win32con.SM_CYSCREEN))
+
+
+def _style_flags(win32con, names) -> int:
+    value = 0
+    for name in names:
+        value |= getattr(win32con, name, 0)
+    return value
+
+
+def is_window_borderless_fullscreen(hwnd, screen_size: tuple[int, int] | None = None) -> bool:
+    """Return whether the window has no frame and covers the whole desktop."""
+    if os.name != 'nt' or not hwnd:
+        return False
+    try:
+        import win32con
+        import win32gui
+        if not win32gui.IsWindow(hwnd) or not win32gui.IsWindowVisible(hwnd) or win32gui.IsIconic(hwnd):
+            return False
+        style = win32gui.GetWindowLong(hwnd, win32con.GWL_STYLE)
+        if style & _style_flags(win32con, ('WS_CAPTION', 'WS_THICKFRAME', 'WS_BORDER')):
+            return False
+        left, top, right, bottom = win32gui.GetWindowRect(hwnd)
+        width, height = screen_size or _screen_size()
+        return (width > 0 and height > 0 and left <= 0 and top <= 0
+                and right - left >= width and bottom - top >= height)
+    except Exception as e:
+        logger.debug(f'failed to read the window style of {hwnd}: {e}')
+        return False
+
+
+def make_window_borderless_fullscreen(hwnd) -> bool:
+    """Give the window a borderless popup style and stretch it over the desktop.
+
+    A minimized or maximized window is restored first so Windows recomputes its
+    placement from the new style.  The call is best effort: failures are logged
+    and reported as False.
+    """
+    if os.name != 'nt' or not hwnd:
+        return False
+    try:
+        import win32con
+        import win32gui
+        if not win32gui.IsWindow(hwnd):
+            return False
+        width, height = _screen_size()
+        if width <= 0 or height <= 0:
+            return False
+        style = win32gui.GetWindowLong(hwnd, win32con.GWL_STYLE)
+        if win32gui.IsIconic(hwnd) or style & win32con.WS_MAXIMIZE:
+            win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+            style = win32gui.GetWindowLong(hwnd, win32con.GWL_STYLE)
+        new_style = ((style & ~_style_flags(win32con, _BORDERLESS_REMOVE_STYLES))
+                     | _style_flags(win32con, _BORDERLESS_ADD_STYLES))
+        exstyle = win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE)
+        new_exstyle = exstyle & ~_style_flags(win32con, _BORDERLESS_REMOVE_EXSTYLES)
+        if new_style != style:
+            win32gui.SetWindowLong(hwnd, win32con.GWL_STYLE, new_style)
+        if new_exstyle != exstyle:
+            win32gui.SetWindowLong(hwnd, win32con.GWL_EXSTYLE, new_exstyle)
+        flags = win32con.SWP_FRAMECHANGED | win32con.SWP_SHOWWINDOW
+        win32gui.SetWindowPos(hwnd, win32con.HWND_TOP, 0, 0, width, height, flags)
+        _activate_window(hwnd)
+        return is_window_borderless_fullscreen(hwnd, (width, height))
+    except Exception as e:
+        logger.warning(f'failed to make window {hwnd} borderless fullscreen: {e}')
+        return False
+
+
+def ensure_game_window_borderless_fullscreen(hwnd: int | None = None, *,
+                                             timeout: float | None = None) -> bool:
+    """Wait for the game window, then make it a borderless fullscreen window.
+
+    Only the child-session launch helper calls this after the official launcher
+    started the game: the game renders in its own Windows session there and the
+    default window frame wastes desktop space.  Failures are logged and never
+    abort the launch.
+    """
+    if os.name != 'nt':
+        return False
+    timeout = FULLSCREEN_WINDOW_TIMEOUT if timeout is None else timeout
+    deadline = time.monotonic() + timeout
+    while not hwnd:
+        hwnd = find_game_window()
+        if hwnd:
+            break
+        if time.monotonic() >= deadline:
+            logger.warning(
+                f'game window did not appear within {timeout:.0f}s; borderless fullscreen was skipped')
+            return False
+        time.sleep(FULLSCREEN_WINDOW_POLL_INTERVAL)
+    for attempt in range(1, FULLSCREEN_APPLY_ATTEMPTS + 1):
+        if make_window_borderless_fullscreen(hwnd):
+            time.sleep(FULLSCREEN_SETTLE_DELAY)
+            if is_window_borderless_fullscreen(hwnd):
+                logger.info(f'game window {hwnd} is borderless fullscreen')
+                return True
+        if attempt < FULLSCREEN_APPLY_ATTEMPTS:
+            logger.debug(f'borderless fullscreen attempt {attempt} for window {hwnd} did not stick, retrying')
+            time.sleep(FULLSCREEN_WINDOW_POLL_INTERVAL)
+    logger.warning(f'could not make the game window {hwnd} borderless fullscreen')
+    return False
 
 
 def _registry_install_roots() -> list[str]:
@@ -688,6 +859,7 @@ def _wait_for_launcher_window(timeout: float | None = None) -> int:
     deadline = time.monotonic() + timeout
     while True:
         _raise_if_cancelled()
+        _report_launch_progress('launcher', '正在等待官方启动器窗口出现')
         hwnd = find_launcher_window()
         if hwnd:
             return hwnd
@@ -792,12 +964,16 @@ def _wait_for_start_button(timeout: float | None = None, update_timeout: float |
     last_progress_emit = 0.0
     missing_since = None
     launcher_restarts = 0
+    status_hwnd = None
     while True:
         _raise_if_cancelled()
         now = time.monotonic()
         hwnd = find_launcher_window()
         if hwnd:
             missing_since = None
+            if hwnd != status_hwnd:
+                status_hwnd = hwnd
+                _active_launch['launcher_pid'] = _window_pid(hwnd)
             try:
                 _ensure_window_visible(hwnd)
             except Exception as e:
@@ -817,6 +993,7 @@ def _wait_for_start_button(timeout: float | None = None, update_timeout: float |
                         update_deadline = now + update_timeout
                         logger.info(
                             f'official launcher needs an update before start: 「{button.text}」')
+                    _report_launch_progress('update_action', f'官方启动器需要更新：{button.text}')
                     label = _normalize_status_text(button.text)
                     clicks = update_clicks.get(label, 0)
                     last_click = update_click_times.get(label, 0.0)
@@ -846,7 +1023,13 @@ def _wait_for_start_button(timeout: float | None = None, update_timeout: float |
                         last_log_time = now
                     if now - last_progress_emit >= LAUNCHER_UPDATE_PROGRESS_INTERVAL:
                         _emit_update_progress(update_deadline - now)
+                        _report_launch_progress(
+                            'updating', f'官方启动器正在更新：{button.text}', update_deadline - now)
                         last_progress_emit = now
+                elif kind == 'running':
+                    _report_launch_progress('starting_game', '官方启动器显示游戏正在运行，正在等待游戏窗口')
+                else:
+                    _report_launch_progress('waiting_start', '正在等待官方启动器就绪')
         elif update_started and launcher_exe:
             if missing_since is None:
                 missing_since = now
@@ -855,8 +1038,11 @@ def _wait_for_start_button(timeout: float | None = None, update_timeout: float |
                   and not _launcher_process_ids()):
                 logger.info('official launcher exited during update, restarting it')
                 launch_launcher(launcher_exe)
+                _report_launch_progress('restarting', '官方启动器在更新时退出，正在重新打开')
                 launcher_restarts += 1
                 missing_since = None
+        if not hwnd:
+            _report_launch_progress('launcher', '正在等待官方启动器窗口出现')
         now = time.monotonic()
         if update_started:
             if now >= update_deadline:
@@ -915,6 +1101,10 @@ def _wait_for_game_process(timeout: float | None = None, existing_pids: set[int]
     while True:
         _raise_if_cancelled()
         if require_window:
+            _report_launch_progress('starting_game', '官方启动器显示游戏正在运行，正在等待游戏窗口')
+        else:
+            _report_launch_progress('starting_game', '已点击「开始游戏」，正在等待游戏进程启动')
+        if require_window:
             if find_game_window():
                 return True
         elif existing_pids:
@@ -927,21 +1117,37 @@ def _wait_for_game_process(timeout: float | None = None, existing_pids: set[int]
         time.sleep(LAUNCH_CONFIRM_POLL_INTERVAL)
 
 
-def launch_via_official_launcher(device: dict | None = None) -> int:
-    """Start the official launcher if needed, click 开始游戏, and confirm the game process."""
+def launch_via_official_launcher(device: dict | None = None, launcher_exe: str | None = None) -> int:
+    """Start the official launcher if needed, click 开始游戏, and confirm the game process.
+
+    ``launcher_exe`` lets the child-session launch helper use the path that was
+    resolved on the host desktop; when it is omitted the path is resolved here.
+    """
     _raise_if_cancelled()
-    launcher_exe = resolve_launcher_exe(device)
+    if launcher_exe is None:
+        launcher_exe = resolve_launcher_exe(device)
+    else:
+        resolved = normalize_launcher_exe(launcher_exe)
+        if not resolved:
+            raise QuickLaunchError(_LAUNCHER_PATH_INVALID.format(path=launcher_exe))
+        launcher_exe = resolved
     existing_game_pids = _game_process_ids()
+    _active_launch['launcher_pid'] = None
+    _active_launch['launcher_owned'] = False
     hwnd = find_launcher_window()
     if hwnd:
         logger.info('official Silver Palace launcher is already running, reusing its window')
     else:
+        _report_launch_progress('launcher', '正在打开官方启动器')
         launch_launcher(launcher_exe)
+        _active_launch['launcher_owned'] = True
+        _report_launch_progress('launcher', '正在等待官方启动器窗口出现')
         hwnd = _wait_for_launcher_window()
         if not hwnd:
             raise QuickLaunchError('官方启动器已启动，但没有找到启动器窗口。请手动打开官方启动器后重试。')
     hwnd, _button = _wait_for_start_button(launcher_exe=launcher_exe)
     _raise_if_cancelled()
+    _report_launch_progress('starting_game', f'正在点击官方启动器的「{START_BUTTON_TEXT}」')
     clicked = click_start_button(hwnd)
     if clicked:
         if existing_game_pids:

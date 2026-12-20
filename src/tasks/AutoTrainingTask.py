@@ -26,7 +26,7 @@ TRAINING_REPORTS_DIR = Path("reports") / "training"
 
 
 class AutoTrainingTask(AutoDailyTask):
-    """Select and clear the chosen training dungeon with a fail-closed claim guard."""
+    """Select and clear the chosen training dungeon with a verified receipt."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -125,8 +125,7 @@ class AutoTrainingTask(AutoDailyTask):
         else:
             self.log_warning(message, notify=True)
         record_event(type(self).__name__, f"training_{payload['status']}")
-        record_diagnostic(self, "task_outcome", outcome=outcome.outcome, result=success,
-                          guard_pending=bool(outcome.guard_pending))
+        record_diagnostic(self, "task_outcome", outcome=outcome.outcome, result=success)
         try:
             target = self._reports_dir() / report_filename(started_at, payload["run_id"])
             payload["report_file"] = str(target)

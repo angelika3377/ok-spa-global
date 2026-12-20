@@ -1,25 +1,19 @@
-"""Offline tests for the shared input guard, durable action journal and gateway."""
-import json
-from pathlib import Path
+"""Offline tests for the shared input guard."""
+import sys
 from types import SimpleNamespace
-import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from src.action_gateway import ActionDenied, ActionGateway
-from src.action_journal import ActionJournal
 from src.estate import ESTATE, INCOME, EstateAction
-from src.estate_guard import EstateGuard
 from src.combat_input import send_lock_click
-from src.input_guard import GuardDecision, InputGuard, held_user_controls, is_background_interaction
+from src.input_guard import (
+    GuardDecision,
+    InputGuard,
+    held_user_controls,
+    is_background_interaction,
+    is_child_session_interaction,
+)
 from src.tasks.foreground import ForegroundGuard
-
-
-def _new_temp(testcase, name="journal.json"):
-    tmp = tempfile.TemporaryDirectory()
-    testcase.addCleanup(tmp.cleanup)
-    return Path(tmp.name) / "configs" / name
-
 
 class TestInputGuard(unittest.TestCase):
     def guard(self, *, stopped=False, foreground=True, controls=()):
@@ -137,6 +131,9 @@ class TestForegroundGuardWiring(unittest.TestCase):
         task = _Task()
         task.stopped = True
         self.assertEqual(task._input_guard_check().code, "stopped")
+        task = _Task()
+        task.enabled = False
+        self.assertEqual(task._input_guard_check().code, "stopped")
 
     def test_post_message_allows_background_window_but_not_paused_task(self):
         interaction = PostMessageInteraction()
@@ -203,21 +200,98 @@ class PostMessageInteraction:
         self.events.append(("mouse_up", key))
 
 
+class TestChildSessionSupport(unittest.TestCase):
+    """ok-script's ChildSession backend acts inside the child session, not on the host."""
+
+    def test_child_session_interaction_is_matched_by_class_path(self):
+        self.assertTrue(is_child_session_interaction(ChildSessionInteraction()))
+        self.assertFalse(is_child_session_interaction(PostMessageInteraction()))
+        self.assertFalse(is_child_session_interaction(object()))
+        self.assertFalse(is_child_session_interaction(None))
+
+    def test_send_lock_click_uses_agent_instead_of_host_pynput(self):
+        interaction = ChildSessionInteraction()
+        interaction.capture = SimpleNamespace(width=2304, height=1296)
+        # Any attempt to import pynput would fail: the host mouse must not be used.
+        with patch.dict(sys.modules, {"pynput": None, "pynput.mouse": None}):
+            send_lock_click("middle", hold_seconds=0, interaction=interaction)
+            send_lock_click("right", hold_seconds=0, interaction=interaction)
+        self.assertEqual(interaction.events, [
+            ("move", 1152, 648), ("mouse_down", "middle"), ("mouse_up", "middle"),
+            ("move", 1152, 648), ("mouse_down", "right"), ("mouse_up", "right"),
+        ])
+
+    def test_child_session_training_turn_moves_the_cursor_inside_the_child_session(self):
+        from src.training_flow import TrainingFlow
+
+        interaction = ChildSessionInteraction()
+        interaction.capture = SimpleNamespace(width=1920, height=1080)
+        guard = Mock()
+        task = SimpleNamespace(executor=SimpleNamespace(interaction=interaction))
+        flow = TrainingFlow(
+            task,
+            SimpleNamespace(foreground=Mock(side_effect=AssertionError), sleep=Mock()),
+            "实战锻炼", guard,
+        )
+        flow._turn("right_small")
+        self.assertEqual(interaction.events, [("move", 960, 540), ("move_relative", 600, 0)])
+        flow._turn("left")
+        self.assertEqual(interaction.events[-2:], [("move", 1808, 540), ("move_relative", -1800, 0)])
+        # Guarded before and after each turn, exactly like the host foreground path.
+        self.assertEqual(guard.call_count, 4)
+
+    def test_child_session_training_turn_refuses_a_non_16_9_capture(self):
+        from src.training_flow import TrainingFlow
+
+        interaction = ChildSessionInteraction()
+        interaction.capture = SimpleNamespace(width=1920, height=1200)
+        task = SimpleNamespace(executor=SimpleNamespace(interaction=interaction))
+        flow = TrainingFlow(
+            task,
+            SimpleNamespace(foreground=Mock(side_effect=AssertionError), sleep=Mock()),
+            "实战锻炼", Mock(),
+        )
+        with self.assertRaisesRegex(RuntimeError, "16:9"):
+            flow._turn("right")
+        self.assertEqual(interaction.events, [])
+
+
+class ChildSessionInteraction:
+    """Minimal double for ok-script's child-session backend (no agent calls)."""
+    __module__ = "ok.device.interaction_methods.child_session"
+
+    def __init__(self):
+        self.events = []
+        self.capture = SimpleNamespace(width=1920, height=1080)
+
+    def move(self, x, y):
+        self.events.append(("move", x, y))
+
+    def move_relative(self, dx, dy):
+        self.events.append(("move_relative", dx, dy))
+
+    def mouse_down(self, key="left"):
+        self.events.append(("mouse_down", key))
+
+    def mouse_up(self, key="left"):
+        self.events.append(("mouse_up", key))
+
+
 class TestAutoEstateUserBusy(unittest.TestCase):
     def make_task(self):
         from tests.TestAutoEstateTask import READY
         from src.tasks.AutoEstateTask import AutoEstateTask
         task = AutoEstateTask(Mock(), None)
+        task._enabled = True  # executor enables a task before run()
         task.config = dict(task.default_config)
         task.sleep = Mock()
         task.send_key = Mock()
         task.click_relative = Mock()
         task._is_foreground = lambda: True
         task.exit_is_set = Mock(return_value=False)
-        task._guard = EstateGuard(_new_temp(self, "estate-guard.json"))
         return task, READY
 
-    def test_user_holding_keys_aborts_before_arming_or_clicking(self):
+    def test_user_holding_keys_aborts_before_clicking(self):
         from src.estate import EstateRun
         task, ready = self.make_task()
         run = EstateRun(0, step_timeout=10)
@@ -232,7 +306,6 @@ class TestAutoEstateUserBusy(unittest.TestCase):
         self.assertFalse(task._execute(action, run))
         self.assertEqual(run.outcome, "input_guard")
         self.assertIn("Shift", " ".join(run.notes))
-        self.assertIsNone(task._guard.pending())
         task.click_relative.assert_not_called()
 
     def test_released_button_is_followed_by_a_fresh_read_and_the_click(self):
@@ -265,153 +338,81 @@ class TestAutoEstateUserBusy(unittest.TestCase):
             action = EstateAction("click", INCOME, (370, 116), ESTATE)
             self.assertFalse(task._execute(action, run))
             self.assertEqual(run.outcome, code)
-            self.assertIsNone(task._guard.pending())
             task.click_relative.assert_not_called()
 
 
-class TestActionJournal(unittest.TestCase):
-    def test_round_trip_kind_before_detail_and_verified_record(self):
-        path = _new_temp(self)
-        journal = ActionJournal(path)
-        self.assertEqual(journal.load(), {"version": 1, "pending": None, "last_verified": None})
-        journal.arm("plan", {"page": "plan"}, label="stage reward")
-        pending = journal.load()["pending"]
-        self.assertEqual(pending["kind"], "plan")
-        self.assertEqual(pending["before"], {"page": "plan"})
-        self.assertEqual(pending["label"], "stage reward")
-        self.assertIn("armed_at", pending)
-        with self.assertRaises(RuntimeError):
-            journal.arm("plan")
-        self.assertEqual(journal.load()["pending"]["kind"], "plan")  # still the first arm
+class TestHostButtonProbes(unittest.TestCase):
+    """The Win32 state probes AutoBattle uses to notice an interrupted hold."""
 
-        journal.confirm("plan", before={"page": "plan"}, after={"evidence": "receipt_overlay"},
-                        note="receipt", label="stage reward")
-        data = journal.load()
-        self.assertIsNone(data["pending"])
-        self.assertEqual(data["last_verified"]["kind"], "plan")
-        self.assertEqual(data["last_verified"]["before"], {"page": "plan"})
-        self.assertEqual(data["last_verified"]["after"], {"evidence": "receipt_overlay"})
-        self.assertEqual(data["last_verified"]["note"], "receipt")
-        self.assertEqual(data["last_verified"]["label"], "stage reward")
-        written = json.loads(path.read_text(encoding="utf-8"))
-        self.assertEqual(written["version"], 1)
+    def _with_states(self, states):
+        import ctypes
+        reads = []
 
-    def test_annotate_keeps_gate_closed_with_reason(self):
-        journal = ActionJournal(_new_temp(self))
-        journal.arm("roam", label="task 击败敌人")
-        journal.annotate("button state unclear")
-        pending = journal.pending()
-        self.assertEqual(pending["uncertain"], "button state unclear")
-        self.assertIn("checked_at", pending)
-        self.assertEqual(pending["label"], "task 击败敌人")
+        def get_async_key_state(vk):
+            reads.append(vk)
+            return states.get(vk, 0)
 
-    def test_missing_or_malformed_file_is_closed_and_never_crashes(self):
-        path = _new_temp(self)
-        journal = ActionJournal(path)
-        self.assertIsNone(journal.pending())
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("{not json", encoding="utf-8")
-        self.assertEqual(journal.pending(), {"invalid": True})
-        path.write_text('{"pending": "oops"}', encoding="utf-8")
-        self.assertEqual(journal.pending(), {"invalid": True})
-        with self.assertRaises(RuntimeError):
-            journal.arm("plan")
-        path.write_text("[]", encoding="utf-8")
-        self.assertEqual(journal.pending(), {"invalid": True})
+        user32 = SimpleNamespace(GetAsyncKeyState=get_async_key_state)
+        return patch.object(ctypes, "windll", SimpleNamespace(user32=user32), create=True), reads
 
-    def test_unwritable_state_raises_before_any_click(self):
-        path = _new_temp(self)
-        path.parent.write_text("a file where the config directory should be", encoding="utf-8")
-        journal = ActionJournal(path)
-        with self.assertRaises(OSError):
-            journal.arm("plan")
+    def test_left_button_down_uses_the_high_bit(self):
+        from src.combat_input import host_left_button_down
 
-    def test_estate_guard_keeps_legacy_kind_and_error(self):
-        path = _new_temp(self, "estate-guard.json")
-        guard = EstateGuard(path)
-        from dataclasses import dataclass
+        patcher, reads = self._with_states({0x01: 0x8000})
+        with patcher:
+            self.assertTrue(host_left_button_down())
+        self.assertEqual(reads, [0x01])
+        patcher, _ = self._with_states({0x01: 0x0001})
+        with patcher:
+            self.assertFalse(host_left_button_down())
+        patcher, _ = self._with_states({0x01: 0xFF80})
+        with patcher:
+            self.assertTrue(host_left_button_down())
 
-        @dataclass
-        class Before:
-            amount: tuple = (33, 0)
-        guard.arm(Before())
-        pending = guard.pending()
-        self.assertEqual(pending["kind"], "ordinary_income")
-        self.assertEqual(pending["before"], {"amount": [33, 0]})
-        with self.assertRaises(RuntimeError) as caught:
-            guard.arm(Before())
-        self.assertIn("A pending estate submission already exists.", str(caught.exception))
-        guard.confirm(Before(), {"after": 1}, "verified")
-        data = guard.load()
-        self.assertIsNone(data["pending"])
-        self.assertEqual(data["last_verified"]["kind"], "ordinary_income")
-        self.assertEqual(data["last_verified"]["after"], {"after": 1})
-        self.assertEqual(data["last_verified"]["note"], "verified")
+    def test_left_button_down_is_none_without_win32_state(self):
+        import ctypes
+        from src.combat_input import host_left_button_down
 
+        def boom(vk):
+            raise OSError("no desktop")
 
-class TestActionGateway(unittest.TestCase):
-    def gateway(self, controls=()):
-        journal = ActionJournal(_new_temp(self))
-        calls = []
+        with patch.object(ctypes, "windll", SimpleNamespace(
+                user32=SimpleNamespace(GetAsyncKeyState=boom)), create=True):
+            self.assertIsNone(host_left_button_down())
 
-        def runtime():
-            calls.append(1)
-            if controls:
-                return GuardDecision.deny("user_busy", "holding " + ", ".join(controls))
-            return GuardDecision.allow()
-        return ActionGateway(journal, runtime_check=runtime), journal, calls
+    def test_drain_reports_only_controls_pressed_since_the_last_read(self):
+        from src.combat_input import drain_interrupt_presses
 
-    def test_arm_closes_gate_and_confirm_opens_it_with_evidence(self):
-        gateway, journal, calls = self.gateway()
-        self.assertIsNone(gateway.pending())
-        gateway.arm("roam", "task A")
-        self.assertEqual(calls, [1])  # runtime check ran before arming
-        self.assertEqual(journal.pending()["kind"], "roam")
-        self.assertEqual(journal.pending()["label"], "task A")
-        self.assertNotIn("active", json.loads(Path(journal.path).read_text(encoding="utf-8")))
-        with self.assertRaises(ActionDenied) as caught:
-            gateway.arm("plan", "stage reward")  # pending already -> refuse, no second input
-        self.assertEqual(caught.exception.code, "guard")
-        self.assertIn(str(journal.path), str(caught.exception))
-        self.assertIsNone(gateway.active)  # a refused arm must not confirm the earlier claim
-        self.assertEqual(journal.pending()["label"], "task A")
+        patcher, reads = self._with_states({0x02: 0x0001, 0x10: 0x0001})
+        with patcher:
+            self.assertEqual(drain_interrupt_presses(), ("right_button", "shift"))
+        self.assertEqual(reads, [0x02, 0x10])
+        # The down bit alone (key still held, already read) is not a new press.
+        patcher, _ = self._with_states({0x02: 0x8000, 0x10: 0x8001})
+        with patcher:
+            self.assertEqual(drain_interrupt_presses(), ("shift",))
+        patcher, _ = self._with_states({})
+        with patcher:
+            self.assertEqual(drain_interrupt_presses(), ())
 
-    def test_confirm_requires_active_claim_and_preserves_before(self):
-        gateway, journal, _ = self.gateway()
-        self.assertFalse(gateway.confirm("got_overlay"))
-        journal.arm("plan", {"stage": 3}, label="stage reward")
-        gateway.active = {"section": "plan", "label": "stage reward"}
-        self.assertTrue(gateway.confirm("receipt_overlay", "已获得 shown"))
-        data = journal.load()
-        self.assertIsNone(data["pending"])
-        self.assertEqual(data["last_verified"]["kind"], "plan")
-        self.assertEqual(data["last_verified"]["before"], {"stage": 3})
-        self.assertEqual(data["last_verified"]["after"]["evidence"], "receipt_overlay")
-        self.assertEqual(data["last_verified"]["note"], "已获得 shown")
+    def test_drain_is_none_when_state_cannot_be_read(self):
+        import ctypes
+        from src.combat_input import drain_interrupt_presses
 
-    def test_runtime_denial_or_store_failure_refuses_and_sends_nothing(self):
-        gateway, journal, _ = self.gateway(controls=("Shift",))
-        with self.assertRaises(ActionDenied) as caught:
-            gateway.arm("plan", "stage reward")
-        self.assertEqual(caught.exception.code, "user_busy")
-        self.assertIsNone(journal.pending())
+        def boom(vk):
+            raise OSError("no desktop")
 
-        path = _new_temp(self, "dir-guard.json")
-        path.parent.write_text("a file where the config directory should be", encoding="utf-8")
-        gateway = ActionGateway(ActionJournal(path))
-        with self.assertRaises(ActionDenied) as caught:
-            gateway.arm("plan", "stage reward")
-        self.assertEqual(caught.exception.code, "guard_failed")
-        self.assertIsNone(gateway.active)
+        with patch.object(ctypes, "windll", SimpleNamespace(
+                user32=SimpleNamespace(GetAsyncKeyState=boom)), create=True):
+            self.assertIsNone(drain_interrupt_presses())
 
-    def test_uncertain_keeps_gate_closed_with_note(self):
-        gateway, journal, _ = self.gateway()
-        gateway.arm("plan", "stage reward")
-        gateway.uncertain("receipt overlay never appeared")
-        pending = journal.pending()
-        self.assertEqual(pending["kind"], "plan")
-        self.assertEqual(pending["uncertain"], "receipt overlay never appeared")
-        self.assertIsNone(gateway.active)
+    def test_clear_consumes_pending_presses(self):
+        from src.combat_input import clear_interrupt_presses
+
+        patcher, reads = self._with_states({0x02: 0x0001})
+        with patcher:
+            clear_interrupt_presses()
+        self.assertEqual(reads, [0x02, 0x10])
 
 
 if __name__ == "__main__":

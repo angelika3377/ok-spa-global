@@ -61,7 +61,9 @@ class TestDailyGauntlet(unittest.TestCase):
         session = Mock()
         session.stopped.return_value = False
         session.input_ready.return_value = (True, "", "")
-        d = DailyRewardsRunner(session, reader=Mock(), gateway=Mock())
+        d = DailyRewardsRunner(session, reader=Mock())
+        d._claim = Mock(side_effect=d._claim)
+        d._verified = Mock(side_effect=d._verified)
         d.remaining = remaining
         d.vitality_mode = "Auto"
         d._capture = Mock(return_value=object())
@@ -102,8 +104,8 @@ class TestDailyGauntlet(unittest.TestCase):
             with patch.object(gauntlet,"entry",return_value=180), patch.object(gauntlet,"dialog",side_effect=frames), patch.object(gauntlet,"receipt",return_value="repeat"):
                 d._train("Combat Training")
             self.assertEqual(d._fight.call_count,len(amounts))
-            self.assertEqual(d.gateway.confirm.call_count,len(amounts))
-            self.assertEqual([x.args[1] for x in d.gateway.arm.call_args_list],
+            self.assertEqual(d._verified.call_count,len(amounts))
+            self.assertEqual([x.args[1] for x in d._claim.call_args_list],
                              [f"Combat Training x{n//30} ({n} Vitality)" for n in amounts])
             self.assertEqual(d.session.click.call_args.args,(472,659))
             self.assertFalse(d._leave_map_open)
@@ -115,7 +117,7 @@ class TestDailyGauntlet(unittest.TestCase):
         with patch.object(gauntlet,"entry",return_value=180), patch.object(gauntlet,"dialog",side_effect=[(180,1)]*2+[(180,2)]*2), patch.object(gauntlet,"receipt",return_value="repeat"):
             d._train("Combat Training")
         self.assertEqual(d._fight.call_count, 1)
-        self.assertEqual(d.gateway.arm.call_args.args[1], "Combat Training x2 (60 Vitality)")
+        self.assertEqual(d._claim.call_args.args[1], "Combat Training x2 (60 Vitality)")
 
     def test_low_balance_leaves_without_entry(self):
         d = self.runner()
@@ -131,8 +133,8 @@ class TestDailyGauntlet(unittest.TestCase):
         d._stable = Mock(side_effect=[180,(180,1),RewardsError("unknown")])
         with self.assertRaises(RewardsError):
             d._train("Combat Training")
-        d.gateway.arm.assert_called_once()
-        d.gateway.confirm.assert_not_called()
+        d._claim.assert_called_once()
+        d._verified.assert_not_called()
         self.assertEqual(d.session.click.call_args.args,(754,509))
         self.assertTrue(d._leave_map_open)
 
@@ -302,27 +304,27 @@ class TestDailyGauntlet(unittest.TestCase):
                 patch.object(gauntlet,"receipt",return_value="exit"):
             d._train("Combat Training")
         d.session.press.assert_not_called()
-        d.gateway.arm.assert_called_once()
+        d._claim.assert_called_once()
 
     def test_rounds_claimed_by_the_player_count_towards_the_budget(self):
         d = self.runner(90)  # The player spent 60 of 180 before this dialog.
         with patch.object(gauntlet,"entry",return_value=180), patch.object(gauntlet,"dialog",return_value=(120,1)), \
                 patch.object(gauntlet,"receipt",return_value="repeat"):
             d._train("Combat Training")
-        self.assertEqual([c.args[1] for c in d.gateway.arm.call_args_list], ["Combat Training x1 (30 Vitality)"])
+        self.assertEqual([c.args[1] for c in d._claim.call_args_list], ["Combat Training x1 (30 Vitality)"])
 
         for remaining, balance in ((60, 120), (90, 165)):  # Budget used up; an odd change.
             d = self.runner(remaining)
             with patch.object(gauntlet,"entry",return_value=180), patch.object(gauntlet,"dialog",return_value=(balance,1)), \
                     self.assertRaises(RewardsError):
                 d._train("Combat Training")
-            d.gateway.arm.assert_not_called()
+            d._claim.assert_not_called()
 
         d = self.runner(60)
         d._fight.return_value = "receipt"
         with patch.object(gauntlet,"entry",return_value=180), patch.object(gauntlet,"receipt",return_value="repeat"):
             d._train("Combat Training")
-        d.gateway.arm.assert_not_called()
+        d._claim.assert_not_called()
         d._fight.assert_called_once()
 
     def test_fight_releases_attack_before_interaction(self):

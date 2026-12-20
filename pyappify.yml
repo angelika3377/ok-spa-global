@@ -1,4 +1,5 @@
-name: "ok-spa"
+# Own name: installs next to the official ok-spa without sharing files with it.
+name: "ok-spa-global"
 uac: true
 icon: "icons/icon.png"
 profiles:
@@ -6,17 +7,14 @@ profiles:
     # Required for launcher-based updates: omitting this packages a local
     # snapshot without a Git remote, so neither the installer nor the app can
     # discover releases newer than the one bundled at build time.
-    git_url: "https://github.com/yiboTvT/ok-spa.git"
+    git_url: "https://github.com/angelika3377/ok-spa-global.git"
     main_script: "main.py"
     requires_python: "3.12"
     requirements: "requirements.txt"
     pip_args: "--no-deps"
     use_pythonw: true
     show_add_defender: true
-    update: # GitHub Releases remains the default; MirrorChyan uses the built-in updater.
+    update: # Only this fork: the MirrorChyan resource of ok-spa would install the official code.
       sources:
         - type: github
-          repo: "yiboTvT/ok-spa"
-        - type: mirrorchyan
-          rid: "yiboTvT_ok-spa"
-          os: win
+          repo: "angelika3377/ok-spa-global"

@@ -941,6 +941,26 @@ class EnglishTableTests(RunnerTestBase):
             "二进之冠": ("Duality Crown", "+15 Integrity if exactly 2 played cards score"),
             "同谋": ("Acquaintances", "+3 Integrity for each Informant you own"),
             "辐射": ("Radiation", "Every played card counts in scoring"),
+            # Wording of the live client.
+            "亲与爱": ("Family Ties", "Gain 2× Integrity if the cards played include a Flush."),
+            "弃子之冠": ("Sacrificial Crown", "Gain +20 Chips during scoring for each non-scoring card."),
+            "同乐之冠": ("Family Crown", "Gain +10 Integrity if the cards played include a Flush."),
+            "承继之冠": ("Consecutive Crown", "Gain +60 Chips if the cards played include a Straight. Fear: +50 Chips."),
+            "流淌之冠": ("Flow Crown", "Gain +12 Integrity if the cards played include a Straight."),
+            "镜中之冠": ("Mirror Crown", "Gain +10 Integrity if the cards played include a Two Pair."),
+            "三位之冠": ("Triple Crown", "Gain +80 Chips if the cards played include a Three of a Kind."),
+            "众者之冠": ("Trio Crown", "Gain +12 Integrity if the cards played include a Three of a Kind."),
+            "奇巧之冠": ("Wonder Crown", "Odd-ranked cards (A, 3, 5, 7, and 9) grant +31 Chips during scoring."),
+            "孤行之冠": ("Solitary Crown", "This Informant gains +4 Integrity for every 1 unscored cards played. Current Integrity +5 Delight: 1.5× Integrity."),
+            "高等教育": ("Higher Education", "This Informant gains +15 Chips for each level of the card type played."),
+            "互斥集": ("Diversity Set", "Gain +60 Chips if at least 2 scoreable cards are played and each has a different point value."),
+            "挑剔": ("The Fastidious", "Discards: +1."),
+            "奸细": ("Spy", "This Informant gains x0.3 Integrity with each face card that is destroyed. Current Integrity x1"),
+            "火漆收藏家": ("Wax Collector", "This Informant gains 0.1× Integrity for every 1 Wax Seal used. Current Integrity x1"),
+            "刺客": ("Assassin", "Gain +10 Integrity for each card that your current deck is short of your full deck. Current Integrity +0"),
+            "混沌之冠": ("Chaos Crown", "Gain +25 Chips for every Chaos card currently in your deck. Current Chips +0 Cunning: +10 Integrity."),
+            "混沌召唤": ("Chaos Summoner", "Add 1 Chaos card to your deck at the start of the round."),
+            "幸运之冠": ("Fortune Crown", "25% chance to increase the levels of cards played."),
         }
         for name, (title, text) in texts.items():
             self.assertEqual(english_shop.card(title, text, market.LAGER)[0], name, text)
@@ -949,20 +969,41 @@ class EnglishTableTests(RunnerTestBase):
             ("Transformation", "Apply the Chaos Insignia to 1 card of your choice. (Chaos Insignia: +50 Chips, no rank, no suit)"),
             ("Ascension", "Add Seize Insignia (+30 Chips) to 2 selected cards"),
             ("Verdant Growth", "Convert up to 3 selected non-face cards to Rose suit"),
-            ("Mirror Crown", "+10 Integrity if played hand contains a Two Pair"),
-            ("Solitary Crown", "Gains +4 Integrity for each played card that does not score"),
             ("Completionist", "Gains x0.3 Integrity for each distinct Insignia type in your deck"),
             ("The Deal", "Maximum hand size -1, Discards per round +3"),
             ("Ensemble", "All cards are considered face cards"),
-            ("Spy", "This Informant gains x0.3 Integrity with each face card that is destroyed. Current Integrity x1"),
             ("Spout Wings", "Transform up to 3 cards into Feather cards."),
-            ("Consecutive Crown", "Gain +60 Chips if the cards played include a Straight. Fear: +50 Chips."),
-            ("Family Crown", "Gain +10 Integrity if the cards played include a Flush."),
+            ("Data Leak", "Double your Insider Info to a maximum of 20."),
+            ("Family Ties", "Gain 3x Integrity if the cards played include a Flush."),
             ("Smokey Lager", "Increase the level of Full Houses. Gain +20 Chips and +3 Integrity."),
             ("Grand Debut", "Face cards played grant"),
             ("", "Face cards played grant +6 Integrity during scoring."),
         ):
             self.assertIsNone(english_shop.card(title, text, market.LAGER)[0], text)
+
+    def test_english_only_cards_are_rated_and_scored(self):
+        from src.cardgame import advise, market
+        state = {"knowers": [], "slots": 5}
+        row = market._rated(state, "孤行之冠", "愉悦:", 857, 476, set(), 5, 1, market.ENGLISH_WEIGHTS)
+        self.assertEqual(row[4], {"id": "named", "name": "孤行之冠", "red": 5, "joy": 1.5})
+        self.assertIsNone(market._rated(state, "孤行之冠", "", 857, 476, set(), 5, 1))
+        self.assertIsNone(market._rated(state, "孤行之冠", "", 857, 476, {"辐射"}, 5, 1, market.ENGLISH_WEIGHTS))
+        for name in ("奸细", "火漆收藏家", "刺客", "混沌之冠", "混沌召唤", "幸运之冠"):
+            self.assertIsNone(market._rated(state, name, "", 857, 476, set(), 5, 1, market.ENGLISH_WEIGHTS))
+
+        def score(cards, name, **extra):
+            st = {"knowers": [dict(id="named", name=name, **extra)], "levels": {"成对": [60, 6]}}
+            result = advise.evaluate(advise.parse(cards), st)
+            return result["传闻"], result["可信度"]
+        # Pair at level 3: 60 chips, 6 integrity, plus 2 x 9.
+        self.assertEqual(score("9M 9R", "x"), (78, 6))
+        self.assertEqual(score("9M 9R", "奇巧之冠"), (78 + 62, 6))
+        self.assertEqual(score("9M 9R", "高等教育"), (78 + 45, 6))
+        self.assertEqual(score("9M 9R 2S 4F", "孤行之冠", red=5), (78, 6 + 8 + 5))
+        self.assertEqual(score("9M 9R 2S 4F", "弃子之冠"), (78 + 40, 6))
+        self.assertEqual(score("9M 9R 9S", "三位之冠")[0], 40 + 27 + 80)
+        self.assertEqual(score("9M 9R 9S", "众者之冠")[1], 3 + 12)
+        self.assertEqual(score("9M 9R 2S 2F", "镜中之冠")[1], 2 + 10)
 
     def test_unknown_english_offer_is_logged_and_not_bought(self):
         lines = [dict(line, t="Mystery words" if line["t"] == "Face cards played grant" else line["t"]) for line in self.SHOP]

@@ -64,6 +64,7 @@ class TestTaskSettingsPanel(unittest.TestCase):
                 TRAINING_SUMMARY_ZH, TRAINING_SUMMARY_EN, create_task_settings_panel,
             )
             from src import training_options
+            from src.hover_help import HelpCue
 
             cfg.language = Language.CHINESE_SIMPLIFIED
             QCoreApplication.translate = staticmethod(lambda context, text, *args: text)
@@ -126,18 +127,31 @@ class TestTaskSettingsPanel(unittest.TestCase):
                 result.update({'Left': .1, 'Top': .1, 'Right': .9, 'Bottom': .9})
                 return result
 
-            # All nine direct Run -> Tasks built-ins use the compact task panel,
+            # All ten direct Run -> Tasks built-ins use the compact task panel,
             # not the generic technical ConfigForm.
             assert set(TASK_SETTINGS) == {
                 'AutoBattleTask', 'AutoCardGameTask', 'AutoCoffeeTask',
                 'AutoCollectCluesTask', 'AutoDodgeTask', 'AutoEstateTask',
-                'AutoLoginTask', 'AutoResolveTask', 'AutoSkipStoryTask',
+                'AutoLoginTask', 'AutoRedeemCodeTask', 'AutoResolveTask',
+                'AutoSkipStoryTask',
             }
             for name, schema in TASK_SETTINGS.items():
                 assert schema['summary_zh'] and schema['summary_en']
                 for spec in schema['fields']:
                     assert spec['zh'] and spec['en'] != spec['key'], (name, spec['key'])
-                    assert bool(spec['tip_zh']) == bool(spec['tip_en']), (name, spec['key'])
+                    for language in ('zh', 'en'):
+                        tip = spec[f'tip_{language}']
+                        assert tip, (
+                            name, spec['key'], 'every setting needs its own help', language)
+                        assert len(tip) <= 140 and '\n' not in tip, (
+                            name, spec['key'], 'help must be one short definition', tip)
+                        stop = '。' if language == 'zh' else '.'
+                        assert tip.endswith(stop) and tip.count(stop) == 1, (
+                            name, spec['key'], 'define only the field itself, not extra rules', tip)
+                for language in ('zh', 'en'):
+                    tips = [spec[f'tip_{language}'] for spec in schema['fields']]
+                    assert len(tips) == len(set(tips)), (
+                        name, 'settings must not share one help tip', language)
                 task = make_task(name, defaults_for(schema))
                 panel = create_task_settings_panel(task)
                 assert type(panel) is CompactTaskSettings, name
@@ -146,6 +160,12 @@ class TestTaskSettingsPanel(unittest.TestCase):
                 assert panel.objectName() == 'scrollContents', name
                 assert panel.summary == schema['summary_zh']
                 assert list(panel.controls) == [spec['key'] for spec in schema['fields']]
+                panel_cues = panel.findChildren(HelpCue)
+                assert len(panel_cues) == len(schema['fields']), name
+                assert {cue.objectName(): cue.toolTip() for cue in panel_cues} == {
+                    panel._object_name(spec['key']) + 'Help': spec['tip_zh']
+                    for spec in schema['fields']
+                }, name
                 for spec in schema['fields']:
                     key, widget = spec['key'], panel.controls[spec['key']]
                     original = task.config[key]
@@ -186,8 +206,21 @@ class TestTaskSettingsPanel(unittest.TestCase):
             assert detail.form is None
             assert detail.description_label.text() == TASK_SETTINGS['AutoBattleTask']['summary_zh']
             assert not detail.description_label.isHidden()
+            assert panel.note_label.isHidden()
+            assert detail.title_label.toolTip() == ''
             assert detail.reset_button.isHidden()
             lock = panel.controls['Auto Lock']
+            controller = app._ok_spa_hover_help
+            assert controller._resolve(detail.title_label) is None
+            assert controller._resolve(lock) is None
+            assert lock.toolTip() == ''
+            lock_help = next(
+                field['tip_zh'] for field in TASK_SETTINGS['AutoBattleTask']['fields']
+                if field['key'] == 'Auto Lock'
+            )
+            lock_cue = detail.findChild(HelpCue, 'taskSetting_auto_lockHelp')
+            assert lock_cue is not None and lock_cue.toolTip() == lock_help
+            assert controller._resolve(lock_cue)[0] is lock_cue
             lock.setChecked(False)
             assert battle.config['Auto Lock'] is False
             assert not detail.reset_button.isHidden(), 'compact edits must expose Reset'
@@ -224,8 +257,20 @@ class TestTaskSettingsPanel(unittest.TestCase):
             detail.show_task(battle, False)
             assert type(detail.task_settings) is CompactTaskSettings
             custom = make_task('DemoTask', {'count': 1})
+            custom.config_description = {
+                'count': 'Technical detail that belongs on hover, not in the form.'
+            }
             detail.show_task(custom, False)
             assert detail.task_settings is None and detail.form is not None
+            generic_editor = detail.form.config_widgets[0]
+            assert generic_editor.description_label.isHidden()
+            generic_cue = generic_editor._ok_spa_help_cue
+            assert 'Technical detail that belongs on hover' in generic_cue.toolTip()
+            assert generic_editor.title_label.toolTip() == ''
+            assert generic_editor.control.toolTip() == ''
+            assert not detail.description_label.isHidden()
+            assert 'Long raw technical description' in detail.description_label.text()
+            assert detail.title_label.toolTip() == ''
 
             # AutoTrainingTask uses the exact same training control as Daily
             # Tasks, enabled for editing here and reloadable after Reset.
@@ -248,7 +293,33 @@ class TestTaskSettingsPanel(unittest.TestCase):
             assert settings.objectName() == 'scrollContents'
             assert detail.form is None
             assert detail.description_label.text() == TRAINING_SUMMARY_ZH
+            assert not detail.description_label.isHidden()
+            assert settings.options.note.isHidden()
             options = settings.options
+            assert detail.title_label.toolTip() == ''
+            assert options.category_combo.toolTip() == ''
+            assert controller._resolve(options.category_combo) is None
+            training_cues = settings.findChildren(HelpCue)
+            assert len(training_cues) == 6
+            training_help = {cue.objectName(): cue.toolTip() for cue in training_cues}
+            assert training_help == {
+                'trainingDungeonCategoryHelp': '要挑战的历练副本分类。',
+                'trainingDungeonHelp': '当前分类中要挑战的具体副本。',
+                'trainingModeHelp': '历练的结束方式：刷到体力不足，或完成固定轮数。',
+                'trainingRunsHelp': '固定轮数模式下要完成的历练轮数。',
+                'trainingMultiplierHelp': '领取历练奖励时的倍率：自动、单倍或双倍。',
+                'trainingTimeoutHelp': '单场战斗的超时时间（秒）。',
+            }
+            assert all(cue.accessibleName() == cue.toolTip() for cue in training_cues)
+            assert all(controller._resolve(cue)[0] is cue for cue in training_cues)
+            base_tips = [cue.toolTip() for cue in training_cues]
+            options.set_editing_enabled(False, '任务运行时计划已锁定；停止后可调整下一轮。')
+            assert all(
+                base in cue.toolTip() and '任务运行时计划已锁定' in cue.toolTip()
+                for cue, base in zip(training_cues, base_tips)
+            )
+            options.set_editing_enabled(True)
+            assert [cue.toolTip() for cue in training_cues] == base_tips
             assert options.runs_input.isEnabled() and options.mode_combo.isEnabled()
             assert options.category_combo.currentText() == category
             assert options.dungeon_combo.currentText() == dungeon
@@ -274,11 +345,31 @@ class TestTaskSettingsPanel(unittest.TestCase):
             )
             assert english.summary == TASK_SETTINGS['AutoCoffeeTask']['summary_en']
             assert english.note_label.text() == TASK_SETTINGS['AutoCoffeeTask']['note_en']
+            assert english.note_label.isHidden()
+            coffee_help = next(
+                field['tip_en'] for field in TASK_SETTINGS['AutoCoffeeTask']['fields']
+                if field['key'] == 'Mode'
+            )
+            coffee_cue = english.findChild(HelpCue, 'taskSetting_modeHelp')
+            assert coffee_cue is not None and coffee_cue.toolTip() == coffee_help
+            assert english.controls['Mode'].toolTip() == ''
             assert english.controls['Mode'].itemText(0) == 'Daily'
             assert english.controls['Mode'].accessibleName() == 'Shop mode'
             training_panel = create_task_settings_panel(training)
             assert training_panel.summary == TRAINING_SUMMARY_EN
             assert training_panel.options.mode_combo.itemText(0) == 'Until stamina runs out'
+            english_training = {
+                cue.objectName(): cue.toolTip()
+                for cue in training_panel.findChildren(HelpCue)
+            }
+            assert english_training == {
+                'trainingDungeonCategoryHelp': 'Training dungeon category.',
+                'trainingDungeonHelp': 'Dungeon to clear in the selected category.',
+                'trainingModeHelp': 'How training ends: until stamina runs out or after a fixed number of runs.',
+                'trainingRunsHelp': 'Number of runs to complete in Fixed number of runs mode.',
+                'trainingMultiplierHelp': 'Reward claim multiplier: Auto, 1×, or 2×.',
+                'trainingTimeoutHelp': 'Timeout for one battle, in seconds.',
+            }
             print('TASK_SETTINGS_OK')
             """
         )

@@ -12,21 +12,21 @@ attrs==26.1.0
     # via
     #   jsonschema
     #   referencing
-certifi==2026.10.23
+certifi==2026.11.20
     # via requests
 cffi==2.1.1
     # via cryptography
-charset-normalizer==3.5.2
+charset-normalizer==3.5.3
     # via requests
-click==8.5.0
+click==8.5.1
     # via uvicorn
-comtypes==1.4.17
+comtypes==1.5.0
     # via
     #   ok-d3dshot
     #   pycaw
-cryptography==50.0.2
+cryptography==51.0.1
     # via pyjwt
-decorator==5.3.1
+decorator==5.3.2
     # via retry2
 deprecation==2.1.0
     # via adbutils
@@ -36,11 +36,11 @@ h11==0.16.0
     # via
     #   httpcore2
     #   uvicorn
-httpcore2==2.16.0
+httpcore2==2.18.1
     # via httpx2
-httpx2==2.16.0
+httpx2==2.18.1
     # via mcp
-idna==3.20
+idna==3.22
     # via
     #   anyio
     #   httpx2
@@ -55,7 +55,7 @@ mcp-types==2.3.0
     # via mcp
 mouse==0.7.1
     # via ok-script
-numpy==2.5.4
+numpy==2.5.5
     # via
     #   ok-opencv-minimal
     #   ok-script
@@ -65,21 +65,21 @@ ok-d3dshot==0.1.5
     # via ok-script
 ok-opencv-minimal==5.1.0.95
     # via ok-spa (pyproject.toml)
-ok-pyside-minimal==6.12.0.post2
+ok-pyside-minimal==6.12.1
     # via ok-script
-ok-script[adb, default, ocr, qt]==3.0.27b7
+ok-script[adb,default,ocr,qt]==3.0.31
     # via ok-spa (pyproject.toml)
-onnxocr-ppocrv6==0.0.1
+onnxocr-ppocrv6==0.0.3
     # via ok-script
 opencc==1.2.0
     # via ok-script
-opentelemetry-api==1.45.2
+opentelemetry-api==1.46.2
     # via mcp
 openvino-minimal==2026.5.1
     # via ok-spa (pyproject.toml)
-openvino-telemetry==2025.2.0
+openvino-telemetry==2026.5.1
     # via openvino-minimal
-packaging==26.3
+packaging==26.4
     # via deprecation
 pillow==13.0.0
     # via
@@ -91,21 +91,21 @@ psutil==7.2.2
     # via
     #   ok-script
     #   pycaw
-pyappify[standalone]==1.0.29
+pyappify[standalone]==1.0.30
     # via
-    #   ok-spa (pyproject.toml)
     #   ok-script
+    #   ok-spa (pyproject.toml)
 pycaw==20240210
     # via ok-script
 pyclipper==1.4.0
     # via onnxocr-ppocrv6
 pycparser==3.12
     # via cffi
-pydantic==2.14.2
+pydantic==2.14.4
     # via
     #   mcp
     #   mcp-types
-pydantic-core==2.50.2
+pydantic-core==2.50.5
     # via pydantic
 pydirectinput==1.0.4
     # via ok-script
@@ -113,7 +113,7 @@ pyjwt[crypto]==2.15.1
     # via mcp
 pynput==1.8.2
     # via ok-script
-python-multipart==0.0.33
+python-multipart==0.0.37
     # via mcp
 pywin32==311
     # via
@@ -135,13 +135,13 @@ rpds-py==2026.9.1
     #   referencing
 shapely==2.2.0
     # via onnxocr-ppocrv6
-shiboken6==6.12.0
+shiboken6==6.12.1
     # via ok-pyside-minimal
 six==1.17.0
     # via pynput
-sse-starlette==3.6.0
+sse-starlette==4.0.1
     # via mcp
-starlette==1.10.0
+starlette==1.11.2
     # via
     #   mcp
     #   sse-starlette
@@ -162,15 +162,15 @@ typing-extensions==4.16.0
     #   referencing
     #   starlette
     #   typing-inspection
-typing-inspection==0.4.4
+typing-inspection==0.4.5
     # via
     #   mcp
     #   pydantic
-urllib3==2.8.0
+urllib3==2.8.1
     # via
     #   dulwich
     #   requests
-uvicorn==0.54.0
+uvicorn==0.58.0
     # via mcp
 websockets==17.4
     # via ok-script

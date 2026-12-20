@@ -7,11 +7,9 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-from src.action_gateway import ActionGateway
-from src.action_journal import ActionJournal
 from src.daily_extras import DailyExtrasRunner
 from src.daily_extras_reader import DailyExtrasReader, mail_entry_point
-from src.daily_rewards import RewardsReport
+from src.daily_rewards import RewardsError, RewardsReport
 from src.tasks.AutoDailyTask import AutoDailyTask
 from tests.TestDailyRewards import (FakeOcrTask, FakeSession, blank, got_large,
                                     menu, ocr_box, world)
@@ -170,13 +168,7 @@ class StateOcr:
 
 
 class TestDailyExtrasRunner(unittest.TestCase):
-    def make_gateway(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.journal = ActionJournal(Path(temp.name) / "configs" / "daily-guard.json")
-        return ActionGateway(self.journal)
-
-    def full_harness(self, gateway):
+    def full_harness(self):
         st = {"screen": "world", "boxes": [], "return_after_got": None}
         ocr = StateOcr(st)
         pages = blank()
@@ -223,30 +215,24 @@ class TestDailyExtrasRunner(unittest.TestCase):
             elif st["screen"] == "menu" and (x, y) == (942, 218):
                 show(s, "mail_ready")
             elif st["screen"] == "signin_ready" and (x, y) == (430, 560):
-                self.assertEqual(gateway.pending()["kind"], "signin")
                 st["return_after_got"] = "signin_done"
                 show(s, "got")
             elif st["screen"] == "mail_ready" and (x, y) == ready_point:
-                self.assertEqual(gateway.pending()["kind"], "mail")
                 st["return_after_got"] = "mail_done"
                 show(s, "got")
             elif st["screen"] == "got" and (x, y) == (640, 661):
-                # The receipt was already read and recorded before dismissal.
-                self.assertIsNone(gateway.pending())
                 show(s, st["return_after_got"])
 
         session = FakeSession(world(), on_click, on_press)
         show(session, "world")
         return session, ocr, st
 
-    def test_full_signin_and_mail_flow_closes_guard_only_after_proof(self):
-        gateway = self.make_gateway()
-        session, ocr, _ = self.full_harness(gateway)
+    def test_full_signin_and_mail_flow_claims_and_confirms_receipts(self):
+        session, ocr, _ = self.full_harness()
         report = DailyExtrasRunner(session, reader=DailyExtrasReader(task=ocr),
-                                   stability_timeout=.05, poll=.001, gateway=gateway).run()
+                                   stability_timeout=.05, poll=.001).run()
         self.assertEqual(report.outcome, "completed", report.reason)
         self.assertTrue(report.claim_confirmed)
-        self.assertFalse(report.guard_pending)
         self.assertTrue(report.returned_home)
         self.assertEqual(report.sections, {"signin": "claimed", "mail": "claimed"})
         ready_point = mail_ready_point()
@@ -256,22 +242,24 @@ class TestDailyExtrasRunner(unittest.TestCase):
         # Leave the hub after sign-in, open the menu for mail, then leave the
         # mailbox after its receipt; the initial Escape opens the menu.
         self.assertEqual(session.keys, ["esc", "esc", "esc", "esc"])
-        self.assertIsNone(self.journal.pending())
-        self.assertEqual(self.journal.load()["last_verified"]["kind"], "mail")
 
-    def test_pending_guard_blocks_both_modules_without_input(self):
-        gateway = self.make_gateway()
-        self.journal.arm("mail", None, label="previous mail")
-        session = FakeSession(world())
-        report = DailyExtrasRunner(session, stability_timeout=.05, poll=.001,
-                                   gateway=gateway).run()
-        self.assertEqual(report.outcome, "blocked")
-        self.assertTrue(report.guard_pending)
-        self.assertEqual(report.sections, {"signin": "blocked", "mail": "blocked"})
-        self.assertEqual((session.clicks, session.keys), ([], []))
+    def test_failed_signin_does_not_stop_mail(self):
+        session, ocr, _ = self.full_harness()
+        runner = DailyExtrasRunner(session, reader=DailyExtrasReader(task=ocr),
+                                   stability_timeout=.05, poll=.001)
+
+        def fail_signin():
+            raise RewardsError("sign-in page was not confirmed")
+
+        runner._signin = fail_signin
+        report = runner.run()
+        self.assertEqual(report.outcome, "partial")
+        self.assertTrue(report.claim_confirmed)
+        self.assertEqual(report.sections, {"signin": "failed", "mail": "claimed"})
+        self.assertIn("signin: sign-in page was not confirmed", report.reason)
+        self.assertTrue(report.returned_home)
 
     def test_ambiguous_signin_menu_entry_stops_without_a_claim(self):
-        gateway = self.make_gateway()
         state = {
             "screen": "world",
             "boxes": [full_box("活动", 200, 400), full_box("活动", 300, 430)],
@@ -286,16 +274,14 @@ class TestDailyExtrasRunner(unittest.TestCase):
         session.on_press = on_press
         report = DailyExtrasRunner(session, reader=DailyExtrasReader(task=StateOcr(state)),
                                    stability_timeout=.05, poll=.001, sections=["signin"],
-                                   gateway=gateway).run()
+                                   ).run()
         self.assertEqual(report.outcome, "failed")
         self.assertFalse(report.claim_confirmed)
         self.assertIn("not unambiguous", report.reason)
         self.assertEqual(session.clicks, [])
-        self.assertIsNone(self.journal.pending())
 
-    def test_interrupted_claim_leaves_durable_guard_and_reports_it_pending(self):
-        gateway = self.make_gateway()
-        session, ocr, st = self.full_harness(gateway)
+    def test_interrupted_claim_is_reported_stopped_without_a_receipt(self):
+        session, ocr, st = self.full_harness()
         original_click = session.click
 
         def stop_after_claim(x, y):
@@ -306,18 +292,17 @@ class TestDailyExtrasRunner(unittest.TestCase):
         session.click = stop_after_claim
         report = DailyExtrasRunner(session, reader=DailyExtrasReader(task=ocr),
                                    stability_timeout=.05, poll=.001, sections=["signin"],
-                                   gateway=gateway).run()
+                                   ).run()
         self.assertEqual(report.outcome, "stopped")
-        self.assertTrue(report.guard_pending)
         self.assertFalse(report.claim_confirmed)
-        self.assertIsNone(report.sections.get("signin"))
-        self.assertIn("signin", self.journal.pending()["kind"])
+        self.assertEqual(report.sections.get("signin"), "stopped")
         self.assertEqual(session.clicks.count((430, 560)), 1)
 
 
 class TestDailyExtrasAggregation(unittest.TestCase):
     def make_task(self):
         task = AutoDailyTask(Mock(), None)
+        task._enabled = True  # executor enables a task before run()
         task.config = dict(task.default_config)
         task.info_set = Mock()
         task.log_info = Mock()
@@ -327,8 +312,6 @@ class TestDailyExtrasAggregation(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.temp = Path(temp.name)
         task._reports_dir = lambda: self.temp / "reports" / "daily"
-        from src.estate_guard import EstateGuard
-        task._guard = EstateGuard(self.temp / "configs" / "estate-guard.json")
         return task
 
     def saved_report(self):
@@ -353,8 +336,6 @@ class TestDailyExtrasAggregation(unittest.TestCase):
         task.config["Claim Mail Rewards"] = False
         self.assertEqual(task._extra_sections(), ["signin"])
         task.config["Claim Daily Rewards"] = True
-        task.config["Read Only (No Claim)"] = True
-        self.assertIn("Read Only", task._rewards_skip_reason(Mock()))
 
     def test_extras_run_after_rewards_and_aggregate_completion(self):
         task = self.make_task()
@@ -394,7 +375,7 @@ class TestDailyExtrasAggregation(unittest.TestCase):
                          ["city_estate", "daily_rewards", "daily_extras"])
         self.assertEqual(report["modules"][2]["outcome"], "mail=claimed")
 
-    def test_failed_rewards_skip_extras(self):
+    def test_failed_rewards_do_not_skip_extras(self):
         task = self.make_task()
         task.config["Read Only (No Claim)"] = False
         task.config["Claim Sign-in Rewards"] = True
@@ -409,20 +390,38 @@ class TestDailyExtrasAggregation(unittest.TestCase):
             task._report(run)
             return run.succeeded
 
-        failed = RewardsReport(outcome="partial", returned_home=True, claim_confirmed=True,
-                               sections={"roam": "claimed"})
+        failed = RewardsReport(
+            outcome="failed", returned_home=True, claim_confirmed=False,
+            sections={"roam": "failed", "pass": "failed", "plan": "failed"},
+            reason="roam: Expected page was not confirmed; stopped without input.")
+        extras = RewardsReport(outcome="completed", returned_home=True,
+                               claim_confirmed=True, sections={"signin": "claimed"})
         with patch.object(AutoDailyTask.__mro__[1], "run", side_effect=lambda: fake_estate()), \
                 patch("src.tasks.AutoDailyTask.DailyRewardsRunner") as rewards_runner, \
                 patch("src.tasks.AutoDailyTask.DailyExtrasRunner") as extras_runner, \
                 patch("src.tasks.AutoDailyTask.record_event"), \
                 patch("src.tasks.AutoDailyTask.record_diagnostic"):
             rewards_runner.return_value.run.return_value = failed
+            extras_runner.return_value.run.return_value = extras
             self.assertFalse(task.run())
-        extras_runner.assert_not_called()
+        extras_runner.assert_called_once()
+        self.assertEqual(extras_runner.call_args.kwargs["sections"], ["signin"])
+        saved = self.saved_report()
+        self.assertEqual(saved["status"], "failed")
+        self.assertEqual([m["module"] for m in saved["modules"]],
+                         ["city_estate", "daily_rewards", "daily_extras"])
+        self.assertEqual([m["status"] for m in saved["modules"]],
+                         ["completed", "failed", "completed"])
+        self.assertEqual(saved["modules"][1]["steps"],
+                         {"roam": "failed", "pass": "failed", "plan": "failed"})
+        self.assertEqual(saved["modules"][2]["steps"], {"signin": "completed"})
         self.assertIn(
-            "Skipped remaining daily steps after Daily rewards ended as partial: signin.",
-            self.saved_report()["message"],
+            "Step results: City Estate income=completed; Roam rewards=failed; "
+            "Truthfinder's Warrant rewards=failed; Phase Plan rewards=failed; "
+            "Opening sign-in=completed.",
+            saved["message"],
         )
+        self.assertNotIn("Skipped remaining daily steps", saved["message"])
 
 
 if __name__ == "__main__":

@@ -39,7 +39,10 @@ foreach ($required in @($pythonw, $launcher, $main, $icon)) {
 # Keep the shortcut icon outside the workspace. A DSH sandboxed session labels
 # its workspace (and everything inherited inside it) as Low integrity, and the
 # Explorer shortcut icon handler then falls back to the generic white-page icon.
-$iconDir = Join-Path $env:LOCALAPPDATA 'ok-spa'
+# Store the copy in Roaming rather than LocalAppData: the latter is treated as
+# disposable app data and can be removed by cleanup tools, leaving every
+# shortcut that points at it with a generic white-page icon.
+$iconDir = Join-Path $env:APPDATA 'ok-spa'
 $iconHash = (Get-FileHash -LiteralPath $icon -Algorithm SHA256).Hash.Substring(0, 12)
 $iconDest = Join-Path $iconDir "icon-$iconHash.ico"
 New-Item -ItemType Directory -Path $iconDir -Force | Out-Null

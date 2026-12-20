@@ -2,7 +2,7 @@
 
 本页面向希望运行源码、修改任务、调整模板或发布版本的贡献者。只想使用 ok-spa 请从[快速开始](getting-started.md)开始。
 
-项目使用 Python 3.12、ok-script 3（`ok-script==3.0.27b7`）和 PySide6 桌面界面，以 AGPL-3.0-or-later 许可开源。
+项目使用 Python 3.12、ok-script 3（`ok-script==3.0.31`）和 PySide6 桌面界面，以 AGPL-3.0-or-later 许可开源。
 
 ## 项目结构
 
@@ -27,6 +27,7 @@
 - 运行协调：`RunCoordinator` 统一持有项目发起的焦点暂停与显式停止决策，`FocusPauseController` 只保留 Qt 定时器适配，停止热键和启动控制器通过同一协调器协作。ok-script 执行器仍是实际暂停、恢复动作的执行者；手动暂停、MCP 独占等外部状态保持权威，焦点恢复不会覆盖它们。
 - 前台会话：咖啡工坊和红藤卡牌的会话共用 `ForegroundSession` 的停止/暂停/焦点检查、抓帧、输入、计时和截图生命周期；玩法适配器只提供退出异常、帧归一化和各自的输入细节。截图画面的客户区裁切、16:9 校验和参考分辨率缩放集中在 `src/frame_geometry.py`。
 - 框架兼容：所有 ok-script / pyappify 私有接口适配由 `src/compat/ok_script/__init__.py` 的 `install()` 统一安装。`main.py` 使用 `full` 模式，`main_debug.py` 和 `web_main.py` 使用 `minimal` 模式；升级 ok-script 前先检查该入口和 `tests/TestCompatibilityFacade.py`。
+- 子会话解释器：源码版经 `tools/run_ok_spa.pyw` 用基础 Python 启动时，`sys.executable` 本身不带项目依赖。`src/child_session_python.py` 让 ok-script 改用项目 `.venv` 的 `pythonw.exe` 拉起子会话代理（自动启动、SYSTEM 计划任务与 UAC 助手都走这一处），子会话里的游戏启动助手也复用同一解析；真实虚拟环境与打包版沿用 ok-script 原有选择。
 - 界面补丁自检：任务/设置界面、模板分组工具栏、更新来源按钮和 GitHub 更新地址由 `src/ui_polish.py`、`src/template_groups_ui.py`、`src/update_source_ui.py`、`src/update_mirror.py` 在运行时 monkeypatch。每个安装入口都会先经过 `src/ui_patch_guard.py`：只有已安装的 ok-script 版本等于 `SUPPORTED_OK_SCRIPT_VERSION`，且该功能依赖的上游类、方法和常量全部存在时才替换；版本不符或接口缺失会记录日志并跳过整组补丁，界面回退到 ok-script 原版，不会留下半套补丁。升级 ok-script 时先更新 `requirements.txt` / `pyproject.toml` 的固定版本，再核对 `ui_patch_guard.py` 中的版本与契约，并运行 `tests/TestUiPatchGuard.py`。
 - 流程拆分：`TrainingFlow` 对外的流程方法保持不变，内部将历练导航和战斗循环拆成可单独测试的步骤，回归用例覆盖原有分支和输入释放顺序。
 - 红藤卡牌：`CardGameRunner` 保留会话、OCR 与战役流程，并把状态持久化、商店交易、回合出牌分别委托给 `src/cardgame/store.py`、`shop.py`、`pilot.py`；原有 runner 方法名继续作为兼容入口，便于测试和渐进迁移。
@@ -79,10 +80,11 @@ ok-spa 启动时会于 ok-script 初始化前检查抓屏能力。在 Windows 10
 - 不要在单元测试中向真实游戏发送键鼠输入，也不要依赖正在运行的游戏。
 - 涉及领取、资源消耗和恢复的逻辑，至少覆盖成功、超时、读数不一致、任务暂停或窗口无效、重复运行，以及默认后台交互不要求前台但仍尊重实际前台用户操作等情况。
 - 视觉和输入判断应验证画面条件、冷却、释放按键和恢复执行，不要把帧率或固定耗时写进测试假设。
-- 领取类任务共用的安全机制分为两层：`src/input_guard.py` 在每次输入前以只读方式检查任务是否已停止、游戏窗口是否有效、执行器是否暂停；当游戏实际位于前台时，还会检查用户是否正按着修饰键或鼠标键。任何一项无法确认都拒绝发送输入；`src/action_journal.py` 与 `src/action_gateway.py` 则在点击领取前把意图持久化写入守卫文件，只有画面给出预期回执后才清除，崩溃、超时或读数不确定时会保留记录并阻止下一次领取。城市地产使用 `configs/estate-guard.json`，「日常任务」页的奖励章节使用同目录下的 `configs/daily-guard.json`，自动历练的扣费与结算使用同目录下的 `configs/training-guard.json`。新增领取入口应复用这两层，而不是各自实现重试。
-- `tests/TestSyntheticWindow.py` 在离屏 Qt 画布上用代码绘制合成界面，再交给真实识别器读取，用于验证「界面渲染 → 抓图 → 识别」链路而不依赖游戏窗口；合成样本只补充真实截图，不能替代真机验证。`tests/TestInputGuard.py` 与 `tests/TestDailyClaimGuard.py` 覆盖用户按键占用、失焦、守卫文件损坏与重复运行等拒绝路径。
+- 领取类任务共用的输入安全机制是 `src/input_guard.py`：每次输入前以只读方式检查任务是否已停止、游戏窗口是否有效、执行器是否暂停；当游戏实际位于前台时，还会检查用户是否正按着修饰键或鼠标键。任何一项无法确认都拒绝发送输入。领取结果由各任务按画面回执确认，未确认时只停止当前步骤，不写入跨运行的记录，也不会自动重试或阻止下一次运行；新增领取入口应复用输入安全检查，而不是各自实现重试。
+- `tests/TestSyntheticWindow.py` 在离屏 Qt 画布上用代码绘制合成界面，再交给真实识别器读取，用于验证「界面渲染 → 抓图 → 识别」链路而不依赖游戏窗口；合成样本只补充真实截图，不能替代真机验证。`tests/TestInputGuard.py` 覆盖用户按键占用、失焦与任务已停止等拒绝路径。
 - 截图隐私逻辑在 `src/screenshot_privacy.py`：默认开启的 `Mask Private Info in Screenshots` 开关只控制一个固定区域——按 1920×1080 实机截图标定的左下角 UID 框，用黑色纯色填充，不再提供其他区域选项。它包装 `Screenshot.to_pil_image` 与 `NotificationManager._send` 并实时读取全局设置，不修改识别用的原始帧，也不处理模板采集；模板采集需要原始像素，遮挡会破坏模板资产，所以只能在设置说明中提醒用户不要分享未打码模板。不要把遮罩放到识别链路的帧源里，也不要把日志或报告称为已脱敏。`tools/diagnose_screenshot.py` 的独立遮罩参数也是另一条路径，预设只保留 `uid`，自定义相对坐标矩形仅供离线诊断使用。`tests/TestScreenshotPrivacy.py` 覆盖 UID 位置与纯黑填充、旧区域配置被忽略、显式关闭、原图不变和通知遮挡；`tests/TestWgcCompat.py` 覆盖构建号门槛、接口探测与安装。模板/截图相关测试不依赖真实游戏窗口。
-- 错误截图与日志导出由 `src/error_screenshots.py` 和 `src/log_export.py` 接管 ok-script 的扩展点：`TaskExecutor.error_screenshot_name` 只记录任务类名与异常类名，`Screenshot.add_task` 对 `screenshots/error/` 改为在回调内同步调用 `generate_screen_shot`（保留隐私遮挡与标注框），并把相对路径写入 `ok-script.log`、诊断日志和事件日志；`Screenshot._cleanup_folders` 在老化或清空其他截图时保留 `error/`，只把它裁剪到最新 40 张。`install_log_export()` 替换 `ok.util.log_export.build_log_archive`：错误截图最先写入且不受 24 小时限制（最多 8 张、不超过 20 MB 预算的一半，最新一张始终保留），`logs/` 下的 PNG 等二进制文件不再按文本日志处理而只在剩余空间里加入，随后是文本日志与其他近期截图。`tests/TestErrorScreenshots.py` 与 `tests/TestLogExport.py` 离线覆盖这些规则；不要改回依赖异步队列保存错误截图，也不要让普通截图清理清空 `error/`。
+- 错误截图与日志导出由 `src/error_screenshots.py` 和 `src/log_export.py` 接管 ok-script 的扩展点：`TaskExecutor.error_screenshot_name` 只记录任务类名与异常类名，`Screenshot.add_task` 对 `screenshots/error/` 改为在回调内同步调用 `generate_screen_shot`（保留隐私遮挡与标注框），并把相对路径写入 `ok-script.log`、诊断日志和事件日志；`Screenshot._cleanup_folders` 在老化或清空其他截图时保留 `error/`，只把它裁剪到最新 40 张。`install_log_export()` 替换 `ok.util.log_export.build_log_archive`：错误截图最先写入且不受 24 小时限制（最多 8 张、不超过 20 MB 预算的一半，最新一张始终保留），`logs/` 下的 PNG 等二进制文件不再按文本日志处理而只在剩余空间里加入，随后是文本日志与其他近期截图。`logs/` 只把 `.log/.txt/.jsonl/.json/.csv/.err/.out`（含轮转副本）当作文本日志，其余脚本、笔记、归档与开发草稿直接忽略；缓存/依赖目录、嵌套的 `logs`/`screenshots` 以及根目录带 `export_info.txt` 的已解压旧导出会被跳过；`logs/` 下只额外收录 PNG 等图片截图，zip/7z/mp4 不再加入。`tests/TestErrorScreenshots.py` 与 `tests/TestLogExport.py` 离线覆盖这些规则；不要改回依赖异步队列保存错误截图，也不要让普通截图清理清空 `error/`，更不要把 `logs/` 下的开发脚本打进导出包。
+- 基础可靠性由三个独立小模块组成，由 `src/compat/ok_script` 的 `_install_foundations()` 在所有入口构造 `Config` 之前安装（`main_debug.py`、`web_main.py` 的兼容入口也会先调用一次 `install_ok_compat()`）：`src/config_guard.py` 接管 `ok.util.file.read_json_file`/`write_json_file` 并同步重定向已加载 `ok.*` 模块里的别名，写入走同目录临时文件 + `os.replace`，解析失败先备份为 `.corrupt-<时间>.json` 再返回 `None`；`src/capture_health.py` 只在 `BaseCaptureMethod.get_frame` 外层做被动计数（按后端、耗时、空帧、异常、后端切换、相邻成功帧指纹），不重试、不改超时、不丢帧；`src/diagnostics_export.py` 生成环境、采集健康与脱敏配置三份 JSON，由 `src/log_export.py` 在写 `export_info.txt` 之前加入压缩包并从预算中预留。`src/task_diagnostics.py` 的 `run_error` 额外记录 `failure_site`（跳过自身包装帧后的最内层项目帧）。`tests/TestConfigGuard.py`、`tests/TestCaptureHealth.py`、`tests/TestDiagnosticsExport.py` 离线覆盖；以后扩展采集或导出能力时沿用这种“只观察不改变执行行为、导出内容先算预算、脱敏不保证完整”的边界，不要引入后台输入或自动重试任务。
 
 ### 离线截图诊断 {#offline-screenshot-diagnosis}
 
@@ -118,7 +120,7 @@ ok-spa 启动时会于 ok-script 初始化前检查抓屏能力。在 Windows 10
 - `reload_tasks` 接收 `tasks` 输出的完整 ID（`模块.类`），不是短类名。新增任务注册或配置结构变化仍需重启应用。
 - 有一次性或触发任务已启用、排队或正在运行时，新的 MCP `run_task`、`run_code` 或 `reload_tasks` 会返回执行器忙碌，不会停止任务、暂停触发任务或切换游戏窗口；请先在界面里关闭对应的自动任务开关。自动任务全部关闭后 MCP 才能执行代码，且准备和运行 MCP 探测时不会启动、恢复或拉前游戏窗口。一次只能运行一个 run。`stop_task` 结束当前 MCP 运行；`exit_process` 会退出整个应用并关闭界面，请谨慎使用。
 - 查看原始画面使用 `screenshot`，查看完整日志请读取 `get_run_status` 返回的 `log_path` 指向的 `run.log`。MCP 运行期间不要用桌面自动化同时操作同一个窗口。
-- 真机 WGC 抓屏和默认的 Pynput/PyDirect 前台输入需要在普通用户的交互桌面会话中运行，运行时游戏需处于前台。实验性的 `PostMessage` 输入也有同样要求，且不能用于历练分类页签或自动战斗。受限沙箱、低权限子进程或无桌面的 CI 不能用于真机键鼠验证。
+- 真机 WGC 抓屏和默认的 Pynput/PyDirect 前台输入需要在普通用户的交互桌面会话中运行，运行时游戏需处于前台。实验性的 `PostMessage` 输入也有同样要求，且不能用于历练分类页签或自动战斗。ChildSession 子会话方式需要先在 Windows 中启用子会话并以 Windows 账号登录，由子会话代理截屏和发送键鼠；没有可用的子会话或游戏时只能用离线替身后端测试，不能当作真机验证。受限沙箱、低权限子进程或无桌面的 CI 不能用于真机键鼠验证。
 - 调试和验证优先使用内置 MCP，不要另外编写直接启动 `init_ok` 的探测脚本。
 
 ## 多语言与文档
@@ -140,6 +142,7 @@ ok-spa 启动时会于 ok-script 初始化前检查抓屏能力。在 Windows 10
 ## 打包、更新与发布
 
 - `pyappify.yml` 定义 Windows 独立包、随包 Python、图标以及 GitHub Releases 与 Mirror 酱更新源。`pyappify` 是运行时组件，本地没有独立打包 CLI，不支持 `python -m pyappify`。
+- 发布版版本号在运行时解析：`use_git_url: true` 会克隆标签对应的仓库，工作流对工作区 `src/config.py` 的改写不会进入安装包。`src/config.py` 保留 `version = "dev"` 作为源码标记；打包运行时通过 `pyappify.is_package_install()`（HTTP/ZIP 包）或 `pyappify.updates.uses_launcher()`（Git setup 启动器）识别发布版，并读取 `pyappify.app_version` 作为版本号。发布版因此不会启用仅限源码的开发 MCP，也不会套用源码任务栏身份；源码运行仍保持 `dev`。
 - 自更新安装包必须使用 Git 源构建：`pyappify.yml` 的每个 profile 都要配置与 `update.sources` 一致的公开 HTTPS `git_url`（本仓库为 `https://github.com/yiboTvT/ok-spa.git`），`.github/workflows/build.yml` 的打包步骤要保持 `use_git_url: true`。不要省略 `git_url` 或设置 `use_git_url: false`：Action 会改为打包本地单提交快照，删除快照仓库的 `origin` 并清空 `app.json` 的 `git_url`，生成的安装程序只能看到打包时的版本，启动器和软件内更新都会失效。`package_update: true` 为全量压缩包和新的 HTTP setup 提供基于 `pyappify-package.json` 的包更新路径，但不能修复从旧 setup 安装的离线 Git 快照。已发布的旧安装器不会自动获得构建配置修复，需手动安装一次修复后的安装包。
 - 版本号约定：正式版标签用 `vX.Y`（也兼容三段 `vX.Y.Z`），例如 `v0.15`；正式版之后的测试版不换基础版本号，直接追加 `betaN`，例如 `v0.15beta1`、`v0.15beta2`，序号只增不重置。下一次正式版按最后一段递增（`v0.15` → `v0.16`）。工作流会把 `betaN` 标签自动标记为 GitHub Pre-release，默认自动更新只接收正式版；客户端启动时会修正 PyAppify 对测试版的比较与排序，使勾选测试版后能把它识别为基于同号正式版的更新。旧式 `v0.1.4-beta.1` 只作历史记录保留。
 - 推送 `v*` 标签后，`.github/workflows/build.yml` 会运行测试，并固定使用 `ok-oldking/pyappify-action@b5cdc88a19d855e43e60810f1d93e1638f991323`（`version: v2.0.1`）打包。打包步骤设置 `build_setup: true`、`package_update: true`、`use_git_url: true`，生成原版 Git setup、带 `-http-update` 的 HTTP setup、全量 ZIP 和更新元数据。HTTP setup 将依赖与更新元数据记录在 `pyappify-package.json` 中，通过 HTTP 获取依赖和更新，不要求本机安装 Git/pip；两种 setup 使用不同的入口和卸载项，必须安装到独立目录。源码运行不会自动更新。

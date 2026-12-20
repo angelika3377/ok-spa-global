@@ -21,6 +21,7 @@ import re
 from functools import lru_cache
 from typing import Any, Mapping
 
+from src.hover_help import move_description_to_hover
 from src.ui_patch_guard import UI_POLISH_REQUIREMENTS, guard_ui_patch
 
 # Artwork key -> (light theme ink, dark theme ink).  The tile background and
@@ -82,6 +83,10 @@ _NOTIFICATION_GROUPS = (
     (
         "PushPlus",
         ("PushPlus Notification", "PushPlus Token", "PushPlus Topic"),
+    ),
+    (
+        "ntfy",
+        ("ntfy Notification", "ntfy Topic URL", "ntfy Access Token"),
     ),
     (
         "SMTP Email",
@@ -320,7 +325,10 @@ def _task_icon_tile_class():
             self._visual_state = task_visual_state(task, self._is_trigger)
             if task is not None:
                 label = _tr(*_visual_state_text(self._visual_state))
-                self.setToolTip(label)
+                # Manual task identity is already shown inline in both the
+                # task list and the detail header; only trigger tiles need a
+                # native status tooltip because their state is not obvious.
+                self.setToolTip(label if self._is_trigger else "")
                 self.setAccessibleName(
                     _tr(f"任务状态：{label}", f"Task status: {label}")
                 )
@@ -422,10 +430,24 @@ def _task_row_class():
         layout.setContentsMargins(12, 0, 12, 0)
         layout.setSpacing(12)
         self.tile.setFixedSize(TASK_TILE_SIZE, TASK_TILE_SIZE)
+        self._sync_manual_tooltips()
+
+    def _sync_manual_tooltips(self):
+        # Manual rows show their identity and description inline. Do not
+        # cover either (or the task icon) with a native hover tip.
+        if not self.is_trigger:
+            self.name_label.setToolTip("")
+            self.description_label.setToolTip("")
+            self.tile.setToolTip("")
+
+    def _elide_description(self):
+        TaskRow._elide_description(self)
+        self._sync_manual_tooltips()
 
     def refresh(self):
         TaskRow.refresh(self)
         self.tile.refresh()
+        self._sync_manual_tooltips()
         if self.is_trigger:
             from ok import og
             from ok.ui.qt.tasks.tasks_page import task_status
@@ -447,6 +469,8 @@ def _task_row_class():
         {
             "__module__": TaskRow.__module__,
             "__init__": __init__,
+            "_sync_manual_tooltips": _sync_manual_tooltips,
+            "_elide_description": _elide_description,
             "refresh": refresh,
         },
     )
@@ -624,6 +648,9 @@ def _task_detail_class():
             if self.form is not None:
                 for widget in self.form.config_widgets:
                     widget.value_changed.connect(self._sync_reset_action)
+                    # Generic ConfigForm rows keep their technical help beside
+                    # the title, revealed only over the help icon.
+                    move_description_to_hover(widget)
             if task is not None:
                 from src.task_settings_panel import create_task_settings_panel
 
@@ -635,7 +662,6 @@ def _task_detail_class():
                     summary = getattr(task_settings, "summary", "")
                     if summary:
                         self.description_label.setText(summary)
-                        self.description_label.show()
                     # setWidget owns and deletes the old generic ConfigForm.
                     # Do not leave a dangling reference for the no-task state.
                     self.form = None
@@ -709,6 +735,8 @@ def _config_section_class():
             ) if self.keys is not None else bool(option.default_config)
             for form in self.forms:
                 for widget in form.config_widgets:
+                    # Global settings also reveal explanations only over the help icon.
+                    move_description_to_hover(widget)
                     widget.value_changed.connect(self._sync_reset_action)
             self._sync_reset_action()
 
@@ -1051,6 +1079,9 @@ def install_ui_polish():
     install_default_appearance()
     install_app_ui_i18n()
     install_native_acrylic()
+    from src.hover_help import install_hover_help
+
+    install_hover_help()
     tile_cls, _ = _task_icon_tile_class()
     row_cls, _ = _task_row_class()
     detail_cls, _ = _task_detail_class()

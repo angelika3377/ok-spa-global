@@ -31,7 +31,7 @@ ok-spa turns repetitive in-game actions into tasks you can start, pause, and sto
 | Operating system | Windows 10 / 11 |
 | Game language | Simplified Chinese |
 | Aspect ratio | Primarily 16:9, with a client resolution of at least 1280×720 |
-| Operation | Uses real foreground mouse and keyboard input by default. Keep the game in the foreground while tasks run and its window displayed normally. Recognition is calibrated mainly for 16:9 |
+| Operation | Uses real foreground mouse and keyboard input by default; keep the game in the foreground while tasks run. The optional ChildSession mode runs the game in a child session without using your mouse and keyboard. The game window must be displayed normally. Recognition is calibrated mainly for 16:9 |
 | Data | Settings, task progress, and diagnostic screenshots stay in local folders under the app directory |
 
 ## Before you start

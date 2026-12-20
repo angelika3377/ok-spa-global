@@ -11,7 +11,7 @@ import time
 import zipfile
 
 
-NAME = "ok-spa"
+NAME = "ok-spa-global"
 APP = Path("data", "apps", NAME)
 PROBE = """
 from pathlib import Path
@@ -28,8 +28,7 @@ try:
     import ok
     import original_entry
     info = pyappify.get_update_sources()
-    assert info["sources"] == ["github", "mirrorchyan"], info
-    assert info["mirrorchyan_rid"] == "yiboTvT_ok-spa", info
+    assert info["sources"] == ["github"], info
     result = [pyappify.app_version, pyappify.app_profile]
 except BaseException:
     result = traceback.format_exc()
@@ -101,8 +100,7 @@ def verify(dist, profile):
         assert "pyappify-launcher.exe" in meta["files"], "The portable launcher is not managed"
         sources = meta["update"]["sources"]
         assert sources == [
-            {"type": "github", "repo": "yiboTvT/ok-spa"},
-            {"type": "mirrorchyan", "rid": "yiboTvT_ok-spa", "os": "win"},
+            {"type": "github", "repo": "angelika3377/ok-spa-global"},
         ], sources
         for path, record in meta["files"].items():
             assert hashlib.sha256((app / path).read_bytes()).hexdigest() == record["sha256"], path

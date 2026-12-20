@@ -21,6 +21,7 @@ _PAIR = r"(?<!two )\bpairs?\b"
 _FLUSH = r"(?<!straight )\bflush"
 _STRAIGHT = r"\bstraights?\b(?! flush)"
 _AGAIN = r"\b(again|retrigger\w*|additional|extra|once more)\b"
+_UNSCORED = r"\b(unscored|non-?scoring)\b|\b(do|does) not score\b"
 _OTHER_HANDS = r"two pair|of a kind|full house|high card"
 # Chinese name: (amounts, texts that must be there, texts that must not).
 _CARDS = {
@@ -54,10 +55,30 @@ _CARDS = {
     "血蔷之冠": ({"+3 integrity"}, (r"\brose",), r"moon|snow|feather"),
     "霜雪之冠": ({"+3 integrity"}, (r"\bsnow",), r"moon|rose|feather"),
     "长风之冠": ({"+3 integrity"}, (r"\bfeather",), r"moon|rose|snow"),
+    "流淌之冠": ({"+12 integrity"}, (_STRAIGHT,), r"flush|this informant"),
+    "承继之冠": ({"+60 chips"}, (_STRAIGHT,), r"flush|this informant"),
+    "同乐之冠": ({"+10 integrity"}, (_FLUSH,), r"straight|this informant"),
+    "镜中之冠": ({"+10 integrity"}, (r"two pair",), r"this informant"),
+    "众者之冠": ({"+12 integrity"}, (r"three of a kind",), r"this informant"),
+    "三位之冠": ({"+80 chips"}, (r"three of a kind",), r"this informant"),
+    "奇巧之冠": ({"+31 chips"}, (r"\bodd\b",), r"\beven\b"),
+    "弃子之冠": ({"+20 chips"}, (_UNSCORED,), r"destroy|discard"),
+    "孤行之冠": ({"+4 integrity"}, (_UNSCORED,), r"destroy|discard|\beven\b"),
+    "互斥集": ({"+60 chips"}, (r"\bdifferent\b", r"\b(2|two)\b"), r"two pair|straight|flush"),
+    "高等教育": ({"+15 chips"}, (r"\b(each|every|per) level\b",), r"straight|flush"),
+    "挑剔": (set(), (r"\bdiscards?\b.*\+ ?1\b",), r"- ?\d|\bhand\b|insignia|play"),
+    # Known but not wanted: they need destroyed cards, seals, chaos cards or luck.
+    "奸细": ({"x0.3 integrity"}, (r"\bface card", r"destroyed"), r"discard"),
+    "火漆收藏家": ({"x0.1 integrity"}, (r"\bwax seal",), r"destroy"),
+    "刺客": ({"+10 integrity"}, (r"\bdeck\b", r"\b(short|fewer|less)\b"), r"pair|flush"),
+    "混沌之冠": ({"+25 chips"}, (r"\bchaos\b", r"\bdeck\b"), r"discard"),
+    "混沌召唤": (set(), (r"\badd 1 chaos\b", r"\bdeck\b"), r"selected"),
+    "幸运之冠": (set(), (r"\b25% chance\b", r"\blevel"), r"insignia"),
 }
 # Seals change or destroy cards and are never bought.
 _NEVER = re.compile(r"\binsignia\b|\bselected\b|of your choice|\bdestroy\b|\btransform up to\b")
-_AMOUNT = re.compile(r"([+x])\s*(\d+(?:\.\d+)?)\s*(chips|integrity)")
+# The game writes "2x Integrity", the card list "x2 Integrity".
+_AMOUNT = re.compile(r"(?:([+x])\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*x)\s*(chips|integrity)")
 _EDITION = re.compile(r"\b(fear|cunning|delight|joy|fated|ecstatic)\s*[:：]")
 
 
@@ -77,7 +98,7 @@ def offer(lines, x, y):
 
 
 def _amounts(text):
-    return {f"{sign}{value} {unit}" for sign, value, unit in _AMOUNT.findall(text)}
+    return {f"{sign or 'x'}{value or factor} {unit}" for sign, value, factor, unit in _AMOUNT.findall(text)}
 
 
 def is_seal(text):
@@ -89,7 +110,7 @@ def card(title, text, lagers):
     text = re.sub(r"\s+", " ", text.lower().replace("×", "x"))
     parts = _EDITION.split(text, maxsplit=1)
     edition = parts[1] if len(parts) == 3 else ""
-    effect = re.split(r"\(?\bcurrent", parts[0])[0]
+    effect = re.split(r"\(?\bcurrent (?:chips|integrity)\b", parts[0])[0]
     amounts = _amounts(effect)
     level = re.search(r"\blevel of (.+?)\W*\bgain\b", effect)
     if "lager" in title.lower():

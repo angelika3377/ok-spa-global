@@ -11,6 +11,10 @@ from ok.feature.FeatureSet import FeatureSet
 from src.combat_input import COMBAT_ACTIVE_SECONDS, combat_input
 from src.tasks.AutoCollectCluesTask import (
     CLUE_CORE_TEMPLATE,
+    CLUE_INTERFACE_SEARCH_TO_X,
+    CLUE_INTERFACE_SEARCH_TO_Y,
+    CLUE_INTERFACE_SEARCH_X,
+    CLUE_INTERFACE_SEARCH_Y,
     CLUE_INTERFACE_TEMPLATE,
     CLUE_SEARCH_TEMPLATES,
     CLUE_TEMPLATES,
@@ -187,6 +191,17 @@ class TestAutoCollectCluesTask(unittest.TestCase):
     def find_one_calls(self, task, name):
         return [item for item in task.find_one.call_args_list if item.args[0] == name]
 
+    def interface_call(self, frame, threshold=0.8, *, use_roi=True):
+        return call(
+            CLUE_INTERFACE_TEMPLATE,
+            threshold=threshold,
+            frame=frame,
+            x=CLUE_INTERFACE_SEARCH_X if use_roi else 0,
+            y=CLUE_INTERFACE_SEARCH_Y if use_roi else 0,
+            to_x=CLUE_INTERFACE_SEARCH_TO_X if use_roi else 1,
+            to_y=CLUE_INTERFACE_SEARCH_TO_Y if use_roi else 1,
+        )
+
     def end_observation_calls(self, frame, threshold=0.8):
         return [
             call(
@@ -274,15 +289,7 @@ class TestAutoCollectCluesTask(unittest.TestCase):
         self.assertEqual(
             task.find_one.call_args_list,
             [
-                call(
-                    CLUE_INTERFACE_TEMPLATE,
-                    threshold=0.8,
-                    frame=frame,
-                    x=0,
-                    y=0,
-                    to_x=1,
-                    to_y=1,
-                ),
+                self.interface_call(frame),
                 self.search_prompt_call(frame),
                 *self.end_observation_calls(frame),
             ],
@@ -293,6 +300,18 @@ class TestAutoCollectCluesTask(unittest.TestCase):
         self.assertEqual(task._last_click_at, 0.0)
         self.assertEqual(task._recent_clicks, [])
 
+    def test_non_16x9_legacy_frame_keeps_full_frame_interface_search(self):
+        task = self.make_task()
+        frame = Mock(shape=(1200, 1920, 3))
+        task.executor.frame = frame
+        task._test_interface_box = None
+        with patch("src.tasks.AutoCollectCluesTask.time.monotonic", return_value=100.0):
+            self.assertFalse(task.run())
+        self.assertEqual(
+            self.find_one_calls(task, CLUE_INTERFACE_TEMPLATE),
+            [self.interface_call(frame, use_roi=False)],
+        )
+
     def test_interface_without_visible_clue_or_end_button_holds_s_to_keep_searching(self):
         task = self.make_task()
         frame = task.executor.frame
@@ -302,15 +321,7 @@ class TestAutoCollectCluesTask(unittest.TestCase):
         self.assertEqual(
             task.find_one.call_args_list,
             [
-                call(
-                    CLUE_INTERFACE_TEMPLATE,
-                    threshold=0.8,
-                    frame=frame,
-                    x=0,
-                    y=0,
-                    to_x=1,
-                    to_y=1,
-                ),
+                self.interface_call(frame),
                 *self.end_observation_calls(frame),
             ],
         )
@@ -332,15 +343,7 @@ class TestAutoCollectCluesTask(unittest.TestCase):
         self.assertEqual(
             task.find_one.call_args_list,
             [
-                call(
-                    CLUE_INTERFACE_TEMPLATE,
-                    threshold=0.8,
-                    frame=frame,
-                    x=0,
-                    y=0,
-                    to_x=1,
-                    to_y=1,
-                ),
+                self.interface_call(frame),
                 self.search_prompt_call(frame),
                 *self.end_observation_calls(frame),
             ],
@@ -899,6 +902,60 @@ class TestAutoCollectCluesTask(unittest.TestCase):
                     limit=1,
                 )
                 self.assertEqual(boxes, [], f"{filename} unexpectedly matched {name}")
+
+    def test_exported_clue_interface_template_matches_only_top_right_roi_across_16x9(self):
+        root, feature_set = self.make_feature_set()
+        frame = cv2.imread(str(root / "tests" / "images" / self.CLUE_SOURCE_IMAGE))
+        self.assertIsNotNone(frame)
+        # 16:9 标题实例完整落在定点区域内，并留出边距避免分辨率缩放后裁切。
+        x, y, width, height = self.NATIVE_GEOMETRY[CLUE_INTERFACE_TEMPLATE]
+        self.assertLess(CLUE_INTERFACE_SEARCH_X, x / 1920)
+        self.assertLess(CLUE_INTERFACE_SEARCH_Y, y / 1080)
+        self.assertGreater(CLUE_INTERFACE_SEARCH_TO_X, (x + width) / 1920)
+        self.assertGreater(CLUE_INTERFACE_SEARCH_TO_Y, (y + height) / 1080)
+
+        for width, height in (
+            (1280, 720),
+            (1600, 900),
+            (1920, 1080),
+            (2304, 1296),
+            (2560, 1440),
+        ):
+            label = f"{width}x{height}"
+            resized = (
+                frame
+                if (width, height) == (1920, 1080)
+                else cv2.resize(frame, (width, height), interpolation=cv2.INTER_AREA)
+            )
+            boxes = feature_set.find_feature(
+                resized,
+                CLUE_INTERFACE_TEMPLATE,
+                threshold=0.8,
+                x=CLUE_INTERFACE_SEARCH_X,
+                y=CLUE_INTERFACE_SEARCH_Y,
+                to_x=CLUE_INTERFACE_SEARCH_TO_X,
+                to_y=CLUE_INTERFACE_SEARCH_TO_Y,
+                limit=1,
+            )
+            self.assertEqual(len(boxes), 1, label)
+            box = boxes[0]
+            self.assertGreater(box.confidence, 0.95, label)
+
+        # 普通探索/战斗/剧情等负例不能因缩小查找区域而误命中标题。
+        for filename in self.NEGATIVE_IMAGES:
+            negative = cv2.imread(str(root / "tests" / "images" / filename))
+            self.assertIsNotNone(negative)
+            boxes = feature_set.find_feature(
+                negative,
+                CLUE_INTERFACE_TEMPLATE,
+                threshold=0.8,
+                x=CLUE_INTERFACE_SEARCH_X,
+                y=CLUE_INTERFACE_SEARCH_Y,
+                to_x=CLUE_INTERFACE_SEARCH_TO_X,
+                to_y=CLUE_INTERFACE_SEARCH_TO_Y,
+                limit=1,
+            )
+            self.assertEqual(boxes, [], f"{filename} unexpectedly matched in ROI")
 
     def test_exported_clue_core_template_matches_new_appearance_and_scales(self):
         root, feature_set = self.make_feature_set()

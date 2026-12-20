@@ -17,14 +17,14 @@ class PlannerRuleTests(unittest.TestCase):
         self.assertEqual(market.select_lagers({'played': {'同族': 4, '三方': 2, '成对': 1}}, rows),
                          [rows[0], *rows[2:]])
 
-    def test_enhanced_rules_apply_only_offline(self):
+    def test_crowns_of_the_english_shop_count_in_play_and_offline(self):
         cards = 'AM KM QM JM 9M'.split()
         state = dict(knowers=[dict(id='named', name='同乐之冠')], levels={}, plays=2, disc=0, seen=[])
-        self.assertEqual(advise.evaluate(cards, state, discards=0)['分数'], 600)
+        self.assertEqual(advise.evaluate(cards, state, discards=0)['分数'], 1600)
         self.assertEqual(advise.evaluate(cards, dict(state, offline_eval=True), discards=0)['分数'], 1600)
         state = dict(knowers=[dict(id='named', name='镜中之冠')], levels={}, plays=2, disc=0, seen=[])
         cards = 'AM AR KM KR'.split()
-        self.assertEqual(advise.evaluate(cards, state, discards=0)['分数'], 164)
+        self.assertEqual(advise.evaluate(cards, state, discards=0)['分数'], 984)
         self.assertEqual(advise.evaluate(cards, dict(state, offline_eval=True), discards=0)['分数'], 984)
 
     def test_two_play_finish_prefers_a_winning_split(self):

@@ -15,7 +15,7 @@ from src.daily_plan import (
     execution_groups, migrate_plan, normalize_order, place_step, shift_step,
     step_text, validate_order,
 )
-from src.daily_rewards import DailyRewardsRunner, RewardsReport
+from src.daily_rewards import DailyRewardsRunner, RewardsError, RewardsReport
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,6 +41,7 @@ class TestDailyPlanModel(unittest.TestCase):
         from src.tasks.AutoDailyTask import AutoDailyTask
 
         task = AutoDailyTask(Mock(), None)
+        task._enabled = True  # executor enables a task before run()
         display = _default_display_config()
         for key, value in training_options.TRAINING_DEFAULTS.items():
             self.assertEqual(task.default_config[key], value)
@@ -183,31 +184,97 @@ class TestOrderedRunners(unittest.TestCase):
         self.assertEqual(report.outcome, "completed")
         self.assertEqual(report.sections, {"plan": "completed", "roam": "completed"})
 
-    def test_runner_stops_after_failure_and_keeps_failed_step_before_later_ones(self):
+    def test_runner_continues_with_later_sections_after_a_failure(self):
         calls = []
+        homes = []
         runner = DailyRewardsRunner(Mock(), reader=Mock(), sections=["plan", "roam"],
                                     report_unselected=False)
         def fail_plan():
             calls.append("plan")
             runner.report.sections["plan"] = "nothing_ready"
-            raise RuntimeError("expected page absent")
+            raise RewardsError("expected page absent")
+        def claim_roam():
+            calls.append("roam")
+            runner.report.sections["roam"] = "claimed"
         runner._plan = fail_plan
+        runner._roam = claim_roam
+        runner._home = lambda: homes.append(True) or True
+        report = runner.run()
+        self.assertEqual(calls, ["plan", "roam"])
+        self.assertGreaterEqual(len(homes), 1)
+        self.assertEqual(report.outcome, "partial")
+        self.assertEqual(report.sections, {"plan": "failed", "roam": "claimed"})
+        self.assertIn("plan: expected page absent", report.reason)
+
+    def test_failed_section_with_no_success_is_failed_and_all_sections_are_attempted(self):
+        calls = []
+        runner = DailyRewardsRunner(Mock(), reader=Mock(), sections=["plan", "roam"],
+                                    report_unselected=False)
+        def fail(name):
+            def perform():
+                calls.append(name)
+                raise RewardsError(f"{name} page absent")
+            return perform
+        runner._plan = fail("plan")
+        runner._roam = fail("roam")
+        runner._home = lambda: True
+        report = runner.run()
+        self.assertEqual(calls, ["plan", "roam"])
+        self.assertEqual(report.outcome, "failed")
+        self.assertEqual(report.sections, {"plan": "failed", "roam": "failed"})
+        self.assertIn("plan: plan page absent; roam: roam page absent", report.reason)
+
+    def test_unconfirmed_claim_is_reported_and_later_sections_still_run(self):
+        calls = []
+        runner = DailyRewardsRunner(Mock(), reader=Mock(), sections=["plan", "roam"],
+                                    report_unselected=False)
+        def fail_plan():
+            calls.append("plan")
+            runner._active_claim = {"section": "plan", "label": "stage reward"}
+            raise RewardsError("The stage reward claim was not confirmed; not clicking again.",
+                               code="plan_receipt")
+        def claim_roam():
+            calls.append("roam")
+            runner.report.sections["roam"] = "claimed"
+        runner._plan = fail_plan
+        runner._roam = claim_roam
+        runner._home = lambda: True
+        report = runner.run()
+        self.assertEqual(calls, ["plan", "roam"])
+        self.assertIsNone(runner._active_claim)
+        self.assertFalse(report.claim_confirmed)
+        self.assertEqual(report.outcome, "partial")
+        self.assertEqual(report.sections, {"plan": "failed", "roam": "claimed"})
+        self.assertIn("plan: The stage reward claim was not confirmed", report.reason)
+
+    def test_stopped_task_marks_the_section_stopped_and_skips_the_rest(self):
+        calls = []
+        runner = DailyRewardsRunner(Mock(), reader=Mock(), sections=["plan", "roam"],
+                                    report_unselected=False)
+        def stop_plan():
+            calls.append("plan")
+            raise RewardsError("The task was stopped; no further input was sent.", code="stopped")
+        runner._plan = stop_plan
         runner._roam = lambda: calls.append("roam")
         runner._home = lambda: True
         report = runner.run()
         self.assertEqual(calls, ["plan"])
-        self.assertEqual(report.outcome, "partial")
-        self.assertEqual(report.sections, {"plan": "nothing_ready"})
+        self.assertEqual(report.outcome, "stopped")
+        self.assertEqual(report.sections, {"plan": "stopped"})
 
-    def test_pending_guard_marks_enabled_blocked_and_disabled_as_off_by_default(self):
+    def test_switches_off_are_reported_as_disabled_without_input(self):
         session = Mock()
-        gateway = Mock()
-        gateway.pending.return_value = True
-        gateway.journal.path = "guard.json"
-        runner = DailyRewardsRunner(session, reader=Mock(), sections=["plan"], gateway=gateway)
+        calls = []
+        runner = DailyRewardsRunner(session, reader=Mock(), sections=["plan"])
+        def claim_plan():
+            calls.append("plan")
+            runner.report.sections["plan"] = "nothing_ready"
+        runner._plan = claim_plan
+        runner._home = lambda: True
         report = runner.run()
-        self.assertTrue(report.guard_pending)
-        self.assertEqual(report.sections, {"plan": "blocked", "roam": "disabled", "pass": "disabled"})
+        self.assertEqual(calls, ["plan"])
+        self.assertEqual(report.outcome, "completed")
+        self.assertEqual(report.sections, {"plan": "nothing_ready", "roam": "disabled", "pass": "disabled"})
         session.click.assert_not_called()
 
 
@@ -216,6 +283,7 @@ class TestAutoDailyPlanIntegration(unittest.TestCase):
         from src.tasks.AutoDailyTask import AutoDailyTask
 
         task = AutoDailyTask(Mock(), None)
+        task._enabled = True  # executor enables a task before run()
         task.config = dict(task.default_config)
         task.info_set = Mock()
         task.log_info = Mock()
@@ -225,8 +293,6 @@ class TestAutoDailyPlanIntegration(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.temp = Path(tmp.name)
         task._reports_dir = lambda: self.temp / "reports" / "daily"
-        from src.estate_guard import EstateGuard
-        task._guard = EstateGuard(self.temp / "configs" / "estate-guard.json")
         return task
 
     def saved_report(self, task):
@@ -324,7 +390,32 @@ class TestAutoDailyPlanIntegration(unittest.TestCase):
         saved = self.saved_report(task)
         self.assertIn("Disabled daily steps: roam, pass, signin, mail, training.", saved["message"])
 
-    def test_first_incomplete_group_stops_all_later_groups(self):
+    def test_open_gauntlet_ends_the_run_and_the_rest_is_listed_as_skipped(self):
+        from src.tasks.AutoDailyTask import AutoDailyTask
+
+        for still_open in (True, False):
+            task = self.make_task()
+            task.config.update({ORDER_KEY: ["training", "mail", "estate", "roam", "pass", "plan", "signin"],
+                                VERSION_KEY: 1, "Read Only (No Claim)": False, "Run Auto Training": True,
+                                "Vitality Destination": "Combat Training", "Claim Mail Rewards": True})
+            failed = RewardsReport(outcome="failed", returned_home=False, claim_confirmed=False,
+                                   sections={"roam": "failed"}, reasons={"roam": "lost"})
+            with patch.object(AutoDailyTask.__mro__[1], "run",
+                              side_effect=lambda: self.fake_estate(task, [])), \
+                    patch("src.tasks.AutoDailyTask.DailyExtrasRunner") as extras, \
+                    patch("src.tasks.AutoDailyTask.DailyRewardsRunner") as rewards, \
+                    patch("src.tasks.AutoDailyTask.record_event"), \
+                    patch("src.tasks.AutoDailyTask.record_diagnostic"):
+                rewards.return_value.run.return_value = failed
+                rewards.return_value._leave_map_open = still_open
+                extras.return_value.run.return_value = RewardsReport(
+                    outcome="completed", returned_home=True, sections={"mail": "claimed"})
+                self.assertFalse(task.run())
+            self.assertEqual(extras.called, not still_open)
+            self.assertIn("Mail claim-all=" + ("skipped" if still_open else "completed"),
+                          self.saved_report(task)["message"])
+
+    def test_failed_group_does_not_stop_later_groups_and_message_lists_each_step(self):
         from src.tasks.AutoDailyTask import AutoDailyTask
 
         task = self.make_task()
@@ -332,27 +423,73 @@ class TestAutoDailyPlanIntegration(unittest.TestCase):
                             VERSION_KEY: 1, "Read Only (No Claim)": False,
                             "Claim Mail Rewards": True, "Claim Sign-in Rewards": True})
         calls = []
-        partial = RewardsReport(outcome="partial", returned_home=True,
-                                claim_confirmed=True, sections={"mail": "nothing_ready"})
         with patch.object(AutoDailyTask.__mro__[1], "run",
                           side_effect=lambda: self.fake_estate(task, calls)) as estate, \
                 patch("src.tasks.AutoDailyTask.DailyExtrasRunner") as extras, \
                 patch("src.tasks.AutoDailyTask.DailyRewardsRunner") as rewards, \
                 patch("src.tasks.AutoDailyTask.record_event"), \
                 patch("src.tasks.AutoDailyTask.record_diagnostic"):
-            extras.return_value.run.side_effect = lambda: partial
-            rewards.side_effect = AssertionError("must not run after a non-completed group")
+            def make_extras(*args, **kwargs):
+                sections = list(kwargs["sections"])
+                def execute():
+                    calls.append(("extras", sections))
+                    return RewardsReport(outcome="failed", returned_home=True,
+                                         claim_confirmed=False,
+                                         sections={name: "failed" for name in sections})
+                made = Mock()
+                made.run.side_effect = execute
+                return made
+            extras.side_effect = make_extras
+            def make_rewards(*args, **kwargs):
+                sections = list(kwargs["sections"])
+                def execute():
+                    calls.append(("rewards", sections))
+                    states = {
+                        name: ("claimed" if name == "plan" else "failed")
+                        for name in sections
+                    }
+                    claimed = any(value == "claimed" for value in states.values())
+                    return RewardsReport(
+                        outcome="completed" if claimed and all(
+                            value == "claimed" for value in states.values()) else "failed",
+                        returned_home=True, claim_confirmed=claimed, sections=states,
+                    )
+                made = Mock()
+                made.run.side_effect = execute
+                return made
+            rewards.side_effect = make_rewards
             self.assertFalse(task.run())
-        self.assertEqual(calls, [])
-        extras.assert_called_once()
-        self.assertEqual(extras.call_args.kwargs["sections"], ["mail"])
-        rewards.assert_not_called()
-        estate.assert_not_called()
+        self.assertEqual(calls, [
+            ("extras", ["mail"]), ("rewards", ["pass"]), ("extras", ["signin"]),
+            "estate", ("rewards", ["roam", "plan"]),
+        ])
+        extras.assert_called()
+        rewards.assert_called()
+        estate.assert_called_once()
         saved = self.saved_report(task)
-        self.assertEqual(saved["status"], "partial")
-        self.assertEqual(len(saved["modules"]), 1)
-        self.assertIn("Skipped remaining daily steps after Daily extras ended as partial: "
-                      "pass, signin, estate, roam, plan.", saved["message"])
+        self.assertEqual(saved["status"], "failed")
+        self.assertFalse(saved["success"])
+        self.assertEqual(len(saved["modules"]), 5)
+        self.assertEqual([item["module"] for item in saved["modules"]],
+                         ["daily_extras", "daily_rewards", "daily_extras",
+                          "city_estate", "daily_rewards"])
+        self.assertIn(
+            "Step results: Mail claim-all=failed; Truthfinder's Warrant rewards=failed; "
+            "Opening sign-in=failed; City Estate income=completed; Roam rewards=failed; "
+            "Phase Plan rewards=completed.",
+            saved["message"],
+        )
+        self.assertNotIn("Skipped remaining daily steps", saved["message"])
+        # Each step's final state is published to the daily plan page as well.
+        published = {
+            args[0][0]: args[0][1]
+            for args in task.info_set.call_args_list
+            if isinstance(args[0][0], str) and args[0][0].startswith("Daily Plan State: ")
+        }
+        self.assertEqual(published["Daily Plan State: mail"], "failed")
+        self.assertEqual(published["Daily Plan State: estate"], "completed")
+        self.assertEqual(published["Daily Plan State: plan"], "completed")
+        self.assertEqual(published["Daily Plan State: training"], "off")
 
     def test_read_only_runs_only_enabled_estate_and_names_skipped_steps(self):
         from src.tasks.AutoDailyTask import AutoDailyTask
@@ -435,6 +572,7 @@ class TestDailyPlanPanel(unittest.TestCase):
             assert config['Claim Mail Rewards'] is True
             assert panel.count_label.text() == '已启用 5 / 7'
             assert panel.rows['mail'].switch.accessibleName().endswith('切换此步骤。')
+            assert all(row.switch.toolTip() == '' for row in panel.rows.values())
 
             # The six-dot grip moves rows inline, with no native drag pixmap.
             from PySide6.QtCore import QPoint, Qt
@@ -478,7 +616,8 @@ class TestDailyPlanPanel(unittest.TestCase):
                     assert panel.order()[:2] == ['roam','estate']
                 else:
                     assert panel.order()[:2] == ['estate','roam']
-            assert panel.rows['estate'].handle.toolTip().startswith('拖动调整顺序')
+            assert panel.rows['estate'].handle.toolTip() == ''
+            assert panel.rows['estate'].handle.accessibleName().startswith('拖动排序：')
 
             # Every row paints and stays within the control without overflowing.
             assert panel.width() >= 560
@@ -530,6 +669,7 @@ class TestDailyPlanPanel(unittest.TestCase):
                     self.update(self.defaults)
 
             task = AutoDailyTask(Mock(), None)
+            task._enabled = True  # executor enables a task before run()
             task.config = Config(task.default_config)
             original_values = {
                 'Claim Daily Rewards': True,
@@ -731,6 +871,8 @@ class TestDailyTasksPage(unittest.TestCase):
             try:
                 assert page.name == 'Daily Tasks'
                 assert page.detail_title.text() == '日常任务'
+                assert not page.detail_description.isHidden()
+                assert page.detail_title.toolTip() == ''
                 assert list(page._plan.rows) == [s.id for s in DAILY_STEPS]
                 assert page._plan.heading.isHidden() and page._plan.help_label.isHidden()
                 for removed in (
@@ -784,6 +926,8 @@ class TestDailyTasksPage(unittest.TestCase):
                 app.processEvents()
                 assert page.detail_title.text() == page._plan.rows['mail'].title
                 assert page.detail_description.text() == page._plan.rows['mail'].help_text
+                assert not page.detail_description.isHidden()
+                assert page.detail_title.toolTip() == ''
                 from ok.ui.qt.kit import Label
                 visible_detail = ' '.join(
                     label.text() for label in page.detail_card.findChildren(Label)
@@ -835,6 +979,7 @@ class TestDailyTasksPage(unittest.TestCase):
                 # the standalone task uses; an enabled but incomplete setup
                 # is explained and cannot be started from this page.
                 from src import training_options
+                from src.hover_help import HelpCue
                 def pick(combo, value):
                     index = combo.findData(value)
                     if index < 0:
@@ -853,6 +998,7 @@ class TestDailyTasksPage(unittest.TestCase):
                 assert panel.mode_combo.currentData() == 'Until Stamina Runs Out'
                 assert panel.multiplier_combo.currentData() == 'Auto'
                 assert not panel.runs_input.isVisible()
+                assert not panel._row_titles[panel.runs_input].isVisible()
                 # Enabling training reveals its own settings automatically;
                 # the switch alone does not guess a dungeon for the user.
                 page._plan.rows['training'].switch.click()
@@ -861,6 +1007,9 @@ class TestDailyTasksPage(unittest.TestCase):
                 assert page._plan.selected_step_id == 'training'
                 assert panel.isVisible() and page.read_only_checkbox.isVisible()
                 assert page.detail_title.text() == page._plan.rows['training'].title
+                assert page.detail_description.text() == page._plan.rows['training'].help_text
+                assert not page.detail_description.isHidden()
+                assert page.detail_title.toolTip() == ''
                 assert not page.run_button.isEnabled()
                 assert '已启用自动历练，但还没选好副本' in page.run_button.toolTip()
 
@@ -877,6 +1026,7 @@ class TestDailyTasksPage(unittest.TestCase):
                 pick(panel.mode_combo, 'Fixed Number of Runs')
                 assert task.config['Training Mode'] == 'Fixed Number of Runs'
                 assert panel.runs_input.isVisible() and panel.runs_input.isEnabled()
+                assert panel._row_titles[panel.runs_input].isVisible()
                 panel.runs_input.setValue(5)
                 pick(panel.multiplier_combo, '2x')
                 panel.timeout_input.setValue(180)
@@ -887,6 +1037,27 @@ class TestDailyTasksPage(unittest.TestCase):
                 assert '偶数' not in panel.note.text()
                 assert '消耗体力' in panel.note.text()
                 assert '只读预览不执行历练' in panel.note.text()
+                assert panel.note.isHidden()
+                assert panel.category_combo.toolTip() == ''
+                training_cues = panel.findChildren(HelpCue)
+                assert len(training_cues) == 6
+                training_help = {cue.objectName(): cue.toolTip() for cue in training_cues}
+                assert training_help == {
+                    'trainingDungeonCategoryHelp': '要挑战的历练副本分类。',
+                    'trainingDungeonHelp': '当前分类中要挑战的具体副本。',
+                    'trainingModeHelp': '历练的结束方式：刷到体力不足，或完成固定轮数。',
+                    'trainingRunsHelp': '固定轮数模式下要完成的历练轮数。',
+                    'trainingMultiplierHelp': '领取历练奖励时的倍率：自动、单倍或双倍。',
+                    'trainingTimeoutHelp': '单场战斗的超时时间（秒）。',
+                }
+                assert not any(
+                    phrase in tip
+                    for tip in training_help.values()
+                    for phrase in ('默认', '不会', '报错', '释放', '消耗', '重案回顾', '最高已解锁')
+                ), training_help
+                assert all(cue.toolTip() != panel.note.text() for cue in training_cues)
+                assert all(cue.accessibleName() == cue.toolTip() for cue in training_cues)
+                base_tips = [cue.toolTip() for cue in training_cues]
 
                 # Read-only preview gates the real run but keeps the training
                 # choices untouched for the next non-preview run.
@@ -939,6 +1110,10 @@ class TestDailyTasksPage(unittest.TestCase):
                     assert not panel.multiplier_combo.isEnabled()
                     assert not panel.timeout_input.isEnabled()
                     assert not page.read_only_checkbox.isEnabled()
+                    assert all(
+                        base in cue.toolTip() and '任务运行时计划已锁定' in cue.toolTip()
+                        for cue, base in zip(training_cues, base_tips)
+                    )
                     # A queued/running plan cannot be modified through stale controls.
                     before = dict(task.config)
                     page._plan.rows['roam'].switch.click()
@@ -967,6 +1142,7 @@ class TestDailyTasksPage(unittest.TestCase):
                     assert panel.runs_input.isEnabled()
                     assert page.read_only_checkbox.isEnabled()
                     assert page.reset_button.isVisible()
+                    assert [cue.toolTip() for cue in training_cues] == base_tips
 
                 # Another exclusive task blocks starting but not plan editing.
                 executor.exclusive_owner = 'AnotherTask'
@@ -1095,6 +1271,104 @@ class TestDailyTasksPage(unittest.TestCase):
             '''
         out = self._run_script(script)
         self.assertIn("HIDDEN_DAILY_PAGE_RUN_OK", out)
+
+    def test_step_results_show_compact_badges_with_hover_reasons(self):
+        script = r'''
+            from types import SimpleNamespace
+            from unittest.mock import Mock
+            from PySide6.QtWidgets import QApplication
+            from ok import og
+            from ok.ui.qt.common.config import Language, cfg
+            from ok.task.TaskExecutor import TaskExecutor
+
+            app = QApplication.instance() or QApplication([])
+            cfg.language = Language.CHINESE_SIMPLIFIED
+            from src.daily_plan import step_reason_key, step_state_key
+            from src.daily_tasks_page import DailyTasksPage
+            from src.tasks.AutoDailyTask import AutoDailyTask
+
+            task = AutoDailyTask(Mock(), None)
+            task.config = dict(task.default_config)
+            task.first_run_alert = None
+            task.info = {}
+            executor = TaskExecutor.__new__(TaskExecutor)
+            executor.onetime_tasks = [task]
+            executor.trigger_tasks = []
+            executor._exclusive_owner = None
+            previous_executor, previous_app = og.executor, getattr(og, 'app', None)
+            og.executor = executor
+            og.app = SimpleNamespace(start_controller=SimpleNamespace(start=lambda task: None))
+            page = DailyTasksPage()
+            page.resize(1000, 850)
+            page.show()
+            try:
+                app.processEvents()
+                plan = page._plan
+                rows = plan.rows
+                assert all(row.result_label.isHidden() for row in rows.values())
+
+                task.info[step_state_key('estate')] = 'completed'
+                task.info[step_state_key('roam')] = 'failed'
+                task.info[step_reason_key('roam')] = '漫游行令 reward state was not confirmed.'
+                page._refresh()
+                app.processEvents()
+                estate, roam = rows['estate'], rows['roam']
+                assert not estate.result_label.isHidden()
+                assert estate.result_label.text() == '✓'
+                assert '已完成' in estate.toolTip()
+                assert not roam.result_label.isHidden()
+                assert roam.result_label.text() == '✗'
+                assert '失败原因：漫游行令 reward state was not confirmed.' in roam.toolTip()
+                assert roam.result_label.toolTip() == roam.toolTip()
+                # Reorder grips and step checkboxes are silent even while the
+                # row carries a result summary that the blank area still shows.
+                from PySide6.QtCore import QCoreApplication, QEvent, QPoint
+                from PySide6.QtGui import QCursor
+                from src.hover_help import install_hover_help
+                hover = install_hover_help()
+                hover.show_delay_ms = 0
+                hover.dismiss()
+                for control in (estate.handle, estate.switch, roam.handle, roam.switch):
+                    assert control.toolTip() == ''
+                    # Put the pointer on the control: Qt also delivers Enter
+                    # to its parent row, which carries the result summary.
+                    QCursor.setPos(control.mapToGlobal(control.rect().center()))
+                    QCoreApplication.sendEvent(control, QEvent(QEvent.Type.Enter))
+                    QCoreApplication.sendEvent(control.parentWidget(), QEvent(QEvent.Type.Enter))
+                    app.processEvents()
+                    assert not hover.visible, (
+                        f'{type(control).__name__} opened {hover._target!r}: {hover.text!r}'
+                    )
+                    assert hover._pending_target is None
+                # The row's result summary still opens over its blank area.
+                blank = estate.rect().bottomRight() - QPoint(4, 4)
+                QCursor.setPos(estate.mapToGlobal(blank))
+                QCoreApplication.sendEvent(estate, QEvent(QEvent.Type.Enter))
+                assert hover.visible and hover.text.startswith('城市地产收益\n已完成。')
+                # The marker sits beside the title; the title keeps its name.
+                assert roam.title_label.text() == '城中漫游奖励'
+
+                # A later successful run replaces the old mark and drops its reason.
+                task.info[step_state_key('roam')] = 'completed'
+                task.info[step_reason_key('roam')] = ''
+                page._refresh()
+                assert roam.result_label.text() == '✓'
+                assert '失败原因' not in roam.toolTip()
+
+                # A cleared result leaves no stale mark behind.
+                task.info.clear()
+                page._refresh()
+                assert all(row.result_label.isHidden() for row in rows.values())
+                assert all(row.toolTip() == '' for row in rows.values())
+                print('DAILY_STEP_RESULT_BADGES_OK')
+            finally:
+                page.dispose()
+                page.close()
+                og.executor, og.app = previous_executor, previous_app
+                app.processEvents()
+            '''
+        out = self._run_script(script)
+        self.assertIn("DAILY_STEP_RESULT_BADGES_OK", out)
 
     def test_idle_refresh_skips_unchanged_widgets_and_training_combo_rebuilds(self):
         script = r'''

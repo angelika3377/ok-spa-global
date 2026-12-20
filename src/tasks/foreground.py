@@ -1,3 +1,6 @@
+from src.task_control import task_is_disabled
+
+
 class ForegroundGuard:
     def _uses_background_input(self):
         from src.input_guard import is_background_interaction
@@ -31,7 +34,7 @@ class ForegroundGuard:
         if guard is None:
             from src.input_guard import InputGuard
             guard = InputGuard(
-                stopped=lambda: bool(self.exit_is_set()),
+                stopped=lambda: bool(self.exit_is_set()) or task_is_disabled(self),
                 foreground=self._is_foreground,
                 user_controls=self._user_controls_probe,
             )

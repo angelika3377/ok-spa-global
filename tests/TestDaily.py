@@ -6,16 +6,14 @@ import unittest
 from unittest.mock import Mock, patch
 
 from ok.core.translation import get_translations
+from ok.task.exceptions import TaskDisabledException
 from src import config as app_config
 from src.daily import (
     REPORT_RETENTION, ModuleResult, aggregate_status, build_report, report_filename,
     write_report,
 )
 from src.estate import EstateRun, EstateView
-from src.estate_guard import EstateGuard
 from src.tasks.AutoDailyTask import AutoDailyTask
-
-GUARD_SAMPLE = EstateView(amount=(1, 0), rate=(1, 0), balance=(10, 0), available=True)
 
 
 class TestDailyReport(unittest.TestCase):
@@ -28,6 +26,15 @@ class TestDailyReport(unittest.TestCase):
             self.assertEqual(aggregate_status([good, bad]), status)
         inconsistent = ModuleResult("city_estate", "completed", False)
         self.assertEqual(aggregate_status([inconsistent]), "failed")
+        self.assertEqual(aggregate_status([good], cancelled=True), "stopped")
+        self.assertEqual(aggregate_status([], cancelled=True), "stopped")
+        cancelled = build_report(
+            run_id="0123abcd", started_at=datetime.now(timezone.utc),
+            finished_at=datetime.now(timezone.utc), duration_seconds=0,
+            results=[good], cancelled=True,
+        )
+        self.assertEqual(cancelled["status"], "stopped")
+        self.assertFalse(cancelled["success"])
 
     def test_report_is_json_safe_and_filename_is_sortable(self):
         started = datetime(2026, 12, 17, 1, 2, 3, tzinfo=timezone(timedelta(hours=8)))
@@ -67,6 +74,7 @@ class TestDailyReport(unittest.TestCase):
 class TestAutoDailyTask(unittest.TestCase):
     def make_task(self):
         task = AutoDailyTask(Mock(), None)
+        task._enabled = True  # executor enables a task before run()
         task.config = dict(task.default_config)
         task.info_set = Mock()
         task.log_info = Mock()
@@ -77,7 +85,6 @@ class TestAutoDailyTask(unittest.TestCase):
         self.temp = Path(tmp.name)
         self.report_dir = self.temp / "reports" / "daily"
         task._reports_dir = lambda: self.report_dir
-        task._guard = EstateGuard(self.temp / "configs" / "estate-guard.json")
         return task
 
     def saved_report(self):
@@ -86,14 +93,12 @@ class TestAutoDailyTask(unittest.TestCase):
         return json.loads(files[0].read_text(encoding="utf-8"))
 
     def fake_estate(self, task, *, outcome="verified", home=True, confirmed=True,
-                    estate_ok=None, leave_guard=False):
+                    estate_ok=None):
         run = EstateRun(0)
         run.outcome = outcome
         run.home = home
         run.confirmed = confirmed
         run.notes = ["ordinary income cleared"]
-        if leave_guard:
-            task._guard.arm(GUARD_SAMPLE)
         task._report(run)
         return run.succeeded if estate_ok is None else estate_ok
 
@@ -143,23 +148,6 @@ class TestAutoDailyTask(unittest.TestCase):
         self.assertIn("not confirmed", report["message"])
         task.log_warning.assert_called_once()
 
-    def test_pending_guard_blocks_daily_and_is_reported(self):
-        task = self.make_task()
-        def blocked():
-            task._guard.arm(GUARD_SAMPLE)
-            return False
-        with patch.object(AutoDailyTask.__mro__[1], "run", side_effect=blocked), \
-                patch("src.tasks.AutoDailyTask.record_event"), \
-                patch("src.tasks.AutoDailyTask.record_diagnostic"):
-            self.assertFalse(task.run())
-        report = self.saved_report()
-        self.assertEqual(report["status"], "blocked")
-        module = report["modules"][0]
-        self.assertEqual(module["outcome"], "blocked_unverified_pending")
-        self.assertTrue(module["guard_pending"])
-        self.assertIsNone(module["returned_home"])
-        self.assertIn(str(task._guard.path), module["report"])
-
     def test_failed_claim_is_not_completed(self):
         task = self.make_task()
         with patch.object(AutoDailyTask.__mro__[1], "run",
@@ -173,17 +161,21 @@ class TestAutoDailyTask(unittest.TestCase):
         self.assertEqual(report["modules"][0]["outcome"], "unconfirmed")
         self.assertFalse(report["modules"][0]["claim_confirmed"])
 
-    def test_leftover_guard_after_home_is_partial(self):
+    def test_missing_estate_result_is_failed_not_blocked(self):
         task = self.make_task()
-        with patch.object(AutoDailyTask.__mro__[1], "run",
-                          side_effect=lambda: self.fake_estate(task, leave_guard=True)), \
+        for key in ("Claim Roam Rewards", "Claim Pass Rewards", "Claim Stage Plan Rewards"):
+            task.config[key] = False
+        with patch.object(AutoDailyTask.__mro__[1], "run", return_value=False), \
                 patch("src.tasks.AutoDailyTask.record_event"), \
                 patch("src.tasks.AutoDailyTask.record_diagnostic"):
             self.assertFalse(task.run())
         report = self.saved_report()
-        self.assertEqual(report["status"], "partial")
-        self.assertTrue(report["modules"][0]["guard_pending"])
-        self.assertIn("next daily run will be blocked", report["modules"][0]["report"])
+        self.assertEqual(report["status"], "failed")
+        module = report["modules"][0]
+        self.assertEqual(module["status"], "failed")
+        self.assertEqual(module["outcome"], "error")
+        self.assertIsNone(module["returned_home"])
+        self.assertIn("City Estate ended without a result", module["report"])
 
     def test_report_write_failure_does_not_retry_or_change_game_result(self):
         task = self.make_task()
@@ -196,6 +188,91 @@ class TestAutoDailyTask(unittest.TestCase):
         task.log_info.assert_called_once()
         self.assertEqual(task.log_warning.call_count, 1)
         self.assertIn("not saved", task.log_warning.call_args.args[0])
+
+    def test_stop_before_first_group_writes_stopped_report_without_notification(self):
+        task = self.make_task()
+        task._enabled = False
+        with patch("src.tasks.AutoDailyTask.record_event"), \
+                patch("src.tasks.AutoDailyTask.record_diagnostic"):
+            with self.assertRaises(TaskDisabledException):
+                task.run()
+        report = self.saved_report()
+        self.assertEqual(report["status"], "stopped")
+        self.assertFalse(report["success"])
+        self.assertEqual(report["modules"], [])
+        self.assertTrue(report["message"].startswith("Daily Automation · stopped\n"))
+        task.log_info.assert_called_once()
+        self.assertFalse(task.log_info.call_args.kwargs["notify"])
+        task.log_warning.assert_not_called()
+
+    def test_stop_as_last_group_returns_cannot_turn_completed_into_success(self):
+        task = self.make_task()
+
+        def finish_while_stopping():
+            result = self.fake_estate(task)
+            task._enabled = False
+            return result
+
+        with patch.object(AutoDailyTask.__mro__[1], "run",
+                          side_effect=finish_while_stopping), \
+                patch("src.tasks.AutoDailyTask.record_event"), \
+                patch("src.tasks.AutoDailyTask.record_diagnostic"):
+            with self.assertRaises(TaskDisabledException):
+                task.run()
+        report = self.saved_report()
+        self.assertEqual(report["status"], "stopped")
+        self.assertFalse(report["success"])
+        self.assertEqual(report["modules"][0]["status"], "stopped")
+        self.assertFalse(report["modules"][0]["success"])
+        self.assertIn("stopped because the task was stopped", report["modules"][0]["report"])
+        self.assertTrue(report["message"].startswith("Daily Automation · stopped\n"))
+        self.assertFalse(task.log_info.call_args.kwargs["notify"])
+        task.log_warning.assert_not_called()
+
+    def test_cancel_exception_during_group_is_recorded_as_stopped(self):
+        task = self.make_task()
+        with patch.object(AutoDailyTask.__mro__[1], "run",
+                          side_effect=TaskDisabledException()), \
+                patch("src.tasks.AutoDailyTask.record_event"), \
+                patch("src.tasks.AutoDailyTask.record_diagnostic"):
+            with self.assertRaises(TaskDisabledException):
+                task.run()
+        report = self.saved_report()
+        self.assertEqual(report["status"], "stopped")
+        self.assertFalse(report["success"])
+        self.assertEqual(report["modules"][0]["status"], "stopped")
+        self.assertFalse(report["modules"][0]["success"])
+        self.assertEqual(report["modules"][0]["outcome"], "stopped")
+        self.assertIn("stopped because the task was stopped", report["modules"][0]["report"])
+        self.assertFalse(task.log_info.call_args.kwargs["notify"])
+        task.log_warning.assert_not_called()
+
+    def test_stop_while_assembling_the_final_report_suppresses_success(self):
+        task = self.make_task()
+
+        def stop_during_report_assembly(**kwargs):
+            report = build_report(**kwargs)
+            task._enabled = False
+            return report
+
+        with patch.object(AutoDailyTask.__mro__[1], "run",
+                          side_effect=lambda: self.fake_estate(task)), \
+                patch("src.tasks.AutoDailyTask.build_report",
+                      side_effect=stop_during_report_assembly), \
+                patch("src.tasks.AutoDailyTask.record_event") as event, \
+                patch("src.tasks.AutoDailyTask.record_diagnostic"):
+            with self.assertRaises(TaskDisabledException):
+                task.run()
+        report = self.saved_report()
+        self.assertEqual(report["status"], "stopped")
+        self.assertFalse(report["success"])
+        self.assertTrue(report["message"].startswith("Daily Automation · stopped\n"))
+        self.assertEqual(task.info_set.call_args_list[-1].args,
+                         ("Task Result", report["message"]))
+        task.log_info.assert_called_once()
+        self.assertFalse(task.log_info.call_args.kwargs["notify"])
+        task.log_warning.assert_not_called()
+        event.assert_called_once_with("AutoDailyTask", "daily_stopped")
 
 
 if __name__ == "__main__":

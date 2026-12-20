@@ -11,6 +11,7 @@ from PySide6.QtCore import QSignalBlocker, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QFormLayout,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
     QVBoxLayout,
@@ -19,6 +20,7 @@ from PySide6.QtWidgets import (
 
 from ok.ui.qt.kit import ComboBox, Label, NumberBox
 from src.daily_training_panel import DailyTrainingOptions, _tr
+from src.hover_help import HelpCue
 
 
 def _field(
@@ -50,14 +52,33 @@ def _field(
     }
 
 
-def _region_fields() -> tuple[dict, ...]:
-    help_zh = "相对游戏画面的比例（0–1），需满足左 < 右、上 < 下。"
-    help_en = "Fraction of the game frame (0–1); left must be below right, and top below bottom."
+def _region_fields(prompt_zh: str, prompt_en: str) -> tuple[dict, ...]:
+    """Return four independently explained bounds for one prompt template."""
     return (
-        _field("Left", "识别区域左边界", "Search region left", tip_zh=help_zh, tip_en=help_en),
-        _field("Top", "识别区域上边界", "Search region top", tip_zh=help_zh, tip_en=help_en),
-        _field("Right", "识别区域右边界", "Search region right", tip_zh=help_zh, tip_en=help_en),
-        _field("Bottom", "识别区域下边界", "Search region bottom", tip_zh=help_zh, tip_en=help_en),
+        _field(
+            "Left", "识别区域左边界", "Search region left",
+            tip_zh=f"识别{prompt_zh}图标时搜索区域的左边界（按游戏画面宽度取 0–1 比例）。",
+            tip_en=f"Left edge of the search area for the {prompt_en} icon "
+                   "(a 0–1 fraction of the game-frame width).",
+        ),
+        _field(
+            "Top", "识别区域上边界", "Search region top",
+            tip_zh=f"识别{prompt_zh}图标时搜索区域的上边界（按游戏画面高度取 0–1 比例）。",
+            tip_en=f"Top edge of the search area for the {prompt_en} icon "
+                   "(a 0–1 fraction of the game-frame height).",
+        ),
+        _field(
+            "Right", "识别区域右边界", "Search region right",
+            tip_zh=f"识别{prompt_zh}图标时搜索区域的右边界（按游戏画面宽度取 0–1 比例）。",
+            tip_en=f"Right edge of the search area for the {prompt_en} icon "
+                   "(a 0–1 fraction of the game-frame width).",
+        ),
+        _field(
+            "Bottom", "识别区域下边界", "Search region bottom",
+            tip_zh=f"识别{prompt_zh}图标时搜索区域的下边界（按游戏画面高度取 0–1 比例）。",
+            tip_en=f"Bottom edge of the search area for the {prompt_en} icon "
+                   "(a 0–1 fraction of the game-frame height).",
+        ),
     )
 
 
@@ -81,37 +102,37 @@ TASK_SETTINGS: dict[str, dict] = {
         "fields": (
             _field(
                 "Auto Lock", "自动锁定目标", "Auto-lock target", kind="bool",
-                tip_zh="进入新战斗时自动按下锁定按键；关闭后，仅在手动锁定目标后按住左键连击。",
-                tip_en="Press the lock button automatically when a new fight starts. When off, hold left click only after you lock a target manually.",
+                tip_zh="进入新战斗时自动锁定目标。",
+                tip_en="Automatically locks a target when a new fight starts.",
             ),
             _field(
                 "Lock Button", "锁定按键", "Lock button", kind="enum", options=_LOCK_BUTTON_OPTIONS,
-                tip_zh="进入战斗时用于尝试锁定目标的鼠标按键。",
-                tip_en="Mouse button used once to try to lock a target when combat starts.",
+                tip_zh="自动锁定时按下的鼠标按键。",
+                tip_en="Mouse button used for automatic target locking.",
             ),
             _field(
                 "Lock Threshold", "锁定识别阈值", "Lock match threshold",
                 minimum=0.30, maximum=0.99,
-                tip_zh="判定目标已经锁定的准星匹配阈值（0.30–0.99，默认 0.72）。",
-                tip_en="Reticle match score needed to skip the automatic lock click (0.30–0.99; default 0.72).",
+                tip_zh="判定目标已经锁定的准星匹配阈值。",
+                tip_en="Reticle match threshold for checking whether a target is locked.",
             ),
             _field(
                 "Combat HUD Threshold", "战斗界面识别阈值", "Combat HUD threshold",
                 minimum=0.30, maximum=0.99,
-                tip_zh="识别到战斗界面后才会开始或保持攻击（0.30–0.99，默认 0.55）。",
-                tip_en="Match score required to start or keep attacking (0.30–0.99; default 0.55).",
+                tip_zh="识别战斗界面的图像匹配阈值。",
+                tip_en="Image-match threshold for detecting the combat HUD.",
             ),
             _field(
                 "HUD Loss Grace (s)", "战斗界面消失宽限（秒）", "Missing HUD grace (s)",
                 minimum=0, maximum=10, step=0.05,
-                tip_zh="战斗界面短暂消失时，攻击按住状态继续保留的时长（0–10 秒，默认 0.35）。",
-                tip_en="How long an attack hold survives a missing combat HUD (0–10 seconds; default 0.35).",
+                tip_zh="战斗界面消失后，攻击按住状态继续保留的时长。",
+                tip_en="How long an attack hold is kept after the combat HUD disappears.",
             ),
             _field(
                 "Lock Session Gap (s)", "锁敌会话间隔（秒）", "Lock session gap (s)",
                 minimum=0, maximum=60, step=0.5, decimals=1,
-                tip_zh="多久没有战斗界面后，下一场战斗重新自动锁定（0–60 秒，默认 5）。",
-                tip_en="Seconds without a combat HUD before the next fight auto-locks again (0–60; default 5).",
+                tip_zh="没有战斗界面后，下一场战斗重新自动锁定的间隔时长。",
+                tip_en="Delay without the combat HUD before auto-locking again in the next fight.",
             ),
         ),
         "note_zh": "自动锁定后按住左键连击；识别阈值等高级参数通常保持默认即可。",
@@ -124,11 +145,11 @@ TASK_SETTINGS: dict[str, dict] = {
             _field(
                 "Claim Rewards", "领取红藤卡牌奖励", "Claim Scarlet Gambit rewards", kind="bool",
                 tip_zh="开启后每次领取奖励消耗 5 行程；默认关闭。",
-                tip_en="Each chest costs 5 Free Time, up to 30 after a match. Off by default.",
+                tip_en="Claims the chests after a won match for 5 Free Time each.",
             ),
         ),
         "note_zh": "每领取一次奖励消耗 5 行程。",
-        "note_en": "Each chest costs 5 Free Time, up to 30 after a match.",
+        "note_en": "Each chest costs 5 Free Time.",
     },
     "AutoCoffeeTask": {
         "summary_zh": "自动经营咖啡工坊，按所选模式完成营业、结算并领取奖励。",
@@ -136,8 +157,8 @@ TASK_SETTINGS: dict[str, dict] = {
         "fields": (
             _field(
                 "Mode", "经营模式", "Shop mode", kind="enum", options=_COFFEE_MODE_OPTIONS,
-                tip_zh="选择咖啡工坊的经营模式，默认日常。",
-                tip_en="Choose how the coffee shop runs. Daily is the default.",
+                tip_zh="咖啡工坊的经营模式。",
+                tip_en="Coffee Workshop operating mode.",
             ),
         ),
         "note_zh": "启动后会实际营业、结算并领取奖励，但不会购买或补充体力。",
@@ -149,20 +170,20 @@ TASK_SETTINGS: dict[str, dict] = {
         "fields": (
             _field(
                 "Match Threshold", "线索识别阈值", "Clue match threshold", minimum=0, maximum=1,
-                tip_zh="画面中线索图案的最低匹配分数（0–1）。",
-                tip_en="Minimum match score for a clue shown in the frame (0–1).",
+                tip_zh="识别画面中线索图案的图像匹配阈值。",
+                tip_en="Image-match threshold for detecting clue icons in the frame.",
             ),
             _field(
                 "Click Cooldown (s)", "点击冷却（秒）", "Click cooldown (s)",
                 minimum=0, maximum=60, step=0.1, decimals=1,
-                tip_zh="每次自动点击之间的最低间隔（0–60 秒）。",
-                tip_en="Minimum time between automatic clicks (0–60 seconds).",
+                tip_zh="两次自动点击之间的最短间隔时长。",
+                tip_en="Minimum interval between automatic clicks.",
             ),
             _field(
                 "Clue Click Interval (s)", "线索点击间隔（秒）", "Interval between clues (s)",
                 minimum=0, maximum=60, step=0.1, decimals=1,
-                tip_zh="点击一个线索后，至少等待这么久才点击下一个；最后的结束观察仍按点击冷却及时点击。",
-                tip_en="Minimum wait after clicking a clue before the next clue. The final finish-observation click still follows only the click cooldown.",
+                tip_zh="点击不同线索之间的间隔时长。",
+                tip_en="Interval between clicks on different clues.",
             ),
         ),
         "note_zh": "运行时会点击画面中的线索；请保持游戏在前台，不要同时操作键鼠。",
@@ -174,20 +195,26 @@ TASK_SETTINGS: dict[str, dict] = {
         "fields": (
             _field(
                 "Dodge Key", "闪避按键", "Dodge key", kind="text",
-                tip_zh="出现闪避提示时按下的按键，可填单个字符或 shift、ctrl、alt 等支持的按键名。",
-                tip_en="Key pressed for the dodge prompt. Use one character or a supported named key such as shift, ctrl, or alt.",
+                tip_zh="触发闪避时按下的按键。",
+                tip_en="Key pressed to dodge.",
             ),
             _field(
                 "Key Hold (s)", "按住时长（秒）", "Key hold (s)", minimum=0, maximum=1, step=0.01,
+                tip_zh="每次按下闪避键后保持按住的时长。",
+                tip_en="How long the dodge key is held each time it is pressed.",
             ),
-            *_region_fields(),
+            *_region_fields("「Shift + 闪避」提示", "“Shift + dodge” prompt"),
             _field(
                 "Match Threshold", "闪避提示识别阈值", "Dodge prompt threshold",
                 minimum=0.3, maximum=0.99,
+                tip_zh="识别「Shift + 闪避」提示图标的图像匹配阈值。",
+                tip_en="Image-match threshold for detecting the “Shift + dodge” prompt icon.",
             ),
             _field(
                 "Press Cooldown (s)", "按键冷却（秒）", "Press cooldown (s)",
                 minimum=0, maximum=10, step=0.1, decimals=1,
+                tip_zh="两次自动按下闪避键之间的最短间隔时长。",
+                tip_en="Minimum interval between automatic dodge-key presses.",
             ),
         ),
         "note_zh": "识别到闪避提示后自动按键；这是默认开启的常驻任务，不需要时请在任务列表关闭。",
@@ -199,30 +226,36 @@ TASK_SETTINGS: dict[str, dict] = {
         "fields": (
             _field(
                 "Read Only (No Claim)", "只读模式（不领取奖励）", "Read-only mode (do not claim)", kind="bool",
-                tip_zh="默认开启，只预览地产收益，不点击领取。建议先用只读模式核对识别结果。",
-                tip_en="On by default: preview estate income without claiming. Check recognition in read-only mode first.",
+                tip_zh="只预览地产收益而不领取奖励。",
+                tip_en="Preview estate income without claiming rewards.",
             ),
             _field(
                 "Accept One Extra Column", "接受多出一列的凭证", "Accept one extra receipt column", kind="bool",
-                tip_zh="领取凭证中有一列余额比预览多 1 时仍接受；仅在确认符合游戏规则时开启。",
-                tip_en="Accept a receipt where one balance column is one higher than preview. Enable only after confirming the game rules.",
+                tip_zh="接受某一列余额比预览多 1 的领取凭证。",
+                tip_en="Accept a claim receipt with one balance column 1 higher than the preview.",
             ),
             _field(
                 "OCR Threshold", "文字识别阈值", "OCR threshold", minimum=0.01, maximum=1,
-                tip_zh="识别地产文字和数字所需的最低 OCR 置信度（0–1，默认 0.75）。",
-                tip_en="Minimum OCR confidence for estate text and numbers (0–1; default 0.75).",
+                tip_zh="识别地产文字和数字的 OCR 置信度阈值。",
+                tip_en="OCR confidence threshold for estate text and numbers.",
             ),
             _field(
                 "Navigation Timeout (s)", "进入页面超时（秒）", "Navigation timeout (s)",
                 minimum=3, maximum=120, step=1, decimals=1,
-                tip_zh="开始后允许到达地产页面的时长（3–120 秒，默认 30）。",
-                tip_en="Time allowed to reach the estate page at the start (3–120 seconds; default 30).",
+                tip_zh="到达地产页面的等待超时时间。",
+                tip_en="Timeout for reaching the estate page.",
             ),
             _field(
                 "Step Timeout (s)", "单步超时（秒）", "Step timeout (s)",
                 minimum=2, maximum=120, step=1, decimals=1,
-                tip_zh="每次页面切换或等待领取凭证的时长（2–120 秒，默认 10）。",
-                tip_en="Time allowed for each page transition or the claim receipt (2–120 seconds; default 10).",
+                tip_zh="单步页面切换或等待领取凭证的超时时间。",
+                tip_en="Timeout for a page transition or waiting for the claim receipt.",
+            ),
+            _field(
+                "Loading Timeout (s)", "加载超时（秒）", "Loading timeout (s)",
+                minimum=5, maximum=300, step=1, decimals=1,
+                tip_zh="等待加载画面、过场动画或页面切换的超时时间。",
+                tip_en="Timeout for loading screens, cutscenes, or page transitions.",
             ),
         ),
         "note_zh": "只读模式默认开启，只预览不领取；关闭只读后才会实际领取城市地产收益。",
@@ -234,31 +267,53 @@ TASK_SETTINGS: dict[str, dict] = {
         "fields": (
             _field(
                 "Match Threshold", "登录界面识别阈值", "Login screen threshold", minimum=0, maximum=1,
-                tip_zh="判断登录界面是否出现的匹配阈值（0–1）。",
-                tip_en="Match threshold for recognizing the login screen (0–1).",
+                tip_zh="识别登录界面的图像匹配阈值。",
+                tip_en="Image-match threshold for detecting the login screen.",
             ),
             _field(
                 "Click Cooldown (s)", "点击冷却（秒）", "Click cooldown (s)", kind="int",
                 minimum=0, maximum=60, step=1, decimals=0,
-                tip_zh="两次自动点击之间的最低间隔（0–60 秒，默认 1）。",
-                tip_en="Minimum wait between automatic clicks (0–60 seconds; default 1).",
+                tip_zh="两次自动点击之间的最短间隔时长。",
+                tip_en="Minimum interval between automatic clicks.",
             ),
         ),
         "note_zh": "只在前台游戏窗口识别并点击登录按钮；游戏不在前台时不会操作。",
         "note_en": "Only recognizes and clicks the login button while the game is in the foreground. It does nothing when the game is in the background.",
     },
+    "AutoRedeemCodeTask": {
+        "summary_zh": "从游戏内打开兑换码界面，自动输入并提交在线、内置和自定义兑换码。",
+        "summary_en": "Opens the in-game redemption dialog and submits online, built-in, and custom codes.",
+        "fields": (
+            _field(
+                "Fetch Online Codes", "联网获取兑换码", "Fetch online codes", kind="bool",
+                tip_zh="联网获取在线兑换码列表。",
+                tip_en="Fetch the online redemption code list.",
+            ),
+            _field(
+                "Custom Codes", "补充兑换码", "Custom codes", kind="text",
+                tip_zh="在线和内置列表之外需要额外兑换的兑换码。",
+                tip_en="Extra redemption codes to use in addition to the online and built-in lists.",
+            ),
+        ),
+        "note_zh": "需要简体中文界面、16:9 前台游戏窗口并手动启动。只有游戏明确显示可识别的成功提示时才记为成功，其余结果会如实报告；奖励通过游戏内邮件发放。",
+        "note_en": "Requires the Simplified Chinese UI, a 16:9 foreground game window, and a manual start. A result is successful only when the game shows a recognized success message; other outcomes are reported as-is. Rewards arrive by in-game mail.",
+    },
     "AutoResolveTask": {
         "summary_zh": "出现化解提示时自动点击，随后继续按住左键攻击。",
         "summary_en": "Clicks automatically when the resolve prompt appears, then resumes holding left click to attack.",
         "fields": (
-            *_region_fields(),
+            *_region_fields("「右键 + 化解」提示", "“Right-click + resolve” prompt"),
             _field(
                 "Match Threshold", "化解提示识别阈值", "Resolve prompt threshold",
                 minimum=0.3, maximum=0.99,
+                tip_zh="识别「右键 + 化解」提示图标的图像匹配阈值。",
+                tip_en="Image-match threshold for detecting the “Right-click + resolve” prompt icon.",
             ),
             _field(
                 "Click Cooldown (s)", "点击冷却（秒）", "Click cooldown (s)",
                 minimum=0, maximum=10, step=0.1, decimals=1,
+                tip_zh="两次自动右键化解之间的最短间隔时长。",
+                tip_en="Minimum interval between automatic right-click resolve actions.",
             ),
         ),
         "note_zh": "识别到需要化解的战斗提示后，在该区域内自动点击。",
@@ -270,19 +325,19 @@ TASK_SETTINGS: dict[str, dict] = {
         "fields": (
             _field(
                 "Skip Story", "跳过剧情", "Skip story", kind="bool",
-                tip_zh="开启后会跳过遇到的剧情，包括第一次想看的段落；默认关闭，只推进对话。",
-                tip_en="When enabled, skips story scenes you encounter, including ones you wanted to watch for the first time. Off by default so only dialogue is advanced.",
+                tip_zh="跳过遇到的剧情。",
+                tip_en="Skip story scenes encountered.",
             ),
             _field(
                 "Match Threshold", "跳过按钮识别阈值", "Skip button threshold", minimum=0, maximum=1,
-                tip_zh="识别跳过剧情按钮所需的最低匹配分数（0–1）。",
-                tip_en="Minimum match score for the skip-story button (0–1).",
+                tip_zh="识别跳过剧情按钮的图像匹配阈值。",
+                tip_en="Image-match threshold for detecting the skip-story button.",
             ),
             _field(
                 "Click Cooldown (s)", "点击冷却（秒）", "Click cooldown (s)",
                 minimum=0, maximum=60, step=0.1, decimals=1,
-                tip_zh="两次自动点击之间的最低间隔（0–60 秒）。",
-                tip_en="Minimum wait between automatic clicks (0–60 seconds).",
+                tip_zh="两次自动点击之间的最短间隔时长。",
+                tip_en="Minimum interval between automatic clicks.",
             ),
         ),
         "note_zh": "默认只推进对话。开启「跳过剧情」后会确认没有奖励、支付或消耗风险文案的跳过提示，并跳过遇到的剧情。",
@@ -332,15 +387,30 @@ class CompactTaskSettings(QWidget):
             if kind == "bool":
                 widget = QCheckBox(self._label(spec), self)
                 widget.setObjectName(self._object_name(key))
-                self._set_tip(widget, spec)
+                widget.setAccessibleName(self._label(spec))
+                tip = self._help_text(spec)
                 widget.toggled.connect(
                     lambda checked, key=key: self._commit(key, bool(checked))
                 )
-                form.addRow(widget)
+                row = QWidget(self)
+                row.setObjectName(self._object_name(key) + "Row")
+                row_layout = QHBoxLayout(row)
+                row_layout.setContentsMargins(0, 0, 0, 0)
+                row_layout.setSpacing(5)
+                row_layout.addWidget(widget)
+                cue = HelpCue(row)
+                cue.setObjectName(self._object_name(key) + "Help")
+                cue.setToolTip(tip)
+                cue.setAccessibleName(tip)
+                cue.setVisible(bool(tip))
+                row_layout.addWidget(cue)
+                row_layout.addStretch(1)
+                cue.bind(row, widget)
+                form.addRow(row)
             else:
                 title = QLabel(self._label(spec), self)
                 title.setObjectName(self._object_name(key) + "Label")
-                self._set_tip(title, spec)
+                tip = self._help_text(spec)
                 if kind == "enum":
                     widget = ComboBox(parent=self)
                     for value, zh, en in spec["options"]:
@@ -370,16 +440,30 @@ class CompactTaskSettings(QWidget):
                         )
                     )
                 widget.setObjectName(self._object_name(key))
-                self._set_tip(widget, spec)
                 widget.setAccessibleName(self._label(spec))
+                title_row = QWidget(self)
+                title_row.setObjectName(self._object_name(key) + "LabelRow")
+                title_layout = QHBoxLayout(title_row)
+                title_layout.setContentsMargins(0, 0, 0, 0)
+                title_layout.setSpacing(5)
+                title_layout.addWidget(title)
+                cue = HelpCue(title_row)
+                cue.setObjectName(self._object_name(key) + "Help")
+                cue.setToolTip(tip)
+                cue.setAccessibleName(tip)
+                cue.setVisible(bool(tip))
+                title_layout.addWidget(cue)
+                title_layout.addStretch(1)
+                cue.bind(title_row, title, widget)
                 title.setBuddy(widget)
-                form.addRow(title, widget)
+                form.addRow(title_row, widget)
             self.controls[key] = widget
 
         note = self._schema["note_zh"] if self._is_zh() else self._schema["note_en"]
         self.note_label = Label(note, "secondary", self, word_wrap=True)
         self.note_label.setObjectName("compactTaskSettingsNote")
         root.addWidget(self.note_label)
+        self.note_label.hide()
         root.addStretch(1)
 
     @staticmethod
@@ -393,10 +477,8 @@ class CompactTaskSettings(QWidget):
     def _label(self, spec: dict) -> str:
         return spec["zh"] if self._is_zh() else spec["en"]
 
-    def _set_tip(self, widget: QWidget, spec: dict) -> None:
-        tip = spec["tip_zh"] if self._is_zh() else spec["tip_en"]
-        if tip:
-            widget.setToolTip(tip)
+    def _help_text(self, spec: dict) -> str:
+        return spec["tip_zh"] if self._is_zh() else spec["tip_en"]
 
     @staticmethod
     def _number(spec: dict, value) -> int | float:

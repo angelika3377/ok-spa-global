@@ -263,6 +263,8 @@ class CardGamePilot:
                     knower["red"] = knower.get("red", 0) + 8
                 if knower.get("name") == "饱和集" and len(best.get("计分牌", [])) == 5:
                     knower["red"] = knower.get("red", 0) + 4
+                if knower.get("name") == "孤行之冠":
+                    knower["red"] = knower.get("red", 0) + 4 * (len(idx) - len(best.get("计分牌", [])))
             st["pred"] = me + best["分数"]
             st["plays"] -= 1
             st.setdefault("played", {})

@@ -8,7 +8,7 @@ The task starts from the game's main screen, opens **City Trends → Estate → 
 
 - The game is logged in and on its main screen, with Simplified Chinese UI and a visible 16:9 picture.
 - If you plan to claim, first check that the forecast, balance, and cooldown read by the task match the game screen.
-- Check for an old [claim guard](#claim-guard). If one exists, verify and resolve it before claiming again.
+- If the last run reported an [unconfirmed claim](#claim-unconfirmed), verify the balance and rewards in the game before running again.
 
 ## Settings
 
@@ -16,6 +16,10 @@ The task starts from the game's main screen, opens **City Trends → Estate → 
 | --- | --- | --- |
 | `Read Only (No Claim)` | On | Reads the forecast and balance and returns to the main screen without claiming. Turn it off to actually claim |
 | `Accept One Extra Column` | Off | After a claim, allows the balance reading to have one more digit column than the forecast. Use only when this is caused by rounding in the game; keep it off when unsure |
+| `OCR Threshold` | `0.75` | Minimum OCR confidence (0–1) for text and numbers |
+| `Navigation Timeout (s)` | `30` | Time allowed to reach the estate page (3–120 s). Counted only while the expected page is recognized |
+| `Step Timeout (s)` | `10` | Time allowed for each page transition or for the claim receipt (2–120 s). Counted only while the expected page is recognized |
+| `Loading Timeout (s)` | `60` | Maximum wait for loading screens, cutscenes and page transitions (5–300 s). Waiting pauses the two clocks above |
 
 ## What happens
 
@@ -26,30 +30,19 @@ The task starts from the game's main screen, opens **City Trends → Estate → 
 
 If the screen is not the expected one, a required number cannot be read, the income is no longer claimable, the claim result cannot be confirmed, the game window becomes invalid, or the picture stops updating, the task stops instead of continuing to click. Brief recognition noise before the click triggers another fresh-frame check; once the reward is already shown cooling down, no claim click is sent. Always rely on what the game actually shows as the final state.
 
-## Claim Guard {#claim-guard}
+### Loading and cutscenes
 
-Before clicking to claim, the task writes a record to `configs/estate-guard.json`. This prevents claiming again while the result of an earlier claim is still unconfirmed.
+When the expected page cannot be recognized (for example a loading screen, a black cutscene, the reward animation or a page transition), the task does not treat it as stuck: it keeps taking frames, sends no clicks, and pauses the `Navigation Timeout (s)` and `Step Timeout (s)` clocks. Only when the expected page stays unreadable for longer than `Loading Timeout (s)` does the run end as timed out; as soon as the expected page is read again, the loading wait restarts. Note that `Step Timeout (s)` for the claim receipt, once the estate page itself is recognized, still applies: on timeout the run stops as unconfirmed, without clicking again, but the next run is not blocked.
 
-The reward sections on the **Daily Tasks** page (城中漫游, 侦探行令, 阶段计划) use a separate `configs/daily-guard.json` in the same directory under the same rules: while a pending record exists, the reward part does not run and the report is marked Blocked. Check the matching in-game page first, then delete the matching file; the estate guard and the reward guard do not replace each other.
+If no recognizable page can be read for a long time while the task is still waiting on the main screen (for example a leftover popup or cutscene), it presses `Esc` about every 3 seconds to recover, until the main screen is read or the loading limit is exceeded.
 
-Auto Training uses `configs/training-guard.json` to protect charges and settlement: while a pending record exists, training does not run through the Daily Tasks step, the standalone Auto Training entry, or even a read-only preview. Confirm the actual stamina and reward state on the dungeon claim page first, then handle that file. It does not replace the estate or reward guard.
+## When a claim is unconfirmed {#claim-unconfirmed}
 
-The record is kept when:
+The task does not write any claim record that persists across runs, and a previous run's outcome never prevents it from running again. Each run is independent.
 
-- waiting for the balance or cooldown to change after a claim times out;
-- the balance changes differently from expected, or the claim result cannot be confirmed;
-- the claim click fails, or the task is stopped or crashes during the claim phase.
+If a claim times out while waiting for the balance or cooldown to change, the balance changes differently from expected, the click fails, or the task is stopped during the claim phase, that step ends as unconfirmed in this run and is not clicked again automatically. On the Daily Tasks page the task first tries to return to the main screen and then continues with the later independent steps. Always rely on what the game actually shows as the final state.
 
-While a claim guard exists, City Estate Income and the Daily Tasks page refuse to run and send no game input.
-
-### How to resolve it
-
-1. **Check the game first.** Manually open City Estate in the game and inspect the ordinary income button, balance, and cooldown to determine whether the claim went through.
-2. **Stop related tasks.** Make sure no related task is still running on the Tasks page.
-3. **Confirm what the record refers to.** Review the run report, logs, or screenshots to confirm that `configs/estate-guard.json` corresponds to this unconfirmed claim.
-4. **Clear the guard.** Once confirmed, manually delete the file. Run once in read-only mode to verify the screen is recognized correctly before deciding whether to claim again.
-
-Do not delete the guard just to make the warning go away. When in doubt, verify the actual state in the game first.
+In that case, manually open the matching page and check whether the balance, stamina, or rewards arrived before deciding whether to run again. The task report, logs, and screenshots in `screenshots/` can help. The task does not decide for you whether the claim went through, and it will not stop you from running again.
 
 ## Troubleshooting
 

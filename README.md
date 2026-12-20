@@ -17,10 +17,12 @@ This fork of [yiboTvT/ok-spa](https://github.com/yiboTvT/ok-spa) adds English lo
 
 ### Daily activities and resources
 
-- **Daily Tasks**: run seven independently switchable steps in your chosen order from the dedicated **Daily Tasks** sidebar page (drag the handles to reorder): Auto Training (off by default), ordinary City Estate income, plus the free rewards on 城中漫游, 侦探行令, and 阶段计划 (ported from ok-sp). It previews read-only by default and saves a report for every run. To include training, switch off Read Only and choose a dungeon; otherwise the page explains what is missing and will not start. The optional OCR sign-in and mail claim-all sections are off by default pending live calibration and share the fail-closed claim guard.
+- **Daily Tasks**: run seven independently switchable steps in your chosen order from the dedicated **Daily Tasks** sidebar page (drag the handles to reorder): Auto Training (off by default), ordinary City Estate income, plus the free rewards on 城中漫游, 侦探行令, and 阶段计划 (ported from ok-sp). It previews read-only by default and saves a report for every run. To include training, switch off Read Only and choose a dungeon; otherwise the page explains what is missing and will not start. The optional OCR sign-in and mail claim-all sections are off by default pending live calibration. A failed step is reported and the next one still runs. Only a gauntlet that is still open ends the run. Nothing is stored between runs: if a claim was not confirmed, check it in the game before running again.
+- **Background play (Child Session)**: the game can run in a separate Windows session, so your own mouse and keyboard stay free. Setup needs administrator rights and your Windows password once; see [Settings and Configuration](docs/en/configuration.md). Not yet tested on the English client.
+- **Auto Redeem Codes**: enters gift codes in the game settings. Simplified Chinese UI only.
 - **Auto Training**: the separate manual task entry and its own settings are retained, and the same feature is also the seventh step on the Daily Tasks page. After picking a dungeon category and an ordinary dungeon (the default `暂未选择` does not run), it navigates to the dungeon, takes the highest unlocked difficulty, and runs until stamina runs out, for a fixed completed-round target, or according to the configured claim multiplier, verifying the bill, multiplier, and reward receipt. The standalone entry has no read-only mode: starting it actually spends stamina and claims rewards. Training on the Daily Tasks page is gated by its Read-only preview and is skipped by default. It never chooses a party, buys stamina, or offers the weekly party-page flow. Offline test coverage exists, but it has not been verified end to end on the live game.
 - **City Estate Income**: reads the forecast, balance, and cooldown of ordinary income. It only previews by default; after checking the readings, you can enable claiming.
-- **Coffee Workshop**: from the open world or main menu, it navigates to the entrance and enters the service screen; if you are already inside, it starts directly. Daily, Fast, and Peak modes automatically prepare drinks, handle minigames, settle, and claim rewards. It never buys or refills stamina.
+- **Coffee Workshop**: from the open world or main menu, it navigates to the entrance and enters the service screen; if you are already inside, it starts directly. Daily, Fast, and Peak modes automatically prepare drinks, handle minigames, settle, and claim rewards. It never buys or refills stamina. This original task reads the Simplified Chinese UI only and is not in the task list of this fork; use the two **EN** coffee tasks.
 - **Redvine Card Game**: from the open world or main menu, it navigates to the entrance; if you are already inside, it starts directly and resumes existing progress. It reads your hand and handles plays, discards, in-game shop trades, and settlement. Rewards are skipped by default, so no 5 travel passes are spent, and it never selects "Redvine's End". Play and shop strategies are synced with upstream v1.0.14: multi-step simulated planning, two-play finish planning, and prioritizing upgrades for frequently played hand types.
 
 ### Background assistance
@@ -40,7 +42,7 @@ What this fork changes so that features work with the English game interface:
 - **Sign-in and mail**: the daily sign-ins in City Events (Opening Sign In and days 1–7 of Fortnight of Deduction) and Claim All in the mailbox. Claim All is clicked only when a mail shows a red dot; Delete Read is never clicked.
 - **Hilbert's Hotel (EN)**: plays a stay you checked in to: fights, reward cards, random events and doors, up to the last room. Buying, spending Vitality and checking out are separate options, all off by default. Not yet tested on a live stay.
 - **Coffeehouse - Peak Service (EN)** and **Gift Guide**: see [Hotel, Peak Service and Gift Guide](docs/en/bureau.md).
-- **Scarlet Gambit (Redvine Card Game, first part)**: plays and discards at the table of the English client, started from the character page or the table. In the shop between rounds it buys Lagers and Informants with in-match currency, like on the Chinese client, but only cards whose English effect text it knows; seals are never bought. It clicks Challenge on the character page and Begin on the difficulty page, and at the end Exit instead of Try Again, so the next level follows (it stops after the same level was lost 5 times). With Claim Rewards on it first claims the chests (5 Free Time each, up to 30 after a match). Other pages are not known in English yet: the task clicks nothing there, saves a local screenshot, and goes on when you reach the next round yourself (it stops after 3 minutes).
+- **Scarlet Gambit (Redvine Card Game, first part)**: plays and discards at the table of the English client, started from the character page or the table. In the shop between rounds it buys Lagers and Informants with in-match currency, like on the Chinese client, but only cards whose English effect text it knows; seals are never bought. It clicks Challenge on the character page and Begin on the difficulty page, and at the end Exit instead of Try Again, so the next level follows (it stops after the same level was lost 5 times). With Claim Rewards on it first claims the chests (5 Free Time each; 30 to 40 in total so far, depending on the level). Other pages are not known in English yet: the task clicks nothing there, saves a local screenshot, and goes on when you reach the next round yourself (it stops after 3 minutes).
 - **Interrupted claims**: after an interrupted City Roaming or gauntlet claim, the next run checks in the game whether it went through and continues by itself.
 
 The separate **Auto Training** task on the Tasks page uses the same English gauntlet when ok-spa's interface is not Simplified Chinese, with its own dungeon, number of runs and multiplier. If another window comes to the front, a run waits and continues once the game is in front again.
@@ -61,7 +63,19 @@ Task icons, settings search, notification credential masking, and template group
 
 ## Download and get started
 
-This fork has no installer of its own. You install the official ok-spa, then replace its code with the code from this repository. The official package keeps providing Python and all dependencies.
+### With the installer
+
+You do not need the official ok-spa for this.
+
+1. Open [Releases](https://github.com/angelika3377/ok-spa-global/releases) and download `ok-spa-global-win32-Global-setup-*-http-update.exe`. If the page has no release yet, use the manual way below.
+2. Run it and choose a folder of its own, not the folder of the official ok-spa. The installer is not signed, so Windows may show "Windows protected your PC"; choose **More info** → **Run anyway** only if you downloaded it from this page.
+3. Log in to the game, start ok-spa Global, and follow [Quick Start](https://yibotvt.github.io/en/docs/getting-started/).
+
+Updates come from this repository through the built-in updater. Settings of an existing official ok-spa are not taken over; to keep them, copy its `data\apps\ok-spa\working\configs` folder to `data\apps\ok-spa-global\working\configs` while both programs are closed.
+
+### Manual way: replace the code of the official ok-spa
+
+You install the official ok-spa, then replace its code with the code from this repository. The official package keeps providing Python and all dependencies.
 
 **Step 1 – install the official ok-spa**
 
@@ -101,7 +115,7 @@ This fork has no installer of its own. You install the official ok-spa, then rep
 8. Log in to the game, then start ok-spa from its normal shortcut (not from an administrator or sandboxed shell, which cannot capture the screen or send input).
 9. Follow [Quick Start](https://yibotvt.github.io/en/docs/getting-started/) to check your settings and run your first task.
 
-**Updating:** download the ZIP again and repeat steps 3–7. **Do not use the in-app updater**: it replaces the `working` folder with official code, and you then have to repeat steps 6 and 7.
+**Updating:** download the ZIP again and repeat steps 3–7. **Do not use the in-app updater after this manual installation**: it replaces the `working` folder with official code, and you then have to repeat steps 6 and 7.
 
 **Privacy:** your settings and screenshots stay on your PC. Put screenshots for local calibration in `tests/fixtures/local/`, which git ignores, and blur your UID before sharing any screenshot.
 
@@ -123,7 +137,7 @@ Chinese documentation is available on the official website at [简体中文](htt
 
 ## Feedback
 
-Found a problem or have a feature suggestion? Reach us through [GitHub Issues](https://github.com/yiboTvT/ok-spa/issues) or the [QQ group 230128311](https://qm.qq.com/q/gkZUCKG3x6). When reporting a problem, include the ok-spa version, Windows version, game resolution, task name, and steps to reproduce, along with the relevant logs from `logs/`. Mask UIDs, character names, and personal paths in screenshots.
+Found a problem or have a feature suggestion? If the problem also happens with the official ok-spa, report it through [upstream GitHub Issues](https://github.com/yiboTvT/ok-spa/issues) or the [QQ group 230128311](https://qm.qq.com/q/gkZUCKG3x6). When reporting a problem, include the ok-spa version, Windows version, game resolution, task name, and steps to reproduce, along with the relevant logs from `logs/`. Mask UIDs, character names, and personal paths in screenshots.
 
 ## Automatic updates
 

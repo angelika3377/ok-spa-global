@@ -85,7 +85,7 @@ class TestUiPolishHelpers(unittest.TestCase):
         )
         expected_groups = [
             'System Tray', 'Bark', 'Discord', 'Telegram', 'WeCom', 'QQ Bot',
-            'PushPlus', 'SMTP Email', 'Desktop Clients (Unstable)',
+            'PushPlus', 'ntfy', 'SMTP Email', 'Desktop Clients (Unstable)',
         ]
         self.assertEqual(
             {entry.get('group') for entry in grouped.config_type.values()},
@@ -114,6 +114,7 @@ class TestUiPolishHelpers(unittest.TestCase):
             self.assertEqual(translator.translate('app', 'Discord'), 'Discord 推送')
             self.assertEqual(translator.translate('app', 'Telegram'), 'Telegram 推送')
             self.assertEqual(translator.translate('app', 'PushPlus'), 'PushPlus 推送')
+            self.assertEqual(translator.translate('app', 'ntfy'), 'ntfy 推送')
             for source, expected in {
                 'Screenshot Privacy': '截图隐私',
                 'Mask Private Info in Screenshots': '在截图中遮挡隐私信息',
@@ -327,6 +328,32 @@ class TestUiPolishWidgets(unittest.TestCase):
             assert row.height() == 68
             assert row.tile.width() == row.tile.height() == 40
             assert row.tile._source is None and row.tile._symbol == 'DE'
+            assert not row.description_label.isHidden(), (
+                'task introductions stay visible beneath the task name'
+            )
+            # The manual row shows its labels inline with no native hover tips,
+            # including after its native resize pass fills elided labels.
+            row.resize(600, 68)
+            row.show()
+            app.processEvents()
+            assert row.description_label.toolTip() == ''
+            assert row.name_label.toolTip() == ''
+            assert row.tile.toolTip() == ''
+            controller = app._ok_spa_hover_help
+            assert controller._resolve(row.tile) is None
+            assert controller._resolve(row) is None
+            assert controller._resolve(row.name_label) is None
+            assert controller._resolve(row.description_label) is None
+
+            # Sidebar entries keep the kit's native tooltips, not settings cards.
+            from ok.ui.qt.kit.navigation import NavItem
+            nav = NavItem('tasks', '任务')
+            nav.show()
+            app.processEvents()
+            assert nav.toolTip() == '任务'
+            assert controller._resolve(nav) is None
+            assert controller._resolve(nav.text_label) is None
+            nav.hide()
 
             detail = tasks_page.TaskDetail()
             detail.show_task(task, False)
@@ -335,6 +362,8 @@ class TestUiPolishWidgets(unittest.TestCase):
             assert not detail.task_icon_tile.isHidden()
             assert detail.task_icon_tile.width() == 50
             assert detail.task_icon_tile._symbol == 'DE', 'custom tasks keep the initial fallback'
+            assert detail.task_icon_tile.toolTip() == '', 'manual header icons have no hover tip'
+            assert detail.task_icon_tile.accessibleName() == '任务状态：已停用'
 
             task.icon = task_icon('coffee')
             detail.show_task(task, False)
@@ -368,7 +397,13 @@ class TestUiPolishWidgets(unittest.TestCase):
             row.refresh()
             assert row.tile._visual_state == 'running'
             running_alpha = tile_alpha(row.tile)
-            assert row.tile.toolTip() == '运行中'
+            assert row.tile._visual_state == 'running'
+            assert row.tile.toolTip() == '', 'manual task state changes must not add a hover tip'
+            assert row.tile.accessibleName() == '任务状态：运行中'
+            row.resize(320, 68)
+            app.processEvents()
+            assert row.name_label.toolTip() == '' and row.description_label.toolTip() == ''
+            assert row.tile.toolTip() == ''
             detail.refresh()
             assert detail.task_icon_tile._visual_state == 'running'
             task.running = False
@@ -465,18 +500,33 @@ class TestUiPolishWidgets(unittest.TestCase):
             assert tab.section.title_label.text() == '通知'
             expected_groups = [
                 'System Tray', 'Bark', 'Discord', 'Telegram', 'WeCom',
-                'QQ Bot', 'PushPlus', 'SMTP Email', 'Desktop Clients (Unstable)',
+                'QQ Bot', 'PushPlus', 'ntfy', 'SMTP Email', 'Desktop Clients (Unstable)',
             ]
             assert list(tab.section.group_widgets) == expected_groups
             assert len(tab.section.forms) == len(expected_groups)
             assert [group.findChildren(QLabel)[0].text() for group in tab.section.group_widgets.values()] == [
                 '系统托盘', 'BARK 推送', 'DISCORD 推送', 'TELEGRAM 推送', '企业微信',
-                'QQ 机器人', 'PUSHPLUS 推送', 'SMTP 邮件', '桌面客户端（不稳定）',
+                'QQ 机器人', 'PUSHPLUS 推送', 'NTFY 推送', 'SMTP 邮件', '桌面客户端（不稳定）',
             ]
             rendered_keys = {
                 widget.key for form in tab.section.forms for widget in form.config_widgets
             }
             assert rendered_keys == set(notification.default_config)
+            described_rows = [
+                widget for form in tab.section.forms for widget in form.config_widgets
+                if widget.description_label.text().strip()
+            ]
+            assert described_rows, 'notification settings have explanatory copy'
+            from src.hover_help import HelpCue
+            controller = app._ok_spa_hover_help
+            for described in described_rows:
+                assert described.description_label.isHidden()
+                cue = getattr(described, '_ok_spa_help_cue', None)
+                assert isinstance(cue, HelpCue), described.title_label.text()
+                assert described.description_label.text() in cue.toolTip()
+                assert described.title_label.toolTip() == ''
+                assert described.control.toolTip() == ''
+                assert controller._resolve(cue)[0] is cue
             assert notification.config_type['Bark Notification'].get('group') is None
             tab.section.reset_button.hide()
             widget = tab.section.config_widget_by_key['Bark Notification']

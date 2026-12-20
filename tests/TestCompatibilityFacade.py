@@ -26,6 +26,14 @@ class TestOkScriptCompatibilityFacade(unittest.TestCase):
 
     def _modules(self):
         return {
+            "src.config_guard": _module(
+                "src.config_guard",
+                install_config_guard=self._installer("config_guard"),
+            ),
+            "src.capture_health": _module(
+                "src.capture_health",
+                install_capture_health=self._installer("capture_health"),
+            ),
             "src.wgc_compat": _module(
                 "src.wgc_compat", install_wgc_compat=self._installer("wgc")
             ),
@@ -44,7 +52,21 @@ class TestOkScriptCompatibilityFacade(unittest.TestCase):
                 "src.shortcut_policy", disable_auto_shortcuts=self._installer("shortcuts")
             ),
             "src.startup_policy": _module(
-                "src.startup_policy", disable_auto_start_game=self._installer("autostart")
+                "src.startup_policy",
+                disable_auto_start_game=self._installer("autostart"),
+                prefer_manual_child_session_start=self._installer("child_session"),
+            ),
+            "src.child_session_python": _module(
+                "src.child_session_python",
+                install_child_session_python_patch=self._installer("child_session_python"),
+            ),
+            "src.child_session_launch_guard": _module(
+                "src.child_session_launch_guard",
+                install_child_session_launch_guard=self._installer("child_session_launch_guard"),
+            ),
+            "src.child_session_launch": _module(
+                "src.child_session_launch",
+                install_child_session_game_launch=self._installer("child_session_launch"),
             ),
             "src.mcp_task_guard": _module(
                 "src.mcp_task_guard", install_mcp_task_guard=self._installer("mcp")
@@ -78,6 +100,13 @@ class TestOkScriptCompatibilityFacade(unittest.TestCase):
             "src.ui_polish": _module(
                 "src.ui_polish", install_ui_polish=self._installer("ui_polish")
             ),
+            "src.run_bar_phase": _module(
+                "src.run_bar_phase", install_run_bar_phase=self._installer("run_bar_phase")
+            ),
+            "src.child_session_methods": _module(
+                "src.child_session_methods",
+                install_child_session_methods=self._installer("child_session_methods"),
+            ),
         }
 
     def _call(self, *args, **kwargs):
@@ -85,10 +114,17 @@ class TestOkScriptCompatibilityFacade(unittest.TestCase):
             install_ok_compat(*args, **kwargs)
         return self.events
 
-    def test_preconstruction_only_installs_wgc_probe(self):
+    def test_preconstruction_installs_foundations_and_wgc_probe(self):
         events = self._call()
 
-        self.assertEqual(events, [("wgc", (), {})])
+        self.assertEqual(
+            events,
+            [
+                ("config_guard", (), {}),
+                ("capture_health", (), {}),
+                ("wgc", (), {}),
+            ],
+        )
 
     def test_full_mode_preserves_startup_order_and_forwards_rid(self):
         app = object()
@@ -97,11 +133,17 @@ class TestOkScriptCompatibilityFacade(unittest.TestCase):
         self.assertEqual(
             events,
             [
+                ("config_guard", (), {}),
+                ("capture_health", (), {}),
                 ("privacy", (app,), {}),
                 ("error_screenshots", (app,), {}),
                 ("log_export", (), {}),
+                ("child_session_python", (), {}),
+                ("child_session_launch_guard", (), {}),
                 ("shortcuts", (app,), {}),
                 ("autostart", (app,), {}),
+                ("child_session", (), {}),
+                ("child_session_launch", (app,), {}),
                 ("mcp", (), {}),
                 ("mirror", (), {}),
                 ("versions", (), {}),
@@ -112,6 +154,8 @@ class TestOkScriptCompatibilityFacade(unittest.TestCase):
                 ("task_i18n", (), {}),
                 ("template_groups", (), {}),
                 ("ui_polish", (), {}),
+                ("run_bar_phase", (), {}),
+                ("child_session_methods", (), {}),
             ],
         )
 
@@ -122,13 +166,21 @@ class TestOkScriptCompatibilityFacade(unittest.TestCase):
         self.assertEqual(
             events,
             [
+                ("config_guard", (), {}),
+                ("capture_health", (), {}),
                 ("error_screenshots", (app,), {}),
                 ("log_export", (), {}),
+                ("child_session_python", (), {}),
+                ("child_session_launch_guard", (), {}),
                 ("shortcuts", (app,), {}),
                 ("autostart", (app,), {}),
+                ("child_session", (), {}),
+                ("child_session_launch", (app,), {}),
                 ("task_i18n", (), {}),
                 ("template_groups", (), {}),
                 ("ui_polish", (), {}),
+                ("run_bar_phase", (), {}),
+                ("child_session_methods", (), {}),
             ],
         )
 
@@ -160,8 +212,8 @@ class TestOkScriptCompatibilityFacade(unittest.TestCase):
         }
         for filename, expected_calls in (
             ("main.py", 2),
-            ("main_debug.py", 1),
-            ("web_main.py", 1),
+            ("main_debug.py", 2),
+            ("web_main.py", 2),
         ):
             tree = ast.parse((root / filename).read_text(encoding="utf-8"), filename)
             imported = {

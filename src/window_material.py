@@ -1,6 +1,6 @@
 """Own ok-spa's appearance defaults and keep native Windows backdrops visible.
 
-ok-script 3.0.27/3.0.28 sets the DWM backdrop of a kit window to
+ok-script 3.0.31 sets the DWM backdrop of a kit window to
 ``DWMSBT_TRANSIENTWINDOW`` (Acrylic) for the Acrylic choice, but then
 ``KitWindow.paintEvent`` repaints everything below the title bar with a copy of
 Mica sampled from the desktop wallpaper (``ok.ui.qt.kit.mica.paint_mica``)

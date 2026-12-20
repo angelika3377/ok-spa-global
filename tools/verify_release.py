@@ -41,6 +41,10 @@ FORBIDDEN_DIRS = frozenset({
     "configs", "logs", "reports", "screenshots", "cache", "site", "updates",
     ".venv", ".git", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
 })
+APP_OUTPUT_DIRS = frozenset({
+    "configs", "logs", "reports", "screenshots", "cache", "site", "updates",
+})
+VENDORED_PACKAGES_PREFIX = "python/Lib/site-packages/"
 FORBIDDEN_SUFFIXES = (".pyc", ".pyo")
 _HEX64 = re.compile(r"[0-9a-fA-F]{64}")
 _DRIVE = re.compile(r"^[A-Za-z]:")
@@ -84,8 +88,14 @@ def relative_path_problem(rel):
 def forbidden_path(rel):
     """Return the offending part when ``rel`` names a development artefact."""
     parts = rel.split("/")
+    vendored_package = rel.startswith(VENDORED_PACKAGES_PREFIX)
     for part in parts:
         if part in FORBIDDEN_DIRS:
+            # Installed dependencies may legitimately ship modules named after
+            # runtime output directories (for example opentelemetry/logs).
+            # Keep rejecting tool caches and bytecode inside those packages.
+            if vendored_package and part in APP_OUTPUT_DIRS:
+                continue
             return part
     if parts[-1].lower().endswith(FORBIDDEN_SUFFIXES):
         return parts[-1]

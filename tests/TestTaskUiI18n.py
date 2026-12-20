@@ -16,6 +16,7 @@ from src.tasks.AutoDailyTask import AutoDailyTask
 from src.tasks.AutoDodgeTask import AutoDodgeTask
 from src.tasks.AutoEstateTask import AutoEstateTask
 from src.tasks.AutoLoginTask import AutoLoginTask
+from src.tasks.AutoRedeemCodeTask import AutoRedeemCodeTask
 from src.tasks.AutoResolveTask import AutoResolveTask
 from src.tasks.AutoSkipStoryTask import AutoSkipStoryTask
 from src.tasks.AutoTrainingTask import AutoTrainingTask
@@ -31,6 +32,7 @@ TASKS = (
     AutoDodgeTask,
     AutoEstateTask,
     AutoLoginTask,
+    AutoRedeemCodeTask,
     AutoResolveTask,
     AutoSkipStoryTask,
     AutoTrainingTask,
@@ -130,6 +132,24 @@ class TestTaskUiI18n(unittest.TestCase):
         self.assertEqual(localize_task_text("Unknown technical text"), "Unknown technical text")
         self.assertEqual(localize_task_text(source + "\n"), localize_task_text(source) + "\n")
 
+    def test_daily_step_results_line_names_every_step_and_keeps_its_state(self):
+        source = (
+            "Step results: City Estate income=completed; Roam rewards=failed; "
+            "Truthfinder's Warrant rewards=completed; Phase Plan rewards=blocked; "
+            "Opening sign-in=skipped; Mail claim-all=stopped; Auto Training=partial."
+        )
+        self.assertEqual(
+            localize_task_text(source),
+            "步骤结果：城市地产收益=已完成；城中漫游奖励=失败；"
+            "侦探行令 · 纪事与行录=已完成；阶段计划奖励=已阻止；"
+            "开幕签到=已跳过；邮件一键领取=已停止；自动历练=部分完成。",
+        )
+        # Unknown titles or states are passed through unchanged.
+        self.assertEqual(
+            localize_task_text("Step results: New step=mystery; Roam rewards=mystery."),
+            "步骤结果：New step=mystery；城中漫游奖励=mystery。",
+        )
+
     def test_real_task_validation_returns_chinese_only_at_display_boundary(self):
         cases = (
             (AutoBattleTask, "Combat HUD Threshold", True,
@@ -146,6 +166,11 @@ class TestTaskUiI18n(unittest.TestCase):
              "每步超时（秒）必须在 2 到 120 秒之间。"),
             (AutoCoffeeTask, "Mode", "Turbo", "模式必须是日常、速刷或峰值。"),
             (AutoCardGameTask, "Claim Rewards", 1, "领取奖励必须是 true 或 false。"),
+            (AutoRedeemCodeTask, "Fetch Online Codes", 1,
+             "联网获取兑换码必须是 true 或 false。"),
+            (AutoRedeemCodeTask, "Custom Codes", 123, "补充兑换码必须是一行文本。"),
+            (AutoRedeemCodeTask, "Custom Codes", "bad-code",
+             "补充兑换码包含不支持的条目（bad-code）。每个兑换码必须为 4–32 位大写字母或数字。"),
         )
         with patch.object(task_ui_i18n, "uses_simplified_chinese_ui", return_value=True):
             for task_class, key, value, expected in cases:

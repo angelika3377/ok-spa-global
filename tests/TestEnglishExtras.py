@@ -72,7 +72,7 @@ class TestEnglishExtrasRunner(unittest.TestCase):
         session = Mock()
         session.stopped.return_value = False
         session.input_ready.return_value = (True, "", "")
-        runner = DailyExtrasRunner(session, reader=Mock(), gateway=Mock(), poll=0)
+        runner = DailyExtrasRunner(session, reader=Mock(), poll=0)
         runner._capture = Mock(return_value=np.zeros((720, 1280, 3), np.uint8))
         runner._ensure_home = Mock()
         return runner
@@ -110,10 +110,10 @@ class TestEnglishExtrasRunner(unittest.TestCase):
                 if blocked:
                     with self.assertRaises(RewardsError):
                         runner._finish_mail()
-                    runner.gateway.confirm.assert_not_called()
+                    self.assertFalse(runner.report.claim_confirmed)
                 else:
                     self.assertEqual(runner._finish_mail(), "nothing_to_claim")
-                    runner.gateway.confirm.assert_called_once()
+                    self.assertIsNone(runner._active_claim)
 
     def test_unreadable_day_never_clicks_and_keeps_the_screen(self):
         runner = self.runner()

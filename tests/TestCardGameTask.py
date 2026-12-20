@@ -267,7 +267,7 @@ class TestAutoCardGameTask(unittest.TestCase):
 
         entries = config["onetime_tasks"]
         self.assertIn(["src.tasks.AutoCardGameTask", "AutoCardGameTask"], entries)
-        self.assertIn(["src.tasks.AutoCoffeeTask", "AutoCoffeeTask"], entries)
+        self.assertNotIn(["src.tasks.AutoCoffeeTask", "AutoCoffeeTask"], entries)
         self.assertIn(["src.tasks.AutoEstateTask", "AutoEstateTask"], entries)
 
 

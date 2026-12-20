@@ -74,6 +74,11 @@ class EstateAction:
     point: tuple | None = None
     source: str = UNKNOWN
 
+    @property
+    def recovery(self):
+        """A blind back key sent while no page could be recognized at the start."""
+        return self.kind == "key" and self.source == UNKNOWN
+
 
 class EstateSession:
     """Only accept two compatible frames (with a sane cooldown) as a stable view.
@@ -125,14 +130,20 @@ class EstateRun:
     """
 
     def __init__(self, now, *, navigate_timeout=30.0, step_timeout=10.0,
-                 read_only=False, accept_one_extra=False):
+                 loading_timeout=60.0, read_only=False, accept_one_extra=False,
+                 recover_after=3.0):
         self.session = EstateSession()
         self.navigate_timeout = float(navigate_timeout)
         self.step_timeout = float(step_timeout)
+        self.loading_timeout = float(loading_timeout)
+        self.recover_after = float(recover_after)
         self.read_only = read_only
         self.accept_one_extra = accept_one_extra
         self.expected = HOME
         self.deadline = float(now) + self.navigate_timeout
+        self.loading_deadline = float(now) + self.loading_timeout
+        self._last_tick = None
+        self._unreadable_since = None
         self.returning = False
         self.finished = False
         self.home = False
@@ -166,7 +177,7 @@ class EstateRun:
 
         The amount may have ticked up and the wallet may have changed since the
         stable reading.  The claim must still be ready with the same rate and a
-        complete balance; the fresh snapshot is what the guard and receipt use.
+        complete balance; the fresh snapshot is what the receipt uses.
         """
         old = self.before
         if (old is None or old.page != ESTATE or view.page != ESTATE
@@ -210,7 +221,7 @@ class EstateRun:
                                  f"{reading.view.page} page; no click was sent.")
         self.expected = expected
         if reading.view.page == MENU and expected == CITY:
-            self.menu_retry = (label, point)
+            self.menu_retry = (label, point, float(now))
         self.deadline = float(now) + self.step_timeout
         return self._send(EstateAction("click", label, point, reading.view.page))
 
@@ -242,6 +253,33 @@ class EstateRun:
         view = reading.view
         prev = self.session.last
         stable = self.session.feed(view, now)
+        elapsed = 0.0 if self._last_tick is None else max(0.0, float(now) - self._last_tick)
+        self._last_tick = float(now)
+
+        # A run may start while the main menu is already open.
+        if stable and self.expected == HOME and not self.returning and view.page == MENU:
+            self.expected = MENU
+
+        if view.page != self.expected:
+            # Loading screens, cutscenes and page transitions are not a stuck
+            # step: they pause the step clock and are bounded by the separate
+            # loading budget, which restarts whenever the expected page is read.
+            self.deadline += elapsed
+            if (stable and self.menu_retry and self.expected == CITY and view.page == MENU
+                    and not self.returning and not self.pending
+                    and now - self.menu_retry[2] >= self.step_timeout * 0.4):
+                label, point, _ = self.menu_retry
+                if reading.buttons.get(label) == point:
+                    self.menu_retry = None
+                    self.deadline = now + self.step_timeout
+                    self.notes.append("Menu still visible. Retrying City Affairs once.")
+                    return self._send(EstateAction("click", label, point, MENU))
+            if now >= self.loading_deadline:
+                return self._finish_loading()
+            return self._recover(reading, now)
+
+        self.loading_deadline = float(now) + self.loading_timeout
+        self._unreadable_since = None
 
         if now >= self.deadline:
             if self.pending:
@@ -257,21 +295,6 @@ class EstateRun:
             return self._finish("timeout", f"Timed out before confirming the {self.expected} page; stopped.")
 
         if not stable:
-            return None
-
-        # A run may start while the main menu is already open.
-        if self.expected == HOME and not self.returning and view.page == MENU:
-            self.expected = MENU
-        if (self.menu_retry and self.expected == CITY and view.page == MENU
-                and not self.returning and not self.pending
-                and now >= self.deadline - self.step_timeout * 0.6):
-            label, point = self.menu_retry
-            if reading.buttons.get(label) == point:
-                self.menu_retry = None
-                self.deadline = now + self.step_timeout
-                self.notes.append("Menu still visible. Retrying City Affairs once.")
-                return self._send(EstateAction("click", label, point, MENU))
-        if view.page != self.expected:
             return None
 
         if self.returning:
@@ -326,6 +349,41 @@ class EstateRun:
         self.expected = ESTATE
         self.deadline = float(now) + self.step_timeout
         return self._send(EstateAction("click", INCOME, point, ESTATE))
+
+    def _finish_loading(self):
+        """Stop after the loading/transition budget ran out without the expected page."""
+        self.notes.append(f"No readable {self.expected} page for {self.loading_timeout:g}s "
+                          "while waiting for loading or a page transition.")
+        if self.pending:
+            return self._finish("unconfirmed",
+                                "Receipt not confirmed before the timeout. Stopped; no retry was made.")
+        if self.returning:
+            text = ("Ordinary-income receipt was verified, but returning to the main screen "
+                    "was not confirmed." if self.confirmed
+                    else "Could not confirm return to the main screen.")
+            self.finished = True
+            self.notes.append(text)
+            return None
+        return self._finish("timeout", f"Timed out before confirming the {self.expected} page; stopped.")
+
+    def _recover(self, reading, now):
+        """Back out of a screen that never becomes readable, at the start only.
+
+        The game may be left on an unknown popup or page when the task starts.
+        A blind Esc is sent after ``recover_after`` seconds without a readable
+        expected page; it repeats until the screen becomes recognizable or the
+        loading budget runs out.
+        """
+        if self.returning or self.expected != HOME:
+            self._unreadable_since = None
+            return None
+        if self._unreadable_since is None:
+            self._unreadable_since = float(now)
+            return None
+        if now - self._unreadable_since < self.recover_after:
+            return None
+        self._unreadable_since = float(now)
+        return self._send(EstateAction("key", ESC, source=UNKNOWN))
 
     def _verify(self, reading, prev, now):
         view = reading.view

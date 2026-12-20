@@ -373,6 +373,7 @@ class DailyTasksPage(CustomTab):
         plan.set_editing_enabled(editing, lock_reason)
         self.training_panel.set_editing_enabled(editing, lock_reason)
         self.vitality_panel.set_editing_enabled(editing, lock_reason)
+        plan.update_results(task.info if task is not None else {})
         read_only = bool(plan.config.get("Read Only (No Claim)", True))
         if self.read_only_checkbox.isChecked() != read_only:
             self._syncing_read_only = True

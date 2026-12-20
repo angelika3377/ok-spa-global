@@ -6,14 +6,15 @@ dungeon detail page.  It walks the game's own two-level training UI: main menu
 unlocked difficulty → battle → reward multiplier → receipt.  Every transition
 is confirmed on fresh frames by :mod:`src.training_flow`.
 
-The durable ActionGateway still guards the one irreversible step (the claim
-button), and :class:`TrainingBudget` decides single/double rewards and when to
-stop.  No stamina refill, team change or weekly-boss flow is performed.
+Each claim is verified by its receipt and :class:`TrainingBudget` decides
+single/double rewards and when to stop.  No stamina refill, team change or
+weekly-boss flow is performed.
 """
 from dataclasses import dataclass, field
 
-from src.action_gateway import ActionDenied
-from src.daily_rewards import DailyRewardsRunner, RewardsError, RewardsReport
+from src.daily_rewards import (STOPPED_MESSAGE, DailyRewardsRunner, RewardsError,
+                               RewardsReport)
+from src.task_control import is_task_cancel, task_is_disabled
 from src.training_budget import TrainingBudget, TrainingBudgetError
 from src.training_flow import TrainingFlow, TrainingSkip
 from src.training_reader import TRAINING_DUNGEON_OPTIONS, TrainingReader, TrainingReceipt
@@ -52,7 +53,7 @@ class TrainingRunner(DailyRewardsRunner):
     SECTION_LABELS = {"training": "auto_training"}
 
     def __init__(self, session, *, mode="until_empty", limit_runs=3, multiplier="auto",
-                 unit=30, dungeon=None, gateway=None, combat_timeout=270.0, poll=.20,
+                 unit=30, dungeon=None, combat_timeout=270.0, poll=.20,
                  stability_timeout=8.0):
         task = getattr(session, "task", None)
         if task is None:
@@ -65,7 +66,7 @@ class TrainingRunner(DailyRewardsRunner):
         del unit
         super().__init__(session, reader=TrainingReader(task=task),
                          stability_timeout=stability_timeout, poll=.35,
-                         sections=("training",), gateway=gateway)
+                         sections=("training",))
         self.budget = TrainingBudget(mode, limit_runs, multiplier, 30)
         self.combat_timeout = float(combat_timeout)
         self.poll = float(poll)
@@ -90,34 +91,16 @@ class TrainingRunner(DailyRewardsRunner):
         except Exception:
             pass
 
-    def _blocked_pending(self):
-        self.report.outcome = "blocked"
-        self.report.guard_pending = True
-        self.report.reason = (
-            "A previous training claim has not been verified. No input was sent. "
-            f"Check rewards/stamina, then delete {self.gateway.journal.path} to unlock.")
-        self.report.notes.append(self.report.reason)
-        return self.report
-
     def _settle_receipt(self, charge, available_before_claim):
         receipt = TrainingReceipt(points=charge.points, runs=charge.runs, doubled=charge.doubled)
         try:
-            stored = None
-            if self.gateway is not None:
-                stored = self.gateway.confirm(
-                    {"points": receipt.points, "runs": receipt.runs,
-                     "doubled": receipt.doubled},
-                    note=f"Training receipt {receipt.points} stamina, {receipt.runs} run(s)"
-                         + (", doubled" if receipt.doubled else ""))
-            if isinstance(stored, str):
-                raise OSError(stored)
             self.report.claim_confirmed = True
             self._active_claim = None
             self.budget.settle(receipt)
-        except (TrainingBudgetError, OSError) as exc:
+        except TrainingBudgetError as exc:
             self._uncertain("training receipt could not be recorded")
             raise RewardsError(
-                f"Training receipt seen but guard/counter update failed ({type(exc).__name__}); "
+                f"Training receipt seen but the budget counter update failed ({type(exc).__name__}); "
                 "no retry is allowed.", code="training_receipt_store") from exc
         self.report.confirmed_runs = self.budget.confirmed_runs
         self.report.confirmed_points = self.budget.confirmed_points
@@ -143,7 +126,7 @@ class TrainingRunner(DailyRewardsRunner):
         self.report.started_battles += 1
         if claim.page in ("result", "single", "double") and claim.page != desired and base == baseline:
             # Reaching a settlement page without observing the claim prompt is
-            # not a receipt for our planned charge.  Stop and leave the guard closed.
+            # not a receipt for our planned charge.  Stop without recording a claim.
             if claim.page == "result":
                 raise RewardsError(
                     "历练在未确认领奖倍率页前直接出现结算页；未提交或记录领奖，请人工核对。",
@@ -160,42 +143,48 @@ class TrainingRunner(DailyRewardsRunner):
                 if verified.energy is None or not (baseline <= verified.energy <= 240):
                     raise RuntimeError("领奖前复核精力低于基线或超过上限")
                 verified_energy = verified.energy
-                if self.gateway is not None:
-                    self.gateway.arm(
-                        "training", f"{charge.runs} run(s), {charge.points} stamina"
-                        + (" (2x)" if charge.doubled else ""),
-                        available=verified_energy, points=charge.points, runs=charge.runs)
                 self._active_claim = {
                     "section": "training",
                     "label": f"{charge.runs} run(s)" + (" (2x)" if charge.doubled else ""),
                 }
 
             self.flow.confirm_claim(claim, on_verified=authorize)
-        except ActionDenied as denied:
-            self.budget.abandon_unconfirmed()
-            raise RewardsError(denied.message, code=denied.code) from denied
+        except RewardsError as exc:
+            if getattr(exc, "code", "") == "stopped":
+                self.budget.abandon_unconfirmed()
+            raise
         except Exception as exc:
             self.budget.abandon_unconfirmed()
+            if (is_task_cancel(exc)
+                    or task_is_disabled(getattr(self.session, "task", None))):
+                self._uncertain(f"training claim stopped during {type(exc).__name__}")
+                raise RewardsError(STOPPED_MESSAGE, code="stopped") from exc
             if self._active_claim is None:
-                # The fresh check failed before the gateway was armed and
-                # before any click was attempted.  No manual unlock is needed.
+                # The fresh check failed before any click was attempted.
                 raise RewardsError(
-                    f"领奖前复核失败（{exc}）；未发送领取点击，guard 未写入待核验记录。",
+                    f"领奖前复核失败（{exc}）；未发送领取点击。",
                     code="training_claim_recheck") from exc
             self._uncertain(f"training claim click raised {type(exc).__name__}")
             raise RewardsError(
                 f"Training claim click raised {type(exc).__name__}; "
-                "guard remains closed and no retry is allowed.", code="send_error") from exc
+                "no retry is allowed.", code="send_error") from exc
         try:
             result = self.flow.wait(
-                {"result"}, 14, reason="未确认历练结算页，guard 保持关闭。",
+                {"result"}, 14, reason="未确认历练结算页，不再重试。",
                 reward=True, expected=desired)
+        except RewardsError as exc:
+            if getattr(exc, "code", "") == "stopped":
+                self.budget.abandon_unconfirmed()
+            raise
         except Exception as exc:
             self.budget.abandon_unconfirmed()
             self._uncertain("training settlement was not confirmed")
+            if (is_task_cancel(exc)
+                    or task_is_disabled(getattr(self.session, "task", None))):
+                raise RewardsError(STOPPED_MESSAGE, code="stopped") from exc
             raise RewardsError(
                 "Training settlement was not confirmed after the claim click; "
-                "the guard remains closed and no retry is allowed.",
+                "no retry is allowed.",
                 code="training_receipt") from exc
         if verified_energy is None:
             raise RewardsError(
@@ -220,8 +209,6 @@ class TrainingRunner(DailyRewardsRunner):
             dungeon=self.selected_dungeon)
         self._active_claim = None
         self._started_input = False
-        if self.gateway is not None and self.gateway.pending():
-            return self._blocked_pending()
         error = None
         try:
             self._check()
@@ -273,13 +260,16 @@ class TrainingRunner(DailyRewardsRunner):
         except TrainingSkip as exc:
             error = RewardsError(str(exc), code="training_skip")
         except Exception as exc:
-            error = RewardsError(f"Unexpected {type(exc).__name__}: {exc}", code="training_error")
+            if (is_task_cancel(exc)
+                    or task_is_disabled(getattr(self.session, "task", None))):
+                error = RewardsError(STOPPED_MESSAGE, code="stopped")
+            else:
+                error = RewardsError(
+                    f"Unexpected {type(exc).__name__}: {exc}", code="training_error")
         finally:
             self._release()
             if error is not None and self._active_claim is not None:
                 self._uncertain(str(error))
-            if self.gateway is not None and self.gateway.pending():
-                self.report.guard_pending = True
         if error is None:
             self.report.outcome = "completed" if self.report.returned_home else "partial"
             if not self.report.returned_home:

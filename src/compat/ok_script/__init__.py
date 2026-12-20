@@ -1,6 +1,6 @@
 """Single startup boundary for ok-script and pyappify compatibility patches.
 
-ok-script is pinned to 3.0.27b7 and some adapters necessarily touch private or
+ok-script is pinned to 3.0.31 and some adapters necessarily touch private or
 semi-private framework surfaces.  Keep those adapters in their focused modules,
 but install them through :func:`install` so entry points do not grow their own
 ordered copy of the compatibility list.
@@ -9,6 +9,10 @@ Framework surfaces covered by the installers behind this facade:
 
 * WGC probe: ``ok.util.win32_window`` / ``ok.util.window`` and the
   ``ok.rotypes`` capture interfaces.
+* Config guard: ``ok.util.file.read_json_file`` / ``write_json_file`` and
+  the aliases already imported into ``ok.*`` modules.
+* Capture health: ``ok.device.capture_methods.base.BaseCaptureMethod.get_frame``
+  (passive counters only, read by the log exporter).
 * Screenshot privacy: ``ok.core.screenshot.Screenshot.to_pil_image`` and
   ``ok.notification.manager.NotificationManager._send``.
 * Error capture: ``ok.task.TaskExecutor.error_screenshot_name``,
@@ -22,7 +26,19 @@ Framework surfaces covered by the installers behind this facade:
   ``ok.ui.qt.about.UpdateCard`` / ``MirrorChyan`` / ``AboutTab``.
 * UI adapters: ``ok.ui.qt.tasks.tasks_page`` widget classes,
   ``ok.ui.qt.tasks.TemplateTab``, ``ok.ui.qt.settings.config_section``,
-  ``settings_page``, ``GlobalConfigTab`` and ``config_editors``.
+  ``settings_page``, ``GlobalConfigTab``, ``config_editors`` and
+  ``ok.ui.qt.shell.run_bar.RunBar.refresh`` (shows the child-session launch
+  stage published by ``src.child_session_launch``) and
+  ``ok.ui.qt.child_session.child_session_tab.ChildSessionTab`` /
+  ``ok.device.DeviceManager.close`` (selects the ChildSession capture and
+  interaction while the child session is in use, see ``src.child_session_methods``).
+* Child-session launch: ``ok.core.start_controller.StartController._start_child_session``
+  (waits for the official launcher started inside the child session),
+  ``ok.child_session.host._pythonw`` (uses the project ``.venv`` pythonw when
+  the host runs under the base interpreter), ``ok.child_session.launcher.launch_agent_in_session``
+  (waits for the user's desktop shell in the child session and drops stale
+  SYSTEM-owned agents before delegating) and the agent's ``launch`` command
+  used by ``src.child_session_launch``.
 
 A future ok-script upgrade should start by checking this module and the tests
 that exercise these installers, rather than searching the entry points.
@@ -41,12 +57,27 @@ def _install_wgc_probe():
     install_wgc_compat()
 
 
-def _install_runtime_policies(app):
-    from src.shortcut_policy import disable_auto_shortcuts
-    from src.startup_policy import disable_auto_start_game
+def _install_foundations():
+    from src.config_guard import install_config_guard
+    from src.capture_health import install_capture_health
 
+    install_config_guard()
+    install_capture_health()
+
+
+def _install_runtime_policies(app):
+    from src.child_session_launch import install_child_session_game_launch
+    from src.child_session_launch_guard import install_child_session_launch_guard
+    from src.child_session_python import install_child_session_python_patch
+    from src.shortcut_policy import disable_auto_shortcuts
+    from src.startup_policy import disable_auto_start_game, prefer_manual_child_session_start
+
+    install_child_session_python_patch()
+    install_child_session_launch_guard()
     disable_auto_shortcuts(app)
     disable_auto_start_game(app)
+    prefer_manual_child_session_start()
+    install_child_session_game_launch(app)
 
 
 def _install_privacy(app):
@@ -85,6 +116,7 @@ def _install_updates(rid):
 
 
 def _install_ui():
+    from src.run_bar_phase import install_run_bar_phase
     from src.task_ui_i18n import install_task_ui_i18n
     from src.template_groups_ui import install_template_groups
     from src.ui_polish import install_ui_polish
@@ -92,13 +124,18 @@ def _install_ui():
     install_task_ui_i18n()
     install_template_groups()
     install_ui_polish()
+    install_run_bar_phase()
+    from src.child_session_methods import install_child_session_methods
+
+    install_child_session_methods()
 
 
 def install(app=None, *, rid=None, mode="full"):
     """Install the compatibility adapters for this application entry point.
 
-    With ``app=None`` this is the pre-construction phase: only the WGC probe
-    patch runs, before ``ok.OK(config)`` chooses capture methods.
+    With ``app=None`` this is the pre-construction phase: the config I/O guard,
+    the passive capture-health probe and the WGC probe patch run before
+    ``ok.OK(config)`` reads config files or chooses capture methods.
 
     With an initialized OK/App instance, ``mode="full"`` is the normal desktop
     launcher (privacy, policies, MCP guard, update adapters and UI), while
@@ -107,11 +144,16 @@ def install(app=None, *, rid=None, mode="full"):
     repeated calls are harmless.
     """
     if app is None:
+        _install_foundations()
         _install_wgc_probe()
         return
 
     if mode not in _MODES:
         raise ValueError(f"unknown ok-script compatibility mode: {mode!r}")
+
+    # Idempotent safety net for callers that reach this facade only after
+    # OK(config) was constructed.
+    _install_foundations()
 
     # Preserve the established ordering: image privacy is installed before
     # tasks or MCP services can save anything; MCP is guarded before update and

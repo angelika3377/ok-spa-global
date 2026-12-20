@@ -16,6 +16,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QLocale, QTranslator
 
+from src.daily_plan import DAILY_STEPS
 from src.ui_text import uses_simplified_chinese as _uses_simplified_chinese
 from src.ui_text import uses_simplified_chinese_ui
 
@@ -76,6 +77,7 @@ _FIELD_ZH = {
     "Lock Session Gap": "锁定会话间隔",
     "Navigation Timeout (s)": "导航超时（秒）",
     "Step Timeout (s)": "每步超时（秒）",
+    "Loading Timeout (s)": "加载超时（秒）",
     "Press Cooldown": "按键冷却",
     "Key Hold": "按键持续时间",
     "Left": "左边界",
@@ -85,6 +87,8 @@ _FIELD_ZH = {
     "Read Only (No Claim)": "只读预览（不领取）",
     "Accept One Extra Column": "接受多一栏收益",
     "Claim Rewards": "领取奖励",
+    "Custom Codes": "补充兑换码",
+    "Fetch Online Codes": "联网获取兑换码",
     "Mode": "模式",
     "Skip Story": "跳过剧情",
 }
@@ -112,7 +116,6 @@ _OUTCOME_ZH = {
     "not_ready": "未就绪",
     "incomplete": "读数不完整",
     "blocked": "已阻止",
-    "blocked_unverified_pending": "已阻止（上次领取尚未核验）",
     "timeout": "导航超时",
     "unconfirmed": "回执未确认",
     "state_conflict": "页面状态矛盾",
@@ -122,7 +125,6 @@ _OUTCOME_ZH = {
     "confirmation_failed": "操作前确认失败",
     "reader_error": "画面读取失败",
     "not_foreground": "游戏不在前台",
-    "guard_failed": "守卫文件写入失败",
     "send_error": "输入调用异常",
     "stopped": "已停止",
     "return_unconfirmed": "未能确认返回主界面",
@@ -133,6 +135,17 @@ _CARD_STATUS_ZH = {
     "single_done": "单次推关完成",
     "pilot": "托管运行结束",
     "all_cleared": "全部通关",
+}
+
+_DAILY_STEP_ZH = {step.title_en: step.title_zh for step in DAILY_STEPS}
+_DAILY_STEP_STATE_ZH = {
+    **_DAILY_STATUS_ZH,
+    "stopped": "已停止",
+    "skipped": "已跳过",
+    "off": "未启用",
+    "pending": "待执行",
+    "running": "运行中",
+    "not_applicable": "不适用",
 }
 
 
@@ -212,6 +225,14 @@ _rule(
     r"(?P<field>.+?) must be true or false\.",
     lambda m: f"{_field_zh(m['field'])}必须是 true 或 false。",
 )
+_rule(
+    r"Custom Codes contains an unsupported entry \((?P<sample>[^)]*)\)\. "
+    r"Use 4–32 uppercase letters or digits per code\.",
+    _format(
+        "补充兑换码包含不支持的条目（{sample}）。"
+        "每个兑换码必须为 4–32 位大写字母或数字。"
+    ),
+)
 
 # Task result/notification sentences with runtime values.
 _rule(
@@ -270,13 +291,14 @@ _rule(
     lambda m: f"一键日常 · {_DAILY_STATUS_ZH.get(m['status'], m['status'])}",
 )
 _rule(
-    r"City Estate: (?P<outcome>[a-z_]+)\.",
-    lambda m: f"城市地产：{_OUTCOME_ZH.get(m['outcome'], m['outcome'])}。",
+    r"Step results: (?P<items>.+)\.",
+    lambda m: "步骤结果：" + "；".join(
+        _daily_step_result_zh(item) for item in m["items"].split("; ")
+    ) + "。",
 )
 _rule(
-    r"The claim guard is still pending; the next daily run will be blocked until the "
-    r"guard file is removed after a balance check\.",
-    _format("领取守卫仍在等待确认；在核对余额并移除守卫文件之前，下一次一键日常将被阻止运行。"),
+    r"City Estate: (?P<outcome>[a-z_]+)\.",
+    lambda m: f"城市地产：{_OUTCOME_ZH.get(m['outcome'], m['outcome'])}。",
 )
 _rule(
     r"City Estate · (?P<scope>.+)",
@@ -335,6 +357,11 @@ _rule(
     lambda m: f"确认{_PAGE_ZH.get(m['page'], m['page'])}页面超时；已停止。",
 )
 _rule(
+    r"No readable (?P<page>\S+) page for (?P<seconds>[0-9.]+)s while waiting for loading "
+    r"or a page transition\.",
+    lambda m: f"等待加载或页面切换时，连续 {m['seconds']} 秒未能识别{_PAGE_ZH.get(m['page'], m['page'])}页面。",
+)
+_rule(
     r"'当前可领取' was not a unique target inside its button region; no click was sent\.",
     _format("无法在「当前可领取」按钮区域内唯一定位该按钮；未发送点击。"),
 )
@@ -361,11 +388,6 @@ _rule(
 )
 _rule(r"Main screen return was not confirmed\.", _format("未能确认返回主界面。"))
 _rule(
-    r"Receipt verified, but the guard file could not be updated \((?P<error>[^)]+)\); "
-    r"delete (?P<path>.+) after checking\.",
-    _format("回执已核验，但无法更新守卫文件（{error}）；请在核对后删除 {path}。"),
-)
-_rule(
     r"Could not recheck the click on a fresh frame \((?P<reason>.+)\); no input was sent\.",
     _format("无法在新画面上重新核对点击（{reason}）；未发送输入。"),
 )
@@ -386,22 +408,17 @@ _rule(
     _format("游戏窗口不在前台；未发送输入。"),
 )
 _rule(
-    r"Could not store the claim guard \((?P<error>[^)]+)\); nothing was submitted\.",
-    _format("无法写入领取守卫（{error}）；未提交领取。"),
-)
-_rule(
-    r"The input call raised (?P<error>[^;]+); stopped without retrying\. An armed claim "
-    r"guard is left in place if a click may have been sent\.",
-    _format("输入调用抛出异常（{error}）；已停止，未重试。如果点击可能已经发送，领取守卫会保持启用。"),
+    r"The input call raised (?P<error>[^;]+); stopped without retrying\. Check the "
+    r"in-game balance before the next run\.",
+    _format("输入调用抛出异常（{error}）；已停止，未重试。下次运行前请检查游戏内余额。"),
 )
 _rule(
     r"The task was stopped before an action could be confirmed\.",
     _format("操作确认前任务已停止。"),
 )
 _rule(
-    r"Blocked: a previous City Estate income click has not been verified\. No input was sent\. "
-    r"Check the in-game balance, then delete (?P<path>.+) to unlock\.",
-    _format("已阻止：上次城市地产领取点击尚未核验，未发送输入。请检查游戏内余额，然后删除 {path} 解除封锁。"),
+    r"City Estate ended without a result; no claim was confirmed\.",
+    _format("城市地产未产生运行结果；未确认领取。"),
 )
 _rule(
     r"The captured client area is not 16:9; this calibrated estate reader stopped without input\.",
@@ -412,10 +429,17 @@ _rule(
     _format("无法完整读取画面（{reason}）；已停止，未发送输入。"),
 )
 _rule(
-    r"Stopped after (?P<error>[A-Za-z_][A-Za-z0-9_]*)\. No retry was made; check the guard "
-    r"file if a claim click may already have been sent\.",
-    _format("因 {error} 停止，未重试；如果领取点击可能已经发送，请检查守卫文件。"),
+    r"Stopped after (?P<error>[A-Za-z_][A-Za-z0-9_]*)\. No retry was made; check the "
+    r"in-game balance if a claim click may already have been sent\.",
+    _format("因 {error} 停止，未重试；如果领取点击可能已经发送，请检查游戏内余额。"),
 )
+
+
+def _daily_step_result_zh(item: str) -> str:
+    title, separator, state = item.rpartition("=")
+    if not separator:
+        return item
+    return f"{_DAILY_STEP_ZH.get(title, title)}={_DAILY_STEP_STATE_ZH.get(state, state)}"
 
 
 def _localize_line(line: str) -> str:
