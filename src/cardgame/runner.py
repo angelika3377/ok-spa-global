@@ -251,6 +251,21 @@ def _btn(lines, name):
     return None
 
 
+def _continue_prompt(text):
+    return "回合" not in text and ("点击空白处继续" in text or "点击任意处继续" in text)
+
+
+def _campaign_page(lines, text):
+    """Pages owned by the campaign, even when a loading frame sent us to the pilot."""
+    return (
+        any(word in text for word in ("竞秘成功", "竞秘失败", "领取奖励", "重新挑战", "红藤尽头", "结算"))
+        or _continue_prompt(text)
+        or _btn(lines, "挑战") is not None
+        or _btn(lines, "开始竞秘") is not None
+        or "关卡选择" in text
+    )
+
+
 def _contains_any(message, words):
     low = str(message).lower()
     return any(word.lower() in low for word in words)
@@ -827,7 +842,7 @@ class CardGameRunner:
             state["losses"] = 0
             self._campaign_click(*FIX["结算"], 5)
             return None
-        if ("点击空白处继续" in t or "点击任意处继续" in t) and "回合" not in t:
+        if _continue_prompt(t):
             self._campaign_click(*FIX["继续"], 3)
             return None
         if "领取奖励" in t:

@@ -1,8 +1,12 @@
 """A button held by the player delays the daily rewards instead of ending them."""
+import os
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+import cv2
 import numpy as np
 
 from src.daily_rewards import DailyRewardsRunner, RewardsError, TaskRewardsSession
@@ -76,6 +80,79 @@ class TestHeldControls(unittest.TestCase):
         session = _Session(busy=10 ** 6, code="not_foreground")
         self.runner(session)._free_capture()
         self.assertEqual(session.now, 0)
+
+
+class TestStepAfterHeldButton(unittest.TestCase):
+    def runner(self, session, step):
+        clock = patch("src.daily_rewards.time.monotonic", side_effect=lambda: session.now)
+        clock.start()
+        self.addCleanup(clock.stop)
+        runner = DailyRewardsRunner(session, reader=object(), poll=0.1, sections=("pass",))
+        runner._pass = lambda: step(runner)
+        runner._home = Mock(return_value=True)
+        return runner
+
+    def busy_first(self, session, before=lambda runner: None):
+        calls = []
+
+        def step(runner):
+            calls.append(session.now)
+            if len(calls) == 1:
+                session.busy = 5  # Pressed between reading the page and clicking.
+                before(runner)
+            runner._click(1, 2)
+            runner.report.sections["pass"] = "claimed"
+        return calls, step
+
+    def test_step_starts_again_after_release(self):
+        session = _Session(busy=0)
+        calls, step = self.busy_first(session)
+        report = self.runner(session, step).run()
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(session.clicks, [(1, 2)])
+        self.assertEqual(report.sections["pass"], "claimed")
+        self.assertEqual(report.outcome, "completed")
+
+    def test_unproven_claim_or_spent_vitality_is_not_repeated(self):
+        def claim(runner):
+            runner._active_claim = {"section": "pass"}
+
+        def trained(runner):
+            runner._training_entered = True
+        for before in (claim, trained):
+            with self.subTest(before=before.__name__):
+                session = _Session(busy=0)
+                calls, step = self.busy_first(session, before)
+                report = self.runner(session, step).run()
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(report.sections["pass"], "failed")
+
+    def test_button_held_for_a_minute_ends_the_step(self):
+        session = _Session(busy=10 ** 6)
+        calls = []
+        report = self.runner(session, lambda r: (calls.append(1), r._click(1, 2))).run()
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(report.sections["pass"], "failed")
+        self.assertEqual(session.clicks, [])
+        self.assertGreaterEqual(session.now, 60)
+
+
+class TestSavedFrame(unittest.TestCase):
+    def test_diagnostic_screen_is_saved_without_the_uid(self):
+        task = SimpleNamespace(next_frame=lambda: np.full((1080, 1920, 3), 200, np.uint8),
+                               log_info=self.fail)
+        with tempfile.TemporaryDirectory() as folder:
+            before = os.getcwd()
+            os.chdir(folder)
+            try:
+                TaskRewardsSession(task).save_frame("stopped")
+                saved = list(Path("logs/gauntlet").glob("*-stopped.png"))
+                self.assertEqual(len(saved), 1)
+                image = cv2.imread(str(saved[0]))
+            finally:
+                os.chdir(before)
+        self.assertEqual(image[1060:, :240].max(), 0)
+        self.assertEqual(image[500, 960].min(), 200)
 
 
 class _PausedTask:

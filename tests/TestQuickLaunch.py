@@ -170,6 +170,29 @@ class TestQuickLaunch(unittest.TestCase):
                          (1498, 888, 1740, 948))
         self.assertEqual(button.center, (1619, 918))
 
+    def test_english_global_launcher_is_recognized(self):
+        root = os.path.join(self.temp.name, 'SilverPalaceLauncherGlobal')
+        version = os.path.join(root, '1.2.8.2345')
+        os.makedirs(version)
+        ui_exe = os.path.join(version, 'SilverPalaceLauncherGlobal.exe')
+        with open(ui_exe, 'wb') as f:
+            f.write(b'MZ')
+        self.assertEqual(os.path.normcase(ql.normalize_launcher_exe(root)), os.path.normcase(ui_exe))
+
+        expected = {
+            'Start Game': 'start', 'Game is running': 'running', 'Update Game': 'update_action',
+            'Update Now': 'update_action', 'Resume Download': 'update_action', 'Downloading': 'updating',
+            'Paused': 'updating', 'Verifying': 'updating', 'Failed to update game!': 'failed',
+            'Download Game': 'unknown', 'Pre-download': 'unknown', 'Log In': 'unknown',
+        }
+        parent = _FakeElement(class_name='GameStatusButton', rect=(1498, 888, 1740, 948))
+        for label, kind in expected.items():
+            with self.subTest(label=label):
+                element = _FakeElement(label, 'qctrl_components::QctrlLabel')
+                button = ql._find_status_button(
+                    _FakeUia([element], {id(element): parent}), _FakeUiaModule, _FakeRoot([element]))
+                self.assertEqual(ql._classify_launcher_status(button.text), kind)
+
     def test_find_status_button_reports_running_state(self):
         parent = _FakeElement(class_name='GameStatusButton', rect=(1498, 888, 1740, 948))
         running = _FakeElement('游戏运行中', 'qctrl_components::QctrlLabel')

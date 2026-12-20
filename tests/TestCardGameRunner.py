@@ -613,6 +613,49 @@ class CharacterSwitchTests(RunnerTestBase):
 
 
 class PilotInvariantTests(RunnerTestBase):
+    def test_campaign_rechecks_summary_and_lobby_after_loading_frames(self):
+        # The first OCR read after each transition is an animation. The next
+        # page must reach the campaign even if the pilot got there first.
+        pages = [
+            [L("竞秘成功"), L("竞秘者沙龙12/12"), L("点击空白处继续", *FIX["继续"])],
+            [L("挑 战", *FIX["挑战"])],
+            [L("关卡选择"), L("新难度解锁"), L("开始竞秘", *FIX["开始竞秘"])],
+        ]
+        reads = [0] * len(pages)
+
+        def read(_frame):
+            index = len(self.s.clicks)
+            if index == len(pages):
+                raise TaskDisabledException()
+            reads[index] += 1
+            return [L("加载中")] if reads[index] <= 3 else pages[index]
+
+        self.s.ocr_handler = read
+        with self.assertRaises(TaskDisabledException):
+            self.new_runner().run()
+        self.assertEqual([(x, y) for x, y, _ in self.s.clicks],
+                         [FIX["继续"], FIX["挑战"], FIX["开始竞秘"]])
+        self.assertLess(self.s.clock, 5)
+        self.assertNotIn("无法确认界面", self.s.texts())
+
+    def test_action_wait_recognizes_campaign_without_replaying_the_hand(self):
+        r = self.new_runner()
+        r.st["plays"] = 2
+        for label in ("竞秘成功", "点击任意处继续", "挑战", "开始竞秘"):
+            with self.subTest(label=label):
+                self.s.ocr_handler = mock.Mock(side_effect=[[], [L(label)], AssertionError("missed page")])
+                r._settle_action("play")
+                self.assertEqual(r._pilot_run(), "idle")
+                self.assertEqual(self.s.ocr_handler.call_count, 2)
+                self.assertEqual(self.s.clicks, [])
+
+    def test_pilot_ignores_ambiguous_challenge_or_continue_text(self):
+        r = self.new_runner([L("挑战记录"), L("回合2/6"), L("点击空白处继续")],
+                            mode="pilot", pilot_idle_timeout=0.5)
+        self.assertEqual(r.run(), "idle")
+        self.assertGreaterEqual(self.s.clock, 0.5)
+        self.assertEqual(self.s.clicks, [])
+
     def _hand_runner(self, mode="single"):
         self.s.set_page([L("回合1/5", 900, 150)])
         return self.new_runner(mode=mode)
@@ -1114,6 +1157,29 @@ class EnglishTableTests(RunnerTestBase):
         r = self.new_runner([line for line in level if line["t"] != "Level Selection"])
         self.assertEqual(r._campaign_body({"losses": 0, "errors": 0, "last": None, "tried": False}), "pilot")
         self.assertEqual(self.s.clicks, [])
+
+    def test_english_campaign_goes_on_after_loading_frames(self):
+        pages = [
+            [L("Success", 960, 203), L("Items obtained", 960, 407), L("Press anywhere to continue", 960, 1000)],
+            [L("Success", 960, 203), L("Exit", 706, 990), L("Try Again", 1213, 990)],
+            self.lobby(),
+            [L("Level Selection", 178, 80), L("Difficulty II", 958, 181), L("New Difficulty Unlocked", 958, 226),
+             L("Begin", 1666, 990)],
+        ]
+        reads = [0] * len(pages)
+
+        def read(_frame):
+            index = len(self.s.clicks)
+            if index == len(pages):
+                raise TaskDisabledException()
+            reads[index] += 1
+            return [L("Loading")] if reads[index] <= 3 else [dict(line) for line in pages[index]]
+
+        self.s.ocr_handler = read
+        with self.assertRaises(TaskDisabledException):
+            self.new_runner().run()
+        self.assertEqual([(x, y) for x, y, _ in self.s.clicks],
+                         [(960, 300), (706, 990), FIX["挑战"], FIX["开始竞秘"]])
 
     def test_exit_is_clicked_at_the_end_never_try_again(self):
         end = [L("Match Result", 960, 200), L("Exit", 700, 980), L("Try Again", 1200, 980)]

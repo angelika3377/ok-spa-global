@@ -31,10 +31,25 @@ logger = Logger.get_logger(__name__)
 SHIPPING_EXE_NAME = 'SilverPalaceClient-Win64-Shipping.exe'
 LAUNCHER_EXE_NAME = 'Launcher.exe'
 LAUNCHER_UI_EXE_NAME = 'SilverPalaceLauncherCN.exe'
+LAUNCHER_UI_EXE_NAMES = (LAUNCHER_UI_EXE_NAME, 'SilverPalaceLauncherGlobal.exe')
+_LAUNCHER_UI_NAMES = frozenset(name.casefold() for name in LAUNCHER_UI_EXE_NAMES)
 GAME_WINDOW_CLASS = 'UnrealWindow'
-LAUNCHER_WINDOW_TITLE = '白银之城'
+LAUNCHER_WINDOW_TITLES = ('白银之城', '白银之城Global', 'Silver Palace')
 START_BUTTON_TEXT = '开始游戏'
 RUNNING_BUTTON_TEXT = '游戏运行中'
+# The launcher's own English labels (its built-in translation table), read as
+# the Chinese labels below.  Other labels stay unknown and are never clicked.
+_ENGLISH_STATUS = {
+    'start game': START_BUTTON_TEXT, 'game is running': RUNNING_BUTTON_TEXT,
+    'game is running right now!': RUNNING_BUTTON_TEXT, 'starting': '启动中',
+    'update': '更新', 'update game': '更新游戏', 'update now': '立即更新',
+    'resume download': '继续下载', 'continue': '继续', 'retry': '重试',
+    'pause': '暂停', 'paused': '已暂停', 'downloading': '下载中', 'decompressing': '解压中',
+    'installing': '安装中', 'verifying': '校验中', 'verifying device...': '校验中',
+    'fetching resources...': '资源获取中', 'waiting': '等待中', 'error': '错误',
+    'failed to update game!': '更新失败', 'failed to download game!': '下载失败',
+    'failed to decompress game!': '解压失败', 'insufficient storage': '磁盘空间不足',
+}
 
 # The official launcher can change its main button to an update prompt.  These
 # labels are normalized (all whitespace removed) before classification.
@@ -544,7 +559,7 @@ def _default_install_roots() -> list[str]:
         base = os.environ.get(env_name)
         if not base:
             continue
-        for name in ('SilverPalaceLauncherCN', 'SilverPalace', 'Silver Palace'):
+        for name in ('SilverPalaceLauncherCN', 'SilverPalaceLauncherGlobal', 'SilverPalace', 'Silver Palace'):
             roots.append(os.path.join(base, name))
     return roots
 
@@ -562,9 +577,10 @@ def _launcher_in_install_root(root: str) -> str | None:
             for entry in entries:
                 if not entry.is_dir():
                     continue
-                candidate = os.path.join(entry.path, LAUNCHER_UI_EXE_NAME)
-                if os.path.isfile(candidate):
-                    return candidate
+                for name in LAUNCHER_UI_EXE_NAMES:
+                    candidate = os.path.join(entry.path, name)
+                    if os.path.isfile(candidate):
+                        return candidate
     except OSError:
         pass
     return None
@@ -582,7 +598,7 @@ def normalize_launcher_exe(raw: str | os.PathLike | None) -> str | None:
         basename = os.path.basename(path).casefold()
         if basename == LAUNCHER_EXE_NAME.casefold():
             return path
-        if basename == LAUNCHER_UI_EXE_NAME.casefold():
+        if basename in _LAUNCHER_UI_NAMES:
             parent = os.path.dirname(path)
             for candidate in (os.path.join(os.path.dirname(parent), LAUNCHER_EXE_NAME),
                               os.path.join(parent, LAUNCHER_EXE_NAME)):
@@ -615,7 +631,7 @@ def _launcher_process_ids() -> set[int]:
                 info = process.info
                 name = (info.get('name') or '').casefold()
                 exe = info.get('exe') or ''
-                if name == LAUNCHER_UI_EXE_NAME.casefold():
+                if name in _LAUNCHER_UI_NAMES:
                     pids.add(info['pid'])
                 elif name == LAUNCHER_EXE_NAME.casefold() and 'silverpalace' in exe.casefold():
                     pids.add(info['pid'])
@@ -637,7 +653,7 @@ def running_launcher_exe() -> str | None:
             info = process.info
             name = (info.get('name') or '').casefold()
             exe = info.get('exe') or ''
-            if name == LAUNCHER_UI_EXE_NAME.casefold():
+            if name in _LAUNCHER_UI_NAMES:
                 return os.path.abspath(exe) if exe and os.path.isfile(exe) else ''
             if name == LAUNCHER_EXE_NAME.casefold() and 'silverpalace' in exe.casefold():
                 if exe and os.path.isfile(exe):
@@ -738,7 +754,7 @@ def find_launcher_window() -> int:
             area = width * height
             visible = 1 if win32gui.IsWindowVisible(hwnd) else 0
             candidates.append((
-                0 if title == LAUNCHER_WINDOW_TITLE else 1,
+                0 if title in LAUNCHER_WINDOW_TITLES else 1,
                 -visible,
                 -area,
                 hwnd,
@@ -786,6 +802,12 @@ def _get_uia():
     return value
 
 
+def _status_label(text: str | None) -> str:
+    """Return the button label, with a known English label as its Chinese one."""
+    text = (text or '').strip()
+    return _ENGLISH_STATUS.get(' '.join(text.split()).casefold(), text)
+
+
 def _find_status_button(uia, UIA, root) -> LauncherButton | None:
     """Find the text/rect of the launcher's status button (开始游戏/游戏运行中/...)."""
     walker = uia.ControlViewWalker
@@ -794,7 +816,7 @@ def _find_status_button(uia, UIA, root) -> LauncherButton | None:
     found: list[LauncherButton] = []
     for index in range(count):
         element = elements.GetElement(index)
-        text = (element.CurrentName or '').strip()
+        text = _status_label(element.CurrentName)
         if not text:
             continue
         parent = walker.GetParentElement(element)
@@ -815,7 +837,7 @@ def _find_status_button(uia, UIA, root) -> LauncherButton | None:
         element = elements.GetElement(index)
         if element.CurrentClassName != 'GameStatusButton':
             continue
-        text = (element.CurrentName or '').strip()
+        text = _status_label(element.CurrentName)
         if not text:
             continue
         rect = element.CurrentBoundingRectangle
