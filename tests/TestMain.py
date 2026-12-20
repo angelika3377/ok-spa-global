@@ -58,6 +58,11 @@ class TestOkSpaTasks(TaskTestCase):
         super().setUpClass()
         from ok import og
         from ok.test import ok
+        # OCR starts on a background thread.  Image tests running beside it twice
+        # ended the whole process on the CI machine, so let it finish first.
+        ocr_thread = getattr(og.executor, "_ocr_init_thread", None)
+        if ocr_thread is not None:
+            ocr_thread.join(timeout=120)
         cls.auto_task = AutoResolveTask(og.executor, None)
         cls.auto_task.feature_set = ok.feature_set
         cls.auto_task.after_init(executor=ok.task_executor, scene=ok.task_executor.scene)
