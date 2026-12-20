@@ -96,6 +96,16 @@ def _raw_release(interaction, kind, name):
         controller, parsed = key_controller(name)
         controller.release(parsed)
         return True
+    from src.input_guard import is_child_session_interaction
+    if is_child_session_interaction(interaction):
+        # The ChildSession agent presses keys/buttons inside the child session.
+        # Its mouse_up/key_up calls only send the release (no foreground gate,
+        # no pointer move), so they also work while the host window is unfocused.
+        if kind == "mouse":
+            interaction.mouse_up(key=name)
+        else:
+            interaction.send_key_up(name)
+        return True
     return _raw_pydirect_release(interaction, kind, name)
 
 

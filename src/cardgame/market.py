@@ -17,6 +17,12 @@ WEIGHTS = {
     '安可': 7, '亲与爱': 9, '顺与从': 8, '跳跃': 7, '偶数至上': 6, '奇数至上': 6, '储君之冠': 8,
     '特权': 9, '首秀': 7, '默契之冠': 8, '血亲之冠': 7, '偶合之冠': 7, '金月之冠': 7, '霜雪之冠': 7, '长风之冠': 7, '血蔷之冠': 7,
 }
+# Bought on the English client only; the Chinese strategy stays as upstream tuned it.
+ENGLISH_WEIGHTS = {
+    **WEIGHTS,
+    '孤行之冠': 12, '奇巧之冠': 10, '镜中之冠': 9, '弃子之冠': 9, '高等教育': 9, '挑剔': 9,
+    '流淌之冠': 8, '同乐之冠': 8, '众者之冠': 8, '三位之冠': 7, '承继之冠': 7, '互斥集': 7,
+}
 LAGER = {
     '孤独拉格': ('散证', 10, 2), '完美拉格': ('族中秘闻', 40, 5), '四彩拉格': ('四家族', 40, 4),
     '琥珀拉格': ('成对', 15, 2), '双料拉格': ('双发', 20, 2), '同心拉格': ('同族', 15, 3),
@@ -39,7 +45,7 @@ def offers(st, ls):
                 desc = '提升' + LAGER[n][0]  # The effect text was checked already.
             else:
                 desc = {'fear': '恐惧:', 'cunning': '狡猾:', 'delight': '愉悦:', 'joy': '愉悦:', 'fated': '宿命:'}.get(edition, '')
-            row = _rated(st, n, desc, x, y, held, slots, rnd)
+            row = _rated(st, n, desc, x, y, held, slots, rnd, ENGLISH_WEIGHTS)
             if row:
                 rows.append(row)
             continue
@@ -56,7 +62,7 @@ def offers(st, ls):
     return sorted(rows, key=lambda item: -item[0])
 
 
-def _rated(st, n, desc, x, y, held, slots, rnd):
+def _rated(st, n, desc, x, y, held, slots, rnd, weights=WEIGHTS):
     """Return the shop row of a recognised card, or ``None`` if it is not wanted."""
     if n in LAGER:
         hand, blue, red = LAGER[n]
@@ -77,10 +83,12 @@ def _rated(st, n, desc, x, y, held, slots, rnd):
         if hand == '连环' and held & {'跳跃', '顺与从'}:
             w += 5
         rec = None
-    elif n in WEIGHTS and n not in held and slots > 0 and not (st.get('no_face') and n in ('加冕', '上流阶层', '首秀', '安可')):  # these need J/Q/K in the deck
+    elif n in weights and n not in held and slots > 0 and not (st.get('no_face') and n in ('加冕', '上流阶层', '首秀', '安可')):  # these need J/Q/K in the deck
         if n == '二进之冠' and '辐射' in held:
             return None
-        w = WEIGHTS[n]
+        if n in ('孤行之冠', '弃子之冠') and '辐射' in held:
+            return None  # Every card scores already.
+        w = weights[n]
         rec = dict(id={'穷途之冠': 'qiongtu', '同盟': 'alliance', '辐射': 'radiate', '苦修': 'kuxiu'}.get(n, 'named'), name=n)
         if re.search('恐惧[：:]', desc):
             rec['blue'] = 50
@@ -91,6 +99,12 @@ def _rated(st, n, desc, x, y, held, slots, rnd):
         if re.search('[愉怵]悦[：:]', desc):
             rec['joy'] = 1.5
             w += 6
+        if n == '孤行之冠':
+            rec['red'] = rec.get('red', 0) + 5  # It starts with this much.
+        if n in ('流淌之冠', '承继之冠') and held & {'跳跃', '顺与从'}:
+            w += 4
+        if n == '同乐之冠' and held & {'同盟', '亲与爱', '血亲之冠'}:
+            w += 4
         if '加冕' in held and n == '安可':
             w += 9
         if n == '苦修' and rnd > 8:

@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QFormLayout, QWidget
+from PySide6.QtWidgets import QFormLayout, QHBoxLayout, QLabel, QWidget
 
 from ok.ui.qt.kit import ComboBox, Label, NumberBox
 from src import training_options
+from src.hover_help import HelpCue, merge_help
 from src.task_ui_i18n import display_text
 from src.ui_text import tr as _tr
 
@@ -14,6 +15,33 @@ _MODE_OPTIONS = (
     (training_options.TRAINING_MODE_UNTIL_EMPTY, "刷到体力不足", "Until stamina runs out"),
     (training_options.TRAINING_MODE_FIXED, "固定轮数", "Fixed number of runs"),
 )
+
+_FIELD_HELP = {
+    "trainingDungeonCategory": (
+        "要挑战的历练副本分类。",
+        "Training dungeon category.",
+    ),
+    "trainingDungeon": (
+        "当前分类中要挑战的具体副本。",
+        "Dungeon to clear in the selected category.",
+    ),
+    "trainingMode": (
+        "历练的结束方式：刷到体力不足，或完成固定轮数。",
+        "How training ends: until stamina runs out or after a fixed number of runs.",
+    ),
+    "trainingRuns": (
+        "固定轮数模式下要完成的历练轮数。",
+        "Number of runs to complete in Fixed number of runs mode.",
+    ),
+    "trainingMultiplier": (
+        "领取历练奖励时的倍率：自动、单倍或双倍。",
+        "Reward claim multiplier: Auto, 1×, or 2×.",
+    ),
+    "trainingTimeout": (
+        "单场战斗的超时时间（秒）。",
+        "Timeout for one battle, in seconds.",
+    ),
+}
 
 
 def _sync_enabled(widget, enabled: bool) -> None:
@@ -44,6 +72,7 @@ class DailyTrainingOptions(QWidget):
         self._config = config if config is not None else {}
         self._loading = False
         self._editing = False
+        self._lock_reason = ""
         self._build_ui()
         self.reload()
 
@@ -53,6 +82,13 @@ class DailyTrainingOptions(QWidget):
         form.setHorizontalSpacing(12)
         form.setVerticalSpacing(8)
         self.form = form
+        self._note_text = _tr(
+            "实际运行将按所选副本、模式和倍率消耗体力并领取奖励；只读预览不执行历练。",
+            "A real run uses stamina and claims rewards for the selected dungeon, "
+            "mode and multiplier; Read-only preview skips training.",
+        )
+        self._help_tips: list[tuple[HelpCue, str]] = []
+        self._row_titles: dict[QWidget, QWidget] = {}
 
         self.category_combo = ComboBox(parent=self)
         self.category_combo.setObjectName("trainingDungeonCategory")
@@ -60,13 +96,13 @@ class DailyTrainingOptions(QWidget):
         for value in training_options.TRAINING_DUNGEON_CATEGORIES:
             self.category_combo.addItem(display_text(value), value)
         self.category_combo.currentIndexChanged.connect(self._on_category_changed)
-        form.addRow(_tr("副本分类", "Category"), self.category_combo)
+        self._add_help_row(form, _tr("副本分类", "Category"), self.category_combo)
 
         self.dungeon_combo = ComboBox(parent=self)
         self.dungeon_combo.setObjectName("trainingDungeon")
         self.dungeon_combo.setAccessibleName(_tr("具体副本", "Training dungeon"))
         self.dungeon_combo.currentIndexChanged.connect(self._on_dungeon_changed)
-        form.addRow(_tr("具体副本", "Dungeon"), self.dungeon_combo)
+        self._add_help_row(form, _tr("具体副本", "Dungeon"), self.dungeon_combo)
 
         self.mode_combo = ComboBox(parent=self)
         self.mode_combo.setObjectName("trainingMode")
@@ -74,7 +110,7 @@ class DailyTrainingOptions(QWidget):
         for value, zh, en in _MODE_OPTIONS:
             self.mode_combo.addItem(_tr(zh, en), value)
         self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
-        form.addRow(_tr("历练模式", "Mode"), self.mode_combo)
+        self._add_help_row(form, _tr("历练模式", "Mode"), self.mode_combo)
 
         self.runs_input = NumberBox(
             training_options.TRAINING_RUNS_DEFAULT,
@@ -85,7 +121,7 @@ class DailyTrainingOptions(QWidget):
         self.runs_input.setObjectName("trainingRuns")
         self.runs_input.setAccessibleName(_tr("目标完成轮数", "Runs to complete"))
         self.runs_input.valueChanged.connect(self._on_runs_changed)
-        form.addRow(_tr("目标轮数", "Runs"), self.runs_input)
+        self._add_help_row(form, _tr("目标轮数", "Runs"), self.runs_input)
 
         self.multiplier_combo = ComboBox(parent=self)
         self.multiplier_combo.setObjectName("trainingMultiplier")
@@ -99,7 +135,7 @@ class DailyTrainingOptions(QWidget):
             zh, en = multiplier_labels[value]
             self.multiplier_combo.addItem(_tr(zh, en), value)
         self.multiplier_combo.currentIndexChanged.connect(self._on_multiplier_changed)
-        form.addRow(_tr("领奖倍率", "Rewards"), self.multiplier_combo)
+        self._add_help_row(form, _tr("领奖倍率", "Rewards"), self.multiplier_combo)
 
         self.timeout_input = NumberBox(
             int(training_options.TRAINING_COMBAT_TIMEOUT_DEFAULT),
@@ -110,14 +146,43 @@ class DailyTrainingOptions(QWidget):
         self.timeout_input.setObjectName("trainingTimeout")
         self.timeout_input.setAccessibleName(_tr("单场战斗超时（秒）", "Combat timeout in seconds"))
         self.timeout_input.valueChanged.connect(self._on_timeout_changed)
-        form.addRow(_tr("战斗超时（秒）", "Combat timeout (s)"), self.timeout_input)
+        self._add_help_row(form, _tr("战斗超时（秒）", "Combat timeout (s)"), self.timeout_input)
 
         self.note = Label(
-            _tr("实际运行将按所选副本、模式和倍率消耗体力并领取奖励；只读预览不执行历练。",
-                "A real run uses stamina and claims rewards for the selected dungeon, mode and multiplier; Read-only preview skips training."),
+            self._note_text,
             "secondary", self, word_wrap=True,
         )
         form.addRow("", self.note)
+        self.note.hide()
+
+    def _add_help_row(self, form: QFormLayout, title: str, widget: QWidget) -> None:
+        """Put a question-mark icon beside a field label; only it opens help."""
+        title_row = QWidget(self)
+        title_row.setObjectName((widget.objectName() or "trainingField") + "TitleRow")
+        title_line = QHBoxLayout(title_row)
+        title_line.setContentsMargins(0, 0, 0, 0)
+        title_line.setSpacing(5)
+        label = QLabel(title, title_row)
+        label.setBuddy(widget)
+        cue = HelpCue(title_row)
+        cue.setObjectName((widget.objectName() or "trainingField") + "Help")
+        field_zh, field_en = _FIELD_HELP[widget.objectName()]
+        tip = _tr(field_zh, field_en)
+        cue.setToolTip(tip)
+        cue.setAccessibleName(tip)
+        cue.bind(title_row, label, widget)
+        title_line.addWidget(label)
+        title_line.addWidget(cue)
+        title_line.addStretch(1)
+        form.addRow(title_row, widget)
+        self._row_titles[widget] = title_row
+        self._help_tips.append((cue, tip))
+
+    def _sync_help_tips(self) -> None:
+        for cue, field_tip in self._help_tips:
+            tip = merge_help(field_tip, self._lock_reason)
+            cue.setToolTip(tip)
+            cue.setAccessibleName(tip)
 
     def set_config(self, config) -> None:
         self._config = config if config is not None else {}
@@ -125,11 +190,11 @@ class DailyTrainingOptions(QWidget):
 
     def set_editing_enabled(self, enabled: bool, reason: str = "") -> None:
         enabled = bool(enabled)
-        tooltip = "" if enabled else reason
-        if self._editing == enabled and self.toolTip() == tooltip:
+        lock_reason = "" if enabled else str(reason or "")
+        if self._editing == enabled and self._lock_reason == lock_reason:
             return
         self._editing = enabled
-        self.setToolTip(tooltip)
+        self._lock_reason = lock_reason
         self.reload()
 
     def reload(self) -> None:
@@ -192,17 +257,12 @@ class DailyTrainingOptions(QWidget):
             _sync_enabled(self.mode_combo, self._editing)
             fixed = mode == training_options.TRAINING_MODE_FIXED
             _sync_visible(self.runs_input, fixed)
-            runs_label = self.form.labelForField(self.runs_input)
-            if runs_label is not None:
-                _sync_visible(runs_label, fixed)
+            _sync_visible(self._row_titles[self.runs_input], fixed)
             _sync_enabled(self.runs_input, self._editing and fixed)
             _sync_enabled(self.multiplier_combo, self._editing)
             _sync_enabled(self.timeout_input, self._editing)
-            self.note.setText(_tr(
-                "实际运行将按所选副本、模式和倍率消耗体力并领取奖励；只读预览不执行历练。",
-                "A real run uses stamina and claims rewards for the selected dungeon, "
-                "mode and multiplier; Read-only preview skips training.",
-            ))
+            self.note.setText(self._note_text)
+            self._sync_help_tips()
         finally:
             self._loading = False
 

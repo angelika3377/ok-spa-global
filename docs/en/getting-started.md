@@ -33,7 +33,7 @@ When a task is paused or stopped, it immediately releases any keyboard keys or m
 
 ## Keeping runs stable
 
-- **Keep the game window displayed normally and in the foreground.** Tasks use real foreground mouse and keyboard input by default. Switching away pauses them and returning resumes them, but minimizing or fully covering the game may still stop frame updates so the task cannot recover.
+- **Keep the game window displayed normally and in the foreground.** Tasks use real foreground mouse and keyboard input by default. Switching away pauses them and returning resumes them, but minimizing or fully covering the game may still stop frame updates so the task cannot recover. If you want to keep using the PC while tasks run, choose the **ChildSession** child-session mode in the run bar's connection settings; see "Background operation in a child session" in [Settings and Configuration](configuration.md).
 - **Do not use the mouse or keyboard at the same time.** The task sends input while it runs, so manual input will interfere with it. Run only one one-time task at a time.
 - **Use a normal Windows desktop session.** Running the app or game in a low-privilege process, sandbox, or session without an interactive desktop can prevent screen capture or input.
 - **Start with low-risk features.** Use read-only preview or settings that do not claim rewards first. Once you have confirmed the readings are correct, decide whether to enable claims, travel-pass spending, or other actions.

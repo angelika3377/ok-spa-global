@@ -6,6 +6,7 @@ from ok import Logger
 from ok.feature.Box import Box
 from src.combat_input import combat_input
 from src.diagnostic_log import record_diagnostic
+from src.input_guard import is_child_session_interaction
 from src.story_vision import (
     DIALOGUE_STATUS_TEXTS,
     STORY_CANVAS_HEIGHT,
@@ -261,9 +262,23 @@ class AutoSkipStoryTask(ForegroundGuard, GameTriggerTask):
         self.log_info(message, notify=notify)
         return True
 
+    def _wakes_host_cursor(self):
+        """Whether a click needs the host's real cursor woken up first.
+
+        Only ok-script's host foreground backends (Pynput/PyDirect) do.  The
+        PostMessage backend posts messages, and the ChildSession backend moves
+        the cursor inside the child session through the agent; waking the host
+        pointer for either would move the user's own mouse without reaching
+        the game.
+        """
+        if self._uses_background_input():
+            return False
+        interaction = getattr(getattr(self, "executor", None), "interaction", None)
+        return not is_child_session_interaction(interaction)
+
     def _wake_cursor(self, box):
         """Wake an auto-hidden foreground game cursor and return its prior position."""
-        if self._uses_background_input():
+        if not self._wakes_host_cursor():
             return None
         try:
             import win32api
@@ -295,7 +310,7 @@ class AutoSkipStoryTask(ForegroundGuard, GameTriggerTask):
             return None
 
     def _restore_cursor(self, position):
-        if position is None or self._uses_background_input():
+        if position is None or not self._wakes_host_cursor():
             return
         try:
             import win32api

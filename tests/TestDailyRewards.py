@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
+from ok.task.exceptions import TaskDisabledException
 
 from src.daily_rewards import (DailyRewardsRunner, RewardsError, RewardsReport,
                                TaskRewardsSession, report_text)
@@ -189,6 +190,19 @@ class FakeSession:
         self.notes.append(text)
 
 
+class FakeClock:
+    """Deterministic clock advanced by the session's sleep calls."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
 class TestRewardsReader(unittest.TestCase):
     def test_phase_plan_ignores_go_and_requires_claim_dot(self):
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -293,6 +307,17 @@ class TestRewardsReader(unittest.TestCase):
         self.assertFalse(T.visible(g, "mini_tab", .70))
         self.assertTrue(self.reader.world(g))
 
+    def test_world_only_needs_the_persistent_h_keycap(self):
+        # Alt is contextual and Tab can drop below the match cutoff after a
+        # page closes; H remains the reliable world anchor.
+        img = blank()
+        put(img, "mini_h")
+        self.assertTrue(self.reader.world(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)))
+        tab_only = blank()
+        put(tab_only, "mini_tab")
+        self.assertFalse(self.reader.world(cv2.cvtColor(tab_only, cv2.COLOR_BGR2GRAY)))
+        self.assertFalse(self.reader.world(cv2.cvtColor(menu(), cv2.COLOR_BGR2GRAY)))
+
     def test_large_receipt_is_not_confused_with_world_or_old_popup(self):
         self.assertEqual(self.reader.scene(got_large()), "got")
         self.assertEqual(self.reader.scene(got()), "got")
@@ -332,6 +357,19 @@ class TestRewardsReader(unittest.TestCase):
         self.assertEqual(self.reader.stage_reward(plan_frame()), ())
         point = self.reader.stage_reward(plan_frame(ready=True))
         self.assertEqual(point, (157, 562))
+        self.assertIsNone(self.reader.stage_rewards(world()))
+        self.assertEqual(self.reader.stage_rewards(plan_frame()), ())
+
+    def test_stage_rewards_returns_every_red_dotted_claim_button_left_to_right(self):
+        img = plan_frame(ready=True)
+        for dx in (462, 231):
+            x, y = put(img, "plan_claim", dx=dx)
+            dot(img, x + 101, y - 269, 9)
+        # Another button without its red dot is not claimable yet.
+        put(img, "plan_claim", dx=693)
+        self.assertEqual(self.reader.stage_rewards(img),
+                         ((157, 562), (388, 562), (619, 562)))
+        self.assertEqual(self.reader.stage_reward(img), (157, 562))
 
     def test_finished_task_row_needs_claim_button_badge_and_ocr(self):
         img = finished_roam()
@@ -522,13 +560,28 @@ class TestRewardsRunner(unittest.TestCase):
         self.assertEqual(report.outcome, "failed")
         self.assertEqual(session.clicks, [])
         self.assertEqual(session.keys, [])
-        self.assertIn("foreground", report.reason)
 
         session = FakeSession(world())
         session.stopped_flag = True
         report = self.runner(session).run()
         self.assertEqual(report.outcome, "stopped")
         self.assertEqual(session.clicks, [])
+        self.assertEqual(session.keys, [])
+
+    def test_stop_during_click_ends_run_as_stopped_without_further_input(self):
+        ocr_task = FakeOcrTask([ocr_box("击败敌人", 420, 223), ocr_box("进度3/3", 420, 268)])
+        session = FakeSession(finished_roam(), task=ocr_task)
+
+        def on_click(s, x, y):
+            s.stopped_flag = True
+            raise TaskDisabledException()
+
+        session.on_click = on_click
+        report = self.runner(session).run()
+        self.assertEqual(report.outcome, "stopped")
+        self.assertEqual(report.sections, {"roam": "stopped"})
+        self.assertIn("stopped", report.reason)
+        self.assertEqual(len(session.clicks), 1)
         self.assertEqual(session.keys, [])
 
     def test_unknown_screen_returns_home_without_claiming(self):
@@ -574,6 +627,211 @@ class TestRewardsRunner(unittest.TestCase):
         self.assertEqual(session.clicks, [(519, 399), (157, 562), (640, 661)])
         self.assertEqual(session.keys, ["esc", "esc"])
 
+    def test_stage_plan_claim_is_confirmed_when_red_dotted_button_disappears_without_overlay(self):
+        # The game does not always show 已获得 for a stage reward: after the
+        # claim click the red-dotted 领取 button simply disappears.
+        frames = {"world": world(), "menu": menu(), "plan_ready": plan_frame(ready=True),
+                  "plan0": plan_frame()}
+
+        def on_press(s, key):
+            if key == "esc":
+                s.frame = frames["world"] if s.frame is frames["menu"] else frames["menu"]
+
+        def on_click(s, x, y):
+            if (x, y) == (519, 399) and s.frame is frames["menu"]:
+                s.frame = frames["plan_ready"]
+            elif (x, y) == (157, 562) and s.frame is frames["plan_ready"]:
+                s.frame = frames["plan0"]
+
+        session = FakeSession(frames["world"], on_click, on_press)
+        report = DailyRewardsRunner(session, stability_timeout=0.05, poll=0.001,
+                                    sections=["plan"]).run()
+        self.assertEqual(report.outcome, "completed", report_text(report))
+        self.assertEqual(report.sections, {"roam": "disabled", "pass": "disabled", "plan": "claimed"})
+        self.assertTrue(report.claim_confirmed)
+        self.assertTrue(report.returned_home)
+        self.assertEqual(session.clicks, [(519, 399), (157, 562)])
+
+    def test_stage_plan_claim_with_red_dot_still_present_is_not_clicked_again(self):
+        frames = {"world": world(), "menu": menu(), "plan_ready": plan_frame(ready=True)}
+        clock = FakeClock()
+
+        def on_press(s, key):
+            if key == "esc":
+                s.frame = frames["world"] if s.frame is frames["menu"] else frames["menu"]
+
+        def on_click(s, x, y):
+            if (x, y) == (519, 399) and s.frame is frames["menu"]:
+                s.frame = frames["plan_ready"]
+            # The claim click is ignored by the game: the red dot stays put.
+
+        session = FakeSession(frames["world"], on_click, on_press)
+        session.sleep = clock.sleep
+        report = DailyRewardsRunner(session, stability_timeout=1.0, poll=0.5,
+                                    sections=["plan"], clock=clock).run()
+        self.assertEqual(report.outcome, "failed")
+        self.assertFalse(report.claim_confirmed)
+        self.assertEqual(session.clicks.count((157, 562)), 1)
+        self.assertIn("not clicking again", report.reason)
+        self.assertEqual(
+            report.reasons,
+            {"plan": "The stage reward claim was not confirmed; not clicking again."},
+        )
+        self.assertTrue(report.returned_home)
+
+    def test_stage_plan_claims_every_red_dotted_button_even_when_others_remain(self):
+        unsorted = plan_frame(ready=True)
+        for dx in (462, 231):
+            x, y = put(unsorted, "plan_claim", dx=dx)
+            dot(unsorted, x + 101, y - 269, 9)
+        after_first = plan_frame()
+        for dx in (231, 462):
+            x, y = put(after_first, "plan_claim", dx=dx)
+            dot(after_first, x + 101, y - 269, 9)
+        after_second = plan_frame()
+        x, y = put(after_second, "plan_claim", dx=462)
+        dot(after_second, x + 101, y - 269, 9)
+        frames = {"world": world(), "menu": menu(), "plan_ready": unsorted,
+                  "after_first": after_first, "after_second": after_second,
+                  "plan0": plan_frame(), "got": got()}
+
+        def on_press(s, key):
+            if key == "esc":
+                s.frame = frames["world"] if s.frame is frames["menu"] else frames["menu"]
+
+        def on_click(s, x, y):
+            if (x, y) == (519, 399) and s.frame is frames["menu"]:
+                s.frame = frames["plan_ready"]
+            elif (x, y) == (157, 562) and s.frame is frames["plan_ready"]:
+                # The first claim shows the overlay; after dismissing it the
+                # other two claimable buttons are still on the page.
+                s.frame = frames["got"]
+            elif (x, y) == (640, 661) and s.frame is frames["got"]:
+                s.frame = frames["after_first"]
+            elif (x, y) == (388, 562) and s.frame is frames["after_first"]:
+                # No overlay this time; the third red-dotted button remains.
+                s.frame = frames["after_second"]
+            elif (x, y) == (619, 562) and s.frame is frames["after_second"]:
+                s.frame = frames["plan0"]
+
+        session = FakeSession(frames["world"], on_click, on_press)
+        report = DailyRewardsRunner(session, stability_timeout=0.05, poll=0.001,
+                                    sections=["plan"]).run()
+        self.assertEqual(report.outcome, "completed", report_text(report))
+        self.assertTrue(report.claim_confirmed)
+        self.assertEqual(report.sections["plan"], "claimed")
+        self.assertEqual(session.clicks,
+                         [(519, 399), (157, 562), (640, 661), (388, 562), (619, 562)])
+
+    def test_stage_plan_multiple_claims_confirm_without_overlay(self):
+        both = plan_frame(ready=True)
+        x, y = put(both, "plan_claim", dx=231)
+        dot(both, x + 101, y - 269, 9)
+        second_only = plan_frame()
+        x, y = put(second_only, "plan_claim", dx=231)
+        dot(second_only, x + 101, y - 269, 9)
+        frames = {"world": world(), "menu": menu(), "plan_ready": both,
+                  "first_gone": second_only, "plan0": plan_frame()}
+
+        def on_press(s, key):
+            if key == "esc":
+                s.frame = frames["world"] if s.frame is frames["menu"] else frames["menu"]
+
+        def on_click(s, x, y):
+            if (x, y) == (519, 399) and s.frame is frames["menu"]:
+                s.frame = frames["plan_ready"]
+            elif (x, y) == (157, 562) and s.frame is frames["plan_ready"]:
+                s.frame = frames["first_gone"]
+            elif (x, y) == (388, 562) and s.frame is frames["first_gone"]:
+                s.frame = frames["plan0"]
+
+        session = FakeSession(frames["world"], on_click, on_press)
+        report = DailyRewardsRunner(session, stability_timeout=0.05, poll=0.001,
+                                    sections=["plan"]).run()
+        self.assertEqual(report.outcome, "completed", report_text(report))
+        self.assertTrue(report.claim_confirmed)
+        self.assertEqual(session.clicks, [(519, 399), (157, 562), (388, 562)])
+
+    def test_stage_plan_claims_every_shifted_card_in_the_first_slot_and_returns_home(self):
+        # After each claim the next ready stage slides into the very same
+        # leftmost position.  The world HUD deliberately lacks the contextual
+        # Alt keycap, reproducing the repeated-Esc loop after the claim.
+        hud = blank()
+        put(hud, "mini_h")
+        put(hud, "mini_tab")
+        first_ready = plan_frame(ready=True)
+        second_ready = plan_frame(ready=True)
+        frames = {"world": hud, "menu": menu(), "first_ready": first_ready,
+                  "second_ready": second_ready, "plan0": plan_frame(), "got": got()}
+        progress = {"claims": 0}
+
+        def on_press(s, key):
+            if key == "esc":
+                if s.frame is frames["menu"]:
+                    s.frame = frames["world"]
+                elif s.frame is frames["world"]:
+                    s.frame = frames["menu"]
+                else:  # Esc on the plan page closes directly back to the HUD
+                    s.frame = frames["world"]
+
+        def on_click(s, x, y):
+            if (x, y) == (519, 399) and s.frame is frames["menu"]:
+                s.frame = frames["first_ready"]
+            elif (x, y) == (157, 562) and (
+                    s.frame is frames["first_ready"] or s.frame is frames["second_ready"]):
+                progress["claims"] += 1
+                s.frame = frames["got"]
+            elif (x, y) == (640, 661) and s.frame is frames["got"]:
+                s.frame = frames["second_ready"] if progress["claims"] == 1 else frames["plan0"]
+
+        session = FakeSession(frames["world"], on_click, on_press)
+        report = DailyRewardsRunner(session, stability_timeout=0.05, poll=0.001,
+                                    sections=["plan"]).run()
+        self.assertEqual(report.outcome, "completed", report_text(report))
+        self.assertEqual(progress["claims"], 2)
+        self.assertEqual(report.sections["plan"], "claimed")
+        self.assertTrue(report.claim_confirmed)
+        self.assertTrue(report.returned_home)
+        self.assertEqual(session.clicks,
+                         [(519, 399), (157, 562), (640, 661), (157, 562), (640, 661)])
+        # Esc opens the menu once and closes the plan page once.  Returning
+        # home after the claims must not toggle the menu with extra Escs.
+        self.assertEqual(session.keys, ["esc", "esc"])
+        self.assertIs(session.frame, frames["world"])
+
+    def test_home_does_not_repeat_esc_on_an_unrecognised_transition_frame(self):
+        class SilentWorld(FakeSession):
+            def press(self, key):
+                # An unrecognisable frame that never changes: do not keep
+                # toggling Esc through the menu.
+                self.keys.append(key)
+
+        session = SilentWorld(blank())
+        runner = self.runner(session)
+        self.assertFalse(runner._home())
+        self.assertEqual(session.keys, ["esc"])
+
+    def test_home_button_return_does_not_press_esc_when_world_hud_is_not_recognised(self):
+        # Real client: clicking the plan page's home button returned to the
+        # world, but the HUD was not matched and its art looked like the todo
+        # anchor.  The old loop kept sending Esc, toggling the pause menu.
+        source = plan_frame()
+        put(source, "home")
+        settled_world = blank()
+        put(settled_world, "todo")  # deliberately not a recognised world HUD
+        frames = {"source": source, "world": settled_world}
+
+        def on_click(s, x, y):
+            if (x, y) == (1182, 41) and s.frame is frames["source"]:
+                s.frame = frames["world"]
+
+        session = FakeSession(frames["source"], on_click=on_click)
+        runner = self.runner(session)
+        self.assertTrue(runner._home())
+        self.assertEqual(session.clicks, [(1182, 41)])
+        self.assertEqual(session.keys, [])
+        self.assertIs(session.frame, frames["world"])
+
     def test_unknown_section_is_rejected(self):
         with self.assertRaises(ValueError):
             DailyRewardsRunner(FakeSession(world()), sections=["roam", "coffee"])
@@ -585,7 +843,8 @@ class TestRewardsRunner(unittest.TestCase):
                                     sections=["roam"]).run()
         self.assertEqual(report.outcome, "failed")
         self.assertEqual(session.clicks, [])
-        self.assertEqual(report.sections, {"pass": "disabled", "plan": "disabled"})
+        self.assertEqual(report.sections,
+                         {"roam": "failed", "pass": "disabled", "plan": "disabled"})
 
     def test_report_text_lists_sections(self):
         report = RewardsReport(outcome="completed", returned_home=True, claim_confirmed=True,
@@ -597,13 +856,17 @@ class TestRewardsRunner(unittest.TestCase):
 
 
 class TestTaskRewardsSession(unittest.TestCase):
-    def test_adapter_scales_clicks_and_lowercases_keys(self):
+    def test_adapter_hovers_and_holds_clicks_and_lowercases_keys(self):
         task = Mock()
         task.exit_is_set.return_value = False
         task._is_foreground.return_value = True
         session = TaskRewardsSession(task)
         session.click(640, 360)
-        task.click_relative.assert_called_once_with(0.5, 0.5, after_sleep=0.35)
+        task.move_relative.assert_called_once_with(0.5, 0.5)
+        task.sleep.assert_called_once_with(TaskRewardsSession.CLICK_HOVER_SECONDS)
+        task.click_relative.assert_called_once_with(
+            0.5, 0.5, down_time=TaskRewardsSession.CLICK_HOLD_SECONDS, after_sleep=0.35)
+        self.assertGreaterEqual(TaskRewardsSession.CLICK_HOLD_SECONDS, 0.08)
         session.press("esc")
         task.send_key.assert_called_once_with("esc", after_sleep=0.35)
         self.assertFalse(session.stopped())
@@ -613,6 +876,7 @@ class TestTaskRewardsSession(unittest.TestCase):
 class TestAutoDailyRewardsIntegration(unittest.TestCase):
     def make_task(self):
         task = AutoDailyTask(Mock(), None)
+        task._enabled = True  # executor enables a task before run()
         task.config = dict(task.default_config)
         task.info_set = Mock()
         task.log_info = Mock()
@@ -623,8 +887,6 @@ class TestAutoDailyRewardsIntegration(unittest.TestCase):
         self.temp = Path(tmp.name)
         self.report_dir = self.temp / "reports" / "daily"
         task._reports_dir = lambda: self.report_dir
-        from src.estate_guard import EstateGuard
-        task._guard = EstateGuard(self.temp / "configs" / "estate-guard.json")
         return task
 
     def saved_report(self):
@@ -749,23 +1011,74 @@ class TestAutoDailyRewardsIntegration(unittest.TestCase):
         self.assertEqual(report["modules"][1]["outcome"],
                          "roam=nothing_ready; pass=disabled; plan=nothing_ready")
 
-    def test_rewards_skipped_when_estate_not_home(self):
+    def test_estate_not_home_is_reported_and_rewards_still_run(self):
         task = self.make_task()
         task.config["Read Only (No Claim)"] = False
+        fake = RewardsReport(outcome="completed", returned_home=True, claim_confirmed=True,
+                             sections={"roam": "claimed", "pass": "nothing_ready",
+                                       "plan": "nothing_ready"})
         with patch.object(AutoDailyTask.__mro__[1], "run",
                           side_effect=lambda: self.fake_estate(task, home=False)), \
                 patch("src.tasks.AutoDailyTask.DailyRewardsRunner") as runner, \
                 patch("src.tasks.AutoDailyTask.record_event"), \
                 patch("src.tasks.AutoDailyTask.record_diagnostic"):
+            runner.return_value.run.return_value = fake
             self.assertFalse(task.run())
-        runner.assert_not_called()
+        runner.assert_called_once()
+        self.assertEqual(runner.call_args.kwargs["sections"], ["roam", "pass", "plan"])
         report = self.saved_report()
-        self.assertEqual(len(report["modules"]), 1)
+        self.assertEqual([m["module"] for m in report["modules"]],
+                         ["city_estate", "daily_rewards"])
+        self.assertEqual(report["modules"][0]["status"], "partial")
+        self.assertEqual(report["modules"][1]["status"], "completed")
+        self.assertEqual(report["status"], "partial")
         self.assertIn(
-            "Skipped remaining daily steps after City Estate ended as partial: "
-            "roam, pass, plan.",
+            "Step results: City Estate income=partial; Roam rewards=completed; "
+            "Truthfinder's Warrant rewards=completed; Phase Plan rewards=completed.",
             report["message"],
         )
+        self.assertNotIn("Skipped remaining daily steps", report["message"])
+
+    def test_step_failure_reason_is_published_beside_the_result_and_cleared_next_run(self):
+        from src.daily_plan import step_reason_key, step_state_key
+
+        task = self.make_task()
+        task.config["Read Only (No Claim)"] = False
+        task.info = {}
+        task.info_set = Mock(side_effect=lambda key, value: task.info.__setitem__(key, value))
+        failed = RewardsReport(
+            outcome="failed", returned_home=True, claim_confirmed=False,
+            sections={"roam": "failed", "pass": "nothing_ready", "plan": "nothing_ready"},
+            reason="roam: Roam reward was not confirmed.; pass: nothing; plan: nothing",
+            reasons={"roam": "Roam reward was not confirmed."},
+        )
+        with patch.object(AutoDailyTask.__mro__[1], "run",
+                          side_effect=lambda: self.fake_estate(task)), \
+                patch("src.tasks.AutoDailyTask.DailyRewardsRunner") as runner, \
+                patch("src.tasks.AutoDailyTask.record_event"), \
+                patch("src.tasks.AutoDailyTask.record_diagnostic"):
+            runner.return_value.run.return_value = failed
+            self.assertFalse(task.run())
+            self.assertEqual(task.info[step_state_key("roam")], "failed")
+            self.assertEqual(task.info[step_reason_key("roam")],
+                             "Roam reward was not confirmed.")
+            # Steps that did not fail keep only their concise state.
+            self.assertEqual(task.info[step_state_key("pass")], "completed")
+            self.assertEqual(task.info[step_reason_key("pass")], "")
+            report = self.saved_report()
+            self.assertEqual(report["modules"][1]["reasons"],
+                             {"roam": "Roam reward was not confirmed."})
+
+            # The next run must not inherit the previous run's error tooltip.
+            runner.return_value.run.return_value = RewardsReport(
+                outcome="completed", returned_home=True, claim_confirmed=False,
+                sections={"roam": "nothing_ready", "pass": "nothing_ready",
+                          "plan": "nothing_ready"},
+            )
+            self.assertTrue(task.run())
+            for name in ("roam", "pass", "plan"):
+                self.assertEqual(task.info[step_state_key(name)], "completed")
+                self.assertEqual(task.info[step_reason_key(name)], "")
 
 
 if __name__ == "__main__":

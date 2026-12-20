@@ -81,6 +81,28 @@ def is_background_interaction(interaction):
         return False
 
 
+def is_child_session_interaction(interaction):
+    """Whether ``interaction`` is ok-script's ChildSession backend.
+
+    That backend forwards every mouse/key event to the agent running inside a
+    separate Windows session.  The host's cursor, keyboard state and window
+    handles are irrelevant to it: code that would normally drive the host
+    pointer directly (pynput, win32api, SetCursorPos) must instead go through
+    the interaction object.  Match by class path so unit-test doubles and mock
+    interactions never qualify accidentally.
+    """
+    if interaction is None:
+        return False
+    try:
+        return any(
+            cls.__name__ == "ChildSessionInteraction"
+            and cls.__module__ == "ok.device.interaction_methods.child_session"
+            for cls in type(interaction).__mro__
+        )
+    except Exception:
+        return False
+
+
 class InputGuard:
     """Decide whether one more synthetic input may be sent right now."""
 

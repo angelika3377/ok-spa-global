@@ -5,7 +5,7 @@ ok-spa has two kinds of tasks:
 - **One-time tasks** run once when you start them manually.
 - **Background trigger tasks** stay enabled on the Tasks page. The executor checks the game screen repeatedly and acts when the matching screen or prompt appears.
 
-All tasks support Simplified Chinese game UI only and require the game window to be displayed normally. They use real foreground mouse and keyboard input through `Pynput` (falling back to `PyDirect`) by default, so keep the game in the foreground while tasks run. Testing showed that `PostMessage` cannot switch training category tabs and breaks Auto Battle, so it is no longer the default. Read [Settings and Configuration](configuration.md) first.
+All tasks support Simplified Chinese game UI only and require the game window to be displayed normally. They use real foreground mouse and keyboard input through `Pynput` (falling back to `PyDirect`) by default, so keep the game in the foreground while tasks run. Testing showed that `PostMessage` cannot switch training category tabs and breaks Auto Battle, so it is no longer the default. To keep using the PC while tasks run in the background, switch the capture method to the ChildSession child session; see "Background operation in a child session (ChildSession)" in [Settings and Configuration](configuration.md). Read [Settings and Configuration](configuration.md) first.
 
 ## One-time tasks
 
@@ -18,10 +18,11 @@ One-time tasks never start just because the app is open. Daily steps are started
 | [City Estate Income](estate.md) | Game main screen | Reads the forecast, balance, and cooldown of ordinary income. Previews by default; claiming is optional |
 | [Coffee Workshop](coffee.md) | Open world, main menu, or already inside the Coffee Workshop service screen | Navigates to the entrance and presses F to enter (or starts directly when already inside), serves customers, prepares drinks, and handles minigames in Daily, Fast, or Peak mode |
 | [Redvine Card Game](cardgame.md) | Open world, main menu, or already inside the Redvine Card Game screen | Navigates to the entrance (or starts directly and resumes progress when already inside), reads your hand, plays cards, discards, handles in-game shop trades, and settles. Reward claiming is off by default; enabling Claim Rewards costs 5 travel passes per claim |
+| [Auto Redeem Codes](redeem.md) | Any game screen; start it manually | Presses Esc back to a recognized screen, then follows Settings > Account > Redemption Code. Enters and submits each active online code, four built-in codes, and any custom codes, verifying the field text before confirming. See [Auto Redeem Codes details](redeem.md) |
 
 ## Combat Assistance {#combat-assistance}
 
-Combat assistance consists of three independent trigger tasks: **Auto Battle**, **Auto Resolve**, and **Auto Dodge**. They act when a matching combat screen or prompt is recognized while the game is in the foreground. Auto Resolve and Auto Dodge check for prompts every 0.04 seconds to shorten the wait after a brief prompt appears.
+Combat assistance consists of three independent trigger tasks: **Auto Battle**, **Auto Resolve**, and **Auto Dodge**. They act when a matching combat screen or prompt is recognized while the game is in the foreground. With ChildSession, "foreground" means the game window is in front inside the child session, and tasks bring that window forward within its own session. Auto Resolve and Auto Dodge check for prompts every 0.04 seconds to shorten the wait after a brief prompt appears.
 
 Before using them, enable **Simplified Combat** and **Offensive Assist** in the game. ok-spa is not a complete combat AI: it does not move your character, find paths, turn the camera, select targets, or cast active skills. Bring your character to the fight yourself. Without Simplified Combat enabled in the game, Auto Battle sends no combo input.
 
@@ -32,6 +33,7 @@ Before using them, enable **Simplified Combat** and **Offensive Assist** in the 
 - The task settings also expose `Lock Threshold` (reticle score for treating a target as already locked), `Combat HUD Threshold` (score for recognizing the combat HUD), and `Lock Session Gap (s)` (how long without the HUD before a new fight gets another automatic lock click). The defaults are suitable for normal use.
 - Immediately releases the left button and ends the current lock session when the game window becomes invalid, the screen pauses, the task is turned off, the executor is paused, or the input safety check fails. It reassesses the next combat session after conditions are met again.
 - When Auto Resolve or Auto Dodge needs the mouse or keyboard, Auto Battle releases the left button first. It resumes holding it afterward only if the skill bar is still visible.
+- If you interrupt the combo during Auto Battle's hold with a manual left click, a right-click (resolve), or left `Shift` (dodge), the next check (within about 0.12 seconds) notices that the button was released or the combo was broken and presses the left button again, without waiting for Auto Resolve or Auto Dodge to trigger. This detection applies only to the default Pynput / PyDirect real foreground input while the game window is in the foreground and the skill bar is still visible.
 
 ### Auto Resolve
 
@@ -64,7 +66,7 @@ The login screen is checked every second and the default click cooldown is 1 sec
 By default, it automatically clicks the advance prompt at the lower right of story dialogue. When story subtitles are visible but no clickable advance prompt is found, it sends Space to advance the dialogue. If choices appear beside the subtitles, it leaves them for you and does not send Space.
 
 - **Story skipping is off by default.** Only after you turn on "Skip Story" in the task settings does it click Skip buttons and the confirm button in the "Skip Story" dialog (risky wording such as reward, payment, or cost prevents confirmation).
-- Character control and exploration screens do not trigger advancement. The task acts only while the game is in the foreground; before each click it moves the real mouse to wake the game's auto-hidden cursor, then restores the cursor position. It cancels the click if the game leaves the foreground, the window becomes invalid, the screen pauses, the task is stopped, the executor is paused, or the input safety check fails.
+- Character control and exploration screens do not trigger advancement. The task acts only while the game is in the foreground; before each click it moves the real mouse to wake the game's auto-hidden cursor, then restores the cursor position. With ChildSession the pointer is handled by the child-session agent, so the mouse on your desktop is not moved. It cancels the click if the game leaves the foreground, the window becomes invalid, the screen pauses, the task is stopped, the executor is paused, or the input safety check fails.
 - After clicking the initial Skip button with "Skip Story" enabled, the task enters a confirmation observation phase. During this phase it only accepts the "Skip Story" confirmation button and never repeats the initial Skip button or advances dialogue. The phase lasts at least 4 seconds and completes the required confirmation observations, so a brief confirmation dialog is not missed by polling delays.
 - For unattended play, configure `Skip Story` (off), `Click Cooldown (s)` (1 second), and `Match Threshold` (0.8).
 
@@ -72,6 +74,7 @@ By default, it automatically clicks the advance prompt at the lower right of sto
 
 Once you enter the clue collection screen, recognizes the clue icons currently visible and clicks them one by one.
 
+- **On 16:9, the screen title is recognized only in the upper-right corner.** The task matches the clue-collection interface marker in a small region around its upper-right title area, so ordinary scenes no longer trigger a full-frame search on every poll and hold up other trigger checks such as auto-resolve and auto-dodge. When the title is not recognized, the lower-right search prompt still serves as a fallback; legacy aspect ratios such as 16:10 keep the full-frame search for compatibility.
 - **The same clue can have several icon appearances.** For example, "Clue 1", "Clue 2", and "Clue 3" may be animation styles of the same type of clue, not a fixed set of three targets. In addition to those three appearance samples, the task uses a "Clue Core" template for the stable white bullseye at the center, so it can recognize new appearances whose outer glow changes substantially. A clue is collected only once when several samples match the same position.
 - **The number shown varies.** There may be 1–5 or more in a scene. The task processes as many as are visible and does not assume a fixed count.
 - If an icon disappears after a click, it continues with the remaining visible clues. If the icon is still there, it retries after a short wait. It does not click outside the clue collection screen or unlock clues.

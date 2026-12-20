@@ -99,8 +99,8 @@ class TestOkSpaTasks(TaskTestCase):
                 ['src.tasks.AutoDailyTask', 'AutoDailyTask'],
                 ['src.tasks.AutoTrainingTask', 'AutoTrainingTask'],
                 ['src.tasks.AutoEstateTask', 'AutoEstateTask'],
+                ['src.tasks.AutoRedeemCodeTask', 'AutoRedeemCodeTask'],
                 ['src.tasks.AutoCardGameTask', 'AutoCardGameTask'],
-                ['src.tasks.AutoCoffeeTask', 'AutoCoffeeTask'],
                 ['src.tasks.BureauTasks', 'AutoPeakTask'],
                 ['src.tasks.BureauTasks', 'AutoStandardTask'],
                 ['src.tasks.BureauTasks', 'AutoHotelTask'],
@@ -123,7 +123,10 @@ class TestOkSpaTasks(TaskTestCase):
         # PostMessage 作为全局默认交互方式。
         self.assertEqual(config['windows']['interaction'], ['Pynput', 'PyDirect'])
         self.assertEqual(config['windows']['capture_method'][0], 'WGC')
-        self.assertNotIn('child_session', config)
+        # 子会话后台运行（ok-script 内置 ChildSession）：存在该键界面才显示
+        # 「Child Session」页并开放 ChildSession 连接方式；默认连接仍是宿主前台。
+        self.assertIn('child_session', config)
+        self.assertEqual(config['child_session']['resolution'], (1920, 1080))
         # 项目只支持 PC 客户端：不配置 adb，否则框架会启动/探测 MuMu 等模拟器。
         self.assertNotIn('adb', config)
 
@@ -937,6 +940,128 @@ class TestOkSpaTasks(TaskTestCase):
             self.assertFalse(self.auto_task.run())
         right_click.assert_not_called()
         send_key.assert_called_once()
+
+    # ---- A hold interrupted outside the task is noticed and re-established ----
+
+    def _lost_events(self, diagnostic):
+        return [
+            call.kwargs for call in diagnostic.call_args_list
+            if call.args[1:] == ("attack_hold",) and call.kwargs.get("action") == "lost"
+        ]
+
+    def test_auto_battle_represses_after_a_manual_left_click_released_the_hold(self):
+        task = self.battle_task
+        hud = SimpleNamespace(confidence=0.93)
+        frame = np.zeros((1440, 2304, 3), dtype=np.uint8)
+        with patch.object(task, "_is_foreground", return_value=True), \
+                patch.object(AutoBattleTask, "frame", new_callable=PropertyMock,
+                             return_value=frame), \
+                patch("src.tasks.AutoBattleTask.find_combat_hud", return_value=hud), \
+                patch("src.tasks.AutoBattleTask.find_locked_marker",
+                      return_value=SimpleNamespace(confidence=0.99)), \
+                patch("src.tasks.AutoBattleTask.supports_stationary_click",
+                      return_value=True), \
+                patch("src.tasks.AutoBattleTask.host_left_button_down",
+                      side_effect=[True, False, True]) as button_down, \
+                patch("src.tasks.AutoBattleTask.drain_interrupt_presses",
+                      return_value=()) as drain, \
+                patch("src.tasks.AutoBattleTask.clear_interrupt_presses") as clear, \
+                patch("src.tasks.AutoBattleTask.record_diagnostic") as diagnostic, \
+                patch.object(task, "mouse_down") as mouse_down, \
+                patch.object(task, "mouse_up") as mouse_up:
+            # First tick starts the hold and never probes before pressing.
+            self.assertTrue(task.run())
+            self.assertEqual(mouse_down.call_count, 1)
+            # The OS button is still down: keep the same hold untouched.
+            self.assertTrue(task.run())
+            self.assertEqual(mouse_down.call_count, 1)
+            mouse_up.assert_not_called()
+            # A manual left click released the button behind the task's back.
+            self.assertTrue(task.run())
+            self.assertEqual(mouse_up.call_count, 1)
+            self.assertEqual(mouse_down.call_count, 2)
+            self.assertTrue(task._holding_attack)
+            self.assertEqual(task.info_get("State"), "Attacking")
+            # The fresh hold is intact and is not pressed a third time.
+            self.assertTrue(task.run())
+            self.assertEqual(mouse_down.call_count, 2)
+            self.assertEqual(mouse_up.call_count, 1)
+        button_down.assert_called()
+        drain.assert_called()
+        # One clear per press: our own down must not read as a foreign input.
+        self.assertEqual(clear.call_count, 2)
+        self.send_lock_click.assert_not_called()
+        self.assertEqual(self._lost_events(diagnostic), [
+            {"action": "lost", "result": "ok", "reason": "left_button_released"},
+        ])
+
+    def test_auto_battle_represses_after_a_manual_right_click_resolve(self):
+        task = self.battle_task
+        hud = SimpleNamespace(confidence=0.93)
+        frame = np.zeros((1440, 2304, 3), dtype=np.uint8)
+        with patch.object(task, "_is_foreground", return_value=True), \
+                patch.object(AutoBattleTask, "frame", new_callable=PropertyMock,
+                             return_value=frame), \
+                patch("src.tasks.AutoBattleTask.find_combat_hud", return_value=hud), \
+                patch("src.tasks.AutoBattleTask.find_locked_marker",
+                      return_value=SimpleNamespace(confidence=0.99)), \
+                patch("src.tasks.AutoBattleTask.supports_stationary_click",
+                      return_value=True), \
+                patch("src.tasks.AutoBattleTask.host_left_button_down",
+                      return_value=True) as button_down, \
+                patch("src.tasks.AutoBattleTask.drain_interrupt_presses",
+                      side_effect=[(), ("right_button",), ()]) as drain, \
+                patch("src.tasks.AutoBattleTask.clear_interrupt_presses") as clear, \
+                patch("src.tasks.AutoBattleTask.record_diagnostic") as diagnostic, \
+                patch.object(task, "mouse_down") as mouse_down, \
+                patch.object(task, "mouse_up") as mouse_up:
+            self.assertTrue(task.run())
+            self.assertTrue(task.run())
+            self.assertEqual(mouse_down.call_count, 1)
+            mouse_up.assert_not_called()
+            # The user right-clicked (resolve): the button is still down, but
+            # the game dropped the combo, so the hold must be re-pressed.
+            self.assertTrue(task.run())
+            self.assertEqual(mouse_up.call_count, 1)
+            self.assertEqual(mouse_down.call_count, 2)
+            self.assertTrue(task._holding_attack)
+            self.assertTrue(task.run())
+            self.assertEqual(mouse_down.call_count, 2)
+            self.assertEqual(mouse_up.call_count, 1)
+        button_down.assert_called()
+        self.assertEqual(drain.call_count, 3)
+        self.assertEqual(clear.call_count, 2)
+        self.assertEqual(self._lost_events(diagnostic), [
+            {"action": "lost", "result": "ok", "reason": "foreign_right_button"},
+        ])
+
+    def test_auto_battle_represses_after_a_manual_shift_dodge(self):
+        task = self.battle_task
+        task._holding_attack = True
+        with patch.object(task, "_uses_host_pointer", return_value=True), \
+                patch("src.tasks.AutoBattleTask.host_left_button_down", return_value=True), \
+                patch("src.tasks.AutoBattleTask.drain_interrupt_presses",
+                      return_value=("shift",)):
+            self.assertEqual(task._attack_hold_lost(), "foreign_shift")
+
+    def test_auto_battle_hold_probe_is_ignored_for_non_host_backends(self):
+        task = self.battle_task
+        task._holding_attack = True
+        with patch.object(task, "_uses_host_pointer", return_value=False), \
+                patch("src.tasks.AutoBattleTask.host_left_button_down") as button_down, \
+                patch("src.tasks.AutoBattleTask.drain_interrupt_presses") as drain:
+            self.assertIsNone(task._attack_hold_lost())
+        button_down.assert_not_called()
+        drain.assert_not_called()
+
+    def test_auto_battle_ignores_hold_probe_when_os_state_is_unavailable(self):
+        task = self.battle_task
+        task._holding_attack = True
+        with patch.object(task, "_uses_host_pointer", return_value=True), \
+                patch("src.tasks.AutoBattleTask.host_left_button_down", return_value=None), \
+                patch("src.tasks.AutoBattleTask.drain_interrupt_presses") as drain:
+            self.assertIsNone(task._attack_hold_lost())
+        drain.assert_not_called()
 
 if __name__ == '__main__':
     unittest.main()

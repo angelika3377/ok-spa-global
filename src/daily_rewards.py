@@ -1,4 +1,4 @@
-"""Fail-closed claim runner for the daily reward pages ported from ok-sp.
+"""Foreground claim runner for the daily reward pages ported from ok-sp.
 
 The runner only touches confirmed, free rewards that are visible on the live
 page:
@@ -13,25 +13,33 @@ page:
 
 Each section can be enabled or disabled independently; disabled sections are
 never opened or touched.  It never buys levels, unlocks passes, confirms a
-purchase/choice dialog, runs dungeons, coffee shifts or consumables.  Any
-reading that cannot be confirmed twice in a row stops the remaining enabled
-sections and the runner still tries to return to the world HUD.  Every click
-re-checks stop/foreground first.
+purchase/choice dialog, runs dungeons, coffee shifts or consumables.  A claim
+whose receipt cannot be confirmed ends that section as failed and the runner
+still tries to return to the world HUD before the next section.  Every click
+re-checks stop/foreground first.  Nothing is persisted between runs: the next
+run starts from the live page state again, so an unconfirmed claim can never
+lock later runs.
 """
 from dataclasses import dataclass, field
-from pathlib import Path
 import time
 
 import cv2
 
-from src.action_gateway import ActionDenied, ActionGateway
 from src.daily_rewards_reader import (GAUNTLET_CATEGORY, HEIGHT, PASS, WIDTH, RewardsReader,
                                       gray, normalize_frame)
 from src.estate import HOME
 from src import gauntlet
 from src.runtime_clock import active_monotonic, wait_while_paused
+from src.task_control import is_task_cancel, task_is_disabled
 
-DEFAULT_DAILY_GUARD_PATH = Path("configs/daily-guard.json")
+
+STOPPED_MESSAGE = "The task was stopped; no further input was sent."
+
+
+def _is_stopped_error(error, session):
+    """Recognise both ok-script cancellation and a runner's normalised stop."""
+    return (is_task_cancel(error) or getattr(error, "code", "") == "stopped"
+            or task_is_disabled(getattr(session, "task", None)))
 
 
 class RewardsError(RuntimeError):
@@ -48,17 +56,29 @@ class RewardsReport:
     reason: str = ""
     returned_home: bool = False
     claim_confirmed: bool = False
-    guard_pending: bool = False
     notes: list[str] = field(default_factory=list)
     sections: dict[str, str] = field(default_factory=dict)
+    # Per-section error text for the daily-plan hover badge; not every runner
+    # failure is attributable to a single selected section.
+    reasons: dict[str, str] = field(default_factory=dict)
 
 
 class TaskRewardsSession:
     """Adapt a BaseTask (AutoDailyTask) to the small session surface the runner needs.
 
-    Required task methods: ``next_frame``, ``click_relative``, ``send_key``,
-    ``sleep``, ``exit_is_set``, ``_is_foreground`` and optionally ``log_info``.
+    Required task methods: ``next_frame``, ``move_relative``, ``click_relative``,
+    ``send_key``, ``sleep``, ``exit_is_set``, ``_is_foreground`` and optionally
+    ``log_info``.
     """
+
+    # ok's default click settles only 20 ms over the target and holds the
+    # button for 20 ms.  The game UI is polled by its own render loop, so on
+    # a heavy page (Stage Plan card strip) such a short press can fall between
+    # two frames and be lost.  Hover, hold and post-click waits are all kept
+    # comfortably above one slow frame.
+    CLICK_HOVER_SECONDS = 0.08
+    CLICK_HOLD_SECONDS = 0.10
+    CLICK_AFTER_SLEEP = 0.35
 
     def __init__(self, task):
         self.task = task
@@ -96,7 +116,11 @@ class TaskRewardsSession:
                 return None
 
     def click(self, x, y):
-        self.task.click_relative(x / WIDTH, y / HEIGHT, after_sleep=0.35)
+        rx, ry = x / WIDTH, y / HEIGHT
+        self.task.move_relative(rx, ry)
+        self.sleep(self.CLICK_HOVER_SECONDS)
+        self.task.click_relative(rx, ry, down_time=self.CLICK_HOLD_SECONDS,
+                                 after_sleep=self.CLICK_AFTER_SLEEP)
 
     def press(self, key):
         self.task.send_key(key, after_sleep=0.35)
@@ -162,7 +186,9 @@ class TaskRewardsSession:
             self._resumed(extra)
 
     def stopped(self):
-        return bool(self.task.exit_is_set())
+        # The page's stop button calls task.disable() and unpause(); it does
+        # not set the executor's process exit event.  Treat either as a stop.
+        return task_is_disabled(self.task) or bool(self.task.exit_is_set())
 
     def foreground(self):
         # A focus pause is temporary.  Do not turn it into a terminal claim
@@ -303,7 +329,7 @@ class DailyRewardsRunner:
     SECTION_LABELS = {"roam": "城中漫游", "pass": "侦探行令", "plan": "阶段计划"}
 
     def __init__(self, session, reader=None, stability_timeout=7.0, poll=0.13, sections=None,
-                 gateway=None, report_unselected=True, clock=None):
+                 report_unselected=True, clock=None):
         self.session = session
         self.reader = reader if reader is not None else RewardsReader(
             task=getattr(session, "task", None))
@@ -332,14 +358,13 @@ class DailyRewardsRunner:
         self.loading_timeout = 180
         self.battle_timeout = 300
         self.minimum_wait = 0
+        #: The character is inside a gauntlet: Esc and city navigation make no sense there.
+        self.in_gauntlet = False
         # A multi-pass daily plan can call the same runner more than once.  In
         # that case a section outside this call is not "disabled"; the caller
         # only needs the results for the steps in this pass.
         self.report_unselected = bool(report_unselected)
         self.report = RewardsReport()
-        #: Optional ActionGateway; when present every claim is armed before its
-        #: click and only a proven receipt opens the gate again.
-        self.gateway = gateway
         self._active_claim = None
         #: Last captured frame at full resolution, for the small reward crest.
         self._raw = None
@@ -353,7 +378,7 @@ class DailyRewardsRunner:
 
     def _check(self, *, owned_controls=()):
         if self.session.stopped():
-            raise RewardsError("The task was stopped; no further input was sent.", code="stopped")
+            raise RewardsError(STOPPED_MESSAGE, code="stopped")
         if not self.session.foreground():
             raise RewardsError("The game window is not in the foreground; stopped without input.",
                                code="foreground")
@@ -365,6 +390,8 @@ class DailyRewardsRunner:
                 else:
                     ok, code, detail = ready()
             except Exception as exc:
+                if _is_stopped_error(exc, self.session):
+                    raise RewardsError(STOPPED_MESSAGE, code="stopped") from exc
                 raise RewardsError(
                     f"The input guard check failed ({type(exc).__name__}); no input was sent.",
                     code="input_guard")
@@ -399,7 +426,7 @@ class DailyRewardsRunner:
         deadline = self._clock() + max(self.minimum_wait, self.timeout)
         while held := self._held():
             if self.session.stopped():
-                raise RewardsError("The task was stopped; no further input was sent.", code="stopped")
+                raise RewardsError(STOPPED_MESSAGE, code="stopped")
             if self._clock() >= deadline:
                 raise RewardsError(held, code="user_busy")
             self._wait(self.poll)
@@ -410,38 +437,28 @@ class DailyRewardsRunner:
         self.session.click(int(x), int(y))
 
     def _claim(self, section, label, x, y):
-        """Arm the durable claim guard, send exactly one click, remember the claim."""
+        """Re-check stop/foreground, send exactly one click, remember the claim."""
         self._check()
-        if self.gateway is not None:
-            try:
-                self.gateway.arm(section, label)
-            except ActionDenied as denied:
-                raise RewardsError(denied.message, code=denied.code)
         self._active_claim = {"section": section, "label": label}
         try:
             self.session.click(int(x), int(y))
         except Exception as exc:
             self._uncertain(f"claim click raised {type(exc).__name__}")
+            if _is_stopped_error(exc, self.session):
+                raise RewardsError(STOPPED_MESSAGE, code="stopped") from exc
             raise RewardsError(
-                f"The claim click raised {type(exc).__name__}; stopped without retrying. "
-                "The claim guard is left in place.", code="send_error")
+                f"The claim click raised {type(exc).__name__}; stopped without retrying.",
+                code="send_error")
 
     def _verified(self, evidence, note=""):
-        """Open the claim gate after the screen showed the expected settlement."""
-        gateway = self.gateway
-        if gateway is None or not self._active_claim:
+        """Record that the screen showed the expected settlement for the active claim."""
+        if not self._active_claim:
             return
-        result = gateway.confirm(evidence, note)
-        if isinstance(result, str):
-            self._note(result)
         self.report.claim_confirmed = True
         self._active_claim = None
 
     def _uncertain(self, note=""):
-        """Keep the claim gate closed and record why the outcome is unproven."""
-        gateway = self.gateway
-        if gateway is not None:
-            gateway.uncertain(note or "claim outcome not confirmed")
+        """Forget the active claim; its outcome was not proven in this run."""
         self._active_claim = None
 
     def _press(self, key):
@@ -458,7 +475,7 @@ class DailyRewardsRunner:
         held = ""
         while self._clock() < deadline:
             if self.session.stopped():
-                raise RewardsError("The task was stopped; no further input was sent.", code="stopped")
+                raise RewardsError(STOPPED_MESSAGE, code="stopped")
             held = self._held()
             if held:  # The player may be changing the page: read it again after release.
                 previous = None
@@ -497,28 +514,63 @@ class DailyRewardsRunner:
     def _home(self):
         """Close overlays/pages and confirm the world HUD, never repeating an unconfirmed click."""
         left_menu = False
-        for _ in range(10):
+        unknown_escapes = 0
+        clicked_home = False
+        settled = 0
+        for _ in range(14):
             image = self._free_capture()
             g = gray(image)
             if self._is_world(image):
                 return True
-            scene = self.reader.scene(image)
+            state = self.reader.scene(image)
             menu = self.reader.is_menu(g)
-            if left_menu and not menu and not scene:
+            if left_menu and not menu and not state:
                 # Closing the main menu leads to the world. Another Esc would only
                 # open the menu again, and so on.
                 return True
-            if scene == "got":
+            if state == "got":
                 self._click(640, 661)
                 self._wait(.35)
+                settled = 0
                 continue
-            if self.reader.tpl.visible(g, "home"):
+            if not clicked_home and self.reader.tpl.visible(g, "home"):
                 self._click(1182, 41)
-                self._wait(.6)
+                self._wait(.7)
+                clicked_home = True
+                settled = 0
                 continue
-            self._press("esc")
-            left_menu = menu
-            self._wait(.5)
+            if clicked_home:
+                # The page's home button returns straight to the world.  Its
+                # HUD art can fade in late or resemble a page anchor, so Esc
+                # here is what used to reopen and close the pause menu over
+                # and over.  Give the transition a short settle window and,
+                # once the plan page is gone, accept the returned HUD even if
+                # its keycaps are not recognised.
+                if state == "plan":
+                    settled = 0
+                else:
+                    settled += 1
+                    if settled >= 3:
+                        self.session.log(
+                            "Daily rewards · home confirmed by settled HUD after the home button.")
+                        return True
+                self._wait(.25)
+                continue
+            if state or menu:
+                self._press("esc")
+                left_menu = menu
+                self._wait(.5)
+                continue
+            # A frame between transitions can be unrecognisable.  One blind Esc
+            # handles an unclassified full-screen panel; after that only wait
+            # and re-read, so a transient frame can never toggle the menu open
+            # and closed again.
+            if not unknown_escapes:
+                unknown_escapes += 1
+                self._press("esc")
+                self._wait(.5)
+            else:
+                self._wait(.25)
         if self._is_world(self._capture()):
             return True
         self._save_frame("world-not-recognized")
@@ -604,38 +656,6 @@ class DailyRewardsRunner:
                 self._page("todo", "roam", "got")
         raise RewardsError("Could not open 城中漫游 in the 待办事项 panel; stopped without claiming.",
                            code="roam_page")
-
-    def _recheck_claim(self, pending):
-        """Settle an interrupted City Roaming claim by reading the page, without a click on it.
-
-        Rewards and Vitality progress are shown on this page, so a claim that
-        went through is never sent twice: the run continues from what is shown
-        now. An unreadable page raises and leaves the guard closed.
-        """
-        kind, label = pending["kind"], str(pending.get("label", ""))
-        self._note(f"Checking in the game whether the interrupted claim went through: {label}.")
-        self._open_roam()
-        if kind == "vitality":
-            read = lambda img: self.reader.vitality_row(img, include_progress=True)
-        elif label.startswith("task "):
-            read = self.reader.finished_task
-        else:
-            read = self.reader.activity_step
-        shown = self._stable(read, f"Could not check the interrupted claim ({label}); the guard "
-                             "stays closed.")
-        if kind == "vitality":
-            note = (f"Vitality progress now {shown[2]}/150" if shown
-                    else "Vitality goal already complete")
-        elif label.startswith("task "):
-            ready = bool(shown) and label == f"task {shown[0]}"
-            note = "still claimable, claiming it now" if ready else "already collected"
-        else:
-            ready = isinstance(shown, tuple) and shown and label == f"activity tier {shown[0]}"
-            note = "still claimable, claiming it now" if ready else "already collected"
-        self.gateway.journal.confirm(kind, before=pending.get("before"),
-                                     after={"evidence": "roam_page_reread", "label": label},
-                                     note=note, label=label)
-        self._note(f"Interrupted claim checked · {label}: {note}.")
 
     def _roam_row(self, image, done):
         if self.reader.scene(image) == "got":
@@ -878,6 +898,7 @@ class DailyRewardsRunner:
             self.report.sections["roam"] = "not_enough_vitality"
             self._leave_map_open = False
             return
+        self.in_gauntlet = True
         self._click(1114, 660)
         while left >= 30:
             opened = self._fight(tasks)
@@ -927,7 +948,7 @@ class DailyRewardsRunner:
             break
         self._stable(lambda img: True if self._is_world(img) else None,
                      "World not confirmed after Exit Gauntlet.", timeout=self.loading_timeout)
-        self._leave_map_open = False
+        self._leave_map_open = self.in_gauntlet = False
         self._open_roam()
         self._collect_roam_rows()
         self._collect_tiers()
@@ -1036,21 +1057,74 @@ class DailyRewardsRunner:
         self._ensure_home()
 
     # ---- 阶段计划 ---------------------------------------------------
+    PLAN_OPEN_SETTLE_SECONDS = 0.6
+    PLAN_POINT_TOLERANCE = 4
+
+    @classmethod
+    def _same_plan_point(cls, first, second):
+        return (abs(int(first[0]) - int(second[0])) <= cls.PLAN_POINT_TOLERANCE
+                and abs(int(first[1]) - int(second[1])) <= cls.PLAN_POINT_TOLERANCE)
+
+    def _plan_receipt(self, point):
+        """Confirm a stage reward claim by the 已获得 overlay or by the red-dotted button disappearing.
+
+        The stage plan does not always show the 已获得 overlay.  When it does
+        not, the claimed reward's 领取 button (and its red dot) disappears from
+        the plan page; that stable change is accepted as settlement evidence,
+        also while other red-dotted 领取 buttons stay visible.  If the click
+        was ignored and a red-dotted button remains at the clicked point, the
+        claim times out and that click is not retried.  A later confirmed
+        iteration may click the same coordinates again because the following
+        stage card slides into the first slot.
+        """
+        deadline = self._clock() + 23.0
+        settled = False
+        while self._clock() < deadline:
+            if self.session.stopped():
+                raise RewardsError(STOPPED_MESSAGE, code="stopped")
+            image = self._capture()
+            state = self.reader.scene(image)
+            if state == "got":
+                self._dismiss_got()
+                self._page("plan")
+                self._verified("receipt_overlay", "已获得 shown after claiming the stage reward")
+                self.report.claim_confirmed = True
+                return
+            remaining = self.reader.stage_rewards(image) if state == "plan" else None
+            if remaining is None:
+                settled = False
+            else:
+                gone = not any(self._same_plan_point(other, point) for other in remaining)
+                if gone and settled:
+                    self._verified("claim_button_gone",
+                                   "Red-dotted stage reward button gone after claiming the stage reward")
+                    self.report.claim_confirmed = True
+                    return
+                settled = gone
+            self._wait(self.poll)
+        raise RewardsError("The stage reward claim was not confirmed; not clicking again.",
+                           code="plan_receipt")
+
     def _plan(self):
         self._note("Daily rewards · 阶段计划 (stage plan)")
         self._menu("plan")
         self._page("plan")
-        seen = set()
+        # The card strip slides in after the page title appears.  Let that
+        # animation finish before reading and pressing the 领取 button.
+        self._wait(self.PLAN_OPEN_SETTLE_SECONDS)
         claimed = 0
-        for _ in range(6):
+        for _ in range(12):
+            # Always re-read the first claimable slot.  Once a stage reward is
+            # claimed the following stage slides into that same slot, so the
+            # next target intentionally has the same coordinates as the last.
+            # Receipt confirmation below guarantees the previous claim landed
+            # before this slot is pressed again.
             point = self._stable(self.reader.stage_reward, "阶段计划 reward state was not confirmed.")
-            if not point or point in seen:
+            if not point:
                 break
-            seen.add(point)
-            self._note("阶段计划 · claim stage reward")
+            self._note(f"阶段计划 · claim stage reward ({point[0]}, {point[1]})")
             self._claim("plan", "stage reward", *point)
-            self._received("plan")
-            self._verified("receipt_overlay", "已获得 shown after claiming the stage reward")
+            self._plan_receipt(point)
             claimed += 1
         self.report.sections["plan"] = "claimed" if claimed else "nothing_ready"
         self._ensure_home()
@@ -1059,54 +1133,56 @@ class DailyRewardsRunner:
     def run(self):
         self._leave_map_open = False
         self.report = RewardsReport()
-        error = None
-        pending = self.gateway.pending() if self.gateway is not None else None
-        recheck = bool(isinstance(pending, dict) and pending.get("kind") in ("roam", "vitality")
-                       and "roam" in self.enabled_sections)
-        if pending and not recheck:
-            self.report.outcome = "blocked"
-            self.report.guard_pending = True
-            self.report.reason = (
-                "A previous reward claim has not been verified. No input was sent. "
-                f"Check the rewards in game, then delete {self.gateway.journal.path} to unlock.")
-            for name in self.enabled_sections:
-                self.report.sections[name] = "blocked"
-            if self.report_unselected:
-                for name in self.SECTIONS:
-                    if name not in self.enabled_sections:
-                        self.report.sections[name] = "disabled"
-            self.report.notes.append(self.report.reason)
-            return self.report
+        errors = []
+        cancelled = False
         try:
-            if recheck:
-                self._recheck_claim(pending)
-            for name in self.enabled_sections:
-                getattr(self, f"_{name}")()
-                if self._leave_map_open:
+            for position, name in enumerate(self.enabled_sections):
+                try:
+                    getattr(self, f"_{name}")()
+                except RewardsError as exc:
+                    error = exc
+                except Exception as exc:  # unexpected -> fail closed, never retry
+                    if _is_stopped_error(exc, self.session):
+                        error = RewardsError(STOPPED_MESSAGE, code="stopped")
+                    else:
+                        error = RewardsError(f"Unexpected {type(exc).__name__}: {exc}", code="error")
+                else:
+                    if self._leave_map_open:
+                        break
+                    continue
+                errors.append((name, error))
+                self.report.reasons[name] = str(error)
+                stopped = getattr(error, "code", "") == "stopped"
+                self.report.sections[name] = "stopped" if stopped else "failed"
+                if self._active_claim is not None:
+                    self._uncertain(str(error))
+                if self._leave_map_open and error.code not in ("stopped", "foreground"):
+                    self._save_frame("stopped")
+                if stopped or self.in_gauntlet:
                     break
-        except RewardsError as exc:
-            error = exc
-            if self._leave_map_open and exc.code not in ("stopped", "foreground"):
-                self._save_frame("stopped")
-        except Exception as exc:  # unexpected -> fail closed, never retry
-            error = RewardsError(f"Unexpected {type(exc).__name__}: {exc}", code="error")
+                self._leave_map_open = False
+                # One failed section must not end the whole run.  Close whatever
+                # it left open, then continue with the next independent section.
+                try:
+                    if not self._home():
+                        self.report.notes.append(
+                            f"Could not confirm the world HUD after {name} failed.")
+                except Exception as exc:
+                    if _is_stopped_error(exc, self.session):
+                        cancelled = True
+                        break
+                    self.report.notes.append(
+                        f"Could not return home after {name} failed: {exc}")
         finally:
             try:
-                # A failed return is not tried again: more Esc presses would only
-                # keep opening and closing the menu.
-                self.report.returned_home = (not self._leave_map_open
-                                             and getattr(error, "code", "") != "home"
-                                             and bool(self._home()))
-            except Exception:
+                self.report.returned_home = (
+                    not self._leave_map_open
+                    and bool(self._home()))
+            except Exception as exc:
                 self.report.returned_home = False
-            if error is not None and self._active_claim is not None:
-                self._uncertain(str(error))
-            # An unconfirmed click in this run leaves the same durable guard as
-            # a guard inherited from an earlier run.  Surface it to callers so
-            # the daily summary cannot look like an ordinary partial result.
-            if self.gateway is not None and self.gateway.pending():
-                self.report.guard_pending = True
-        if error is None:
+                if _is_stopped_error(exc, self.session):
+                    cancelled = True
+        if not errors:
             if self._leave_map_open:
                 self.report.outcome = "partial"
                 self.report.reason = f"{self.vitality_target} ready. Continue manually at Enter Gauntlet."
@@ -1116,13 +1192,20 @@ class DailyRewardsRunner:
                 self.report.outcome = "partial"
                 self.report.reason = "Could not confirm the world HUD after the rewards."
         else:
-            self.report.reason = str(error)
-            if getattr(error, "code", "") == "stopped":
+            self.report.reason = "; ".join(f"{name}: {error}" for name, error in errors)
+            failed = {name for name, _ in errors}
+            if any(getattr(error, "code", "") == "stopped" for _, error in errors):
                 self.report.outcome = "stopped"
-            elif self.report.claim_confirmed or self.report.sections:
+            elif self.report.claim_confirmed or any(
+                    name not in failed and value not in ("failed", "blocked", "stopped")
+                    for name, value in self.report.sections.items()):
                 self.report.outcome = "partial"
             else:
                 self.report.outcome = "failed"
+        if cancelled:
+            self.report.outcome = "stopped"
+            if not errors:
+                self.report.reason = STOPPED_MESSAGE
         # Record the switches that were off only after the outcome is decided,
         # so a run that failed before its first enabled section still says failed.
         ordered = {}

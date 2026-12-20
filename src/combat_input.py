@@ -21,15 +21,18 @@ def send_lock_click(button="middle", hold_seconds=0.045, interaction=None):
     The lock action is deliberately independent of ok-script's selectable
     foreground backend: PyDirect only exposes left/right buttons and maps a
     middle-button request to right.  Pynput sends the real mouse button event;
-    PostMessage posts the button-down/up to the game window without focus.
+    PostMessage posts the button-down/up to the game window without focus;
+    ChildSession forwards the press to the agent inside the child session, so
+    the host's own cursor and buttons are never touched.
     """
-    from src.input_guard import is_background_interaction
+    from src.input_guard import is_background_interaction, is_child_session_interaction
 
     name = str(button).strip().lower()
     if name not in ("left", "middle", "right"):
         raise ValueError(f"unsupported lock button: {button!r}")
-    if is_background_interaction(interaction):
-        # PostMessage 的 Down 复用上次鼠标位置，先移到画面中央确保有有效坐标。
+    if is_background_interaction(interaction) or is_child_session_interaction(interaction):
+        # PostMessage 的 Down 复用上次鼠标位置；子会话的 Down 若不带坐标则按
+        # agent 内当前指针位置按下。两者都先移到画面中央确保有有效坐标。
         # 真实 ok-script 交互对象把画面尺寸放在 capture 上；width/height 是
         # 供轻量测试替身直接声明尺寸的兼容路径。
         capture = getattr(interaction, "capture", None)
@@ -89,6 +92,65 @@ def supports_stationary_click(interaction):
 # Slow screen checks that cannot apply during a fight stay off this long after
 # the combat HUD was last seen, so they do not delay dodge / resolve prompts.
 COMBAT_ACTIVE_SECONDS = 2.0
+
+
+# GetAsyncKeyState virtual-key codes for controls that break a held combo.
+# Right-click is Resolve and Shift is Dodge: a manual press of either makes
+# the game drop the combo even though our left button is still physically
+# down.  The left button itself is tracked separately.
+_LEFT_BUTTON_VK = 0x01
+_INTERRUPT_KEYS = (("right_button", 0x02), ("shift", 0x10))
+_KEY_DOWN = 0x8000
+_KEY_PRESSED_SINCE_LAST = 0x0001
+
+
+def _async_key_state(vk):
+    """Raw GetAsyncKeyState word, or None when the OS state is unavailable."""
+    try:
+        import ctypes
+        return int(ctypes.windll.user32.GetAsyncKeyState(vk))
+    except Exception:
+        return None
+
+
+def host_left_button_down():
+    """Whether the OS sees the left mouse button held, or None if unknown.
+
+    AutoBattle's ``_holding_attack`` flag only knows about releases the task
+    made itself.  A manual left click releases the button behind its back, so
+    the game stops receiving the hold while the flag still says "held".  Only
+    the "currently down" bit is used; Pynput/PyDirect synthetic input updates
+    the same state, so the task's own hold reads as down.
+    """
+    state = _async_key_state(_LEFT_BUTTON_VK)
+    if state is None:
+        return None
+    return bool(state & _KEY_DOWN)
+
+
+def drain_interrupt_presses():
+    """Names of dodge/resolve controls pressed since the previous call.
+
+    ``GetAsyncKeyState`` sets the low bit once per press, for real and
+    synthetic input alike, and clears it when read.  A user tapping Shift or
+    right-click during AutoBattle's hold breaks the game's combo; reporting
+    that press lets AutoBattle release and re-press left to start a new one.
+    The low bit (not the down bit) is used so holding a key down does not
+    re-trigger on every poll.  Returns None when the OS state cannot be read.
+    """
+    pressed = []
+    for name, vk in _INTERRUPT_KEYS:
+        state = _async_key_state(vk)
+        if state is None:
+            return None
+        if state & _KEY_PRESSED_SINCE_LAST:
+            pressed.append(name)
+    return tuple(pressed)
+
+
+def clear_interrupt_presses():
+    """Forget presses already accounted for, such as our own synthetic input."""
+    drain_interrupt_presses()
 
 
 class CombatInputCoordinator:

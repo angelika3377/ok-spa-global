@@ -1,6 +1,6 @@
 """Let ok-script use WGC on Windows 10 2004 (build 19041) and newer.
 
-ok-script 3.0.27 gates Windows Graphics Capture at build 20348 (Windows Server
+ok-script 3.0.31 still gates Windows Graphics Capture at build 20348 (Windows Server
 2022 / Windows 11) because borderless capture needs a newer interface.  The
 capture path itself already treats borders and frame cadence as optional on
 older systems, so that gate unnecessarily removes WGC on Windows 10.

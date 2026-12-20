@@ -3,8 +3,8 @@
 Sign-in uses visible Chinese labels and its existing OCR flow.  The mailbox
 uses calibrated visual evidence for its icon-only envelope shortcut and for
 the enabled/disabled claim-all control, because OCR cannot distinguish the
-greyed button from a bright one.  Both modules require repeated fresh readings,
-leave a durable guard before clicking, and verify the result before closing it.
+greyed button from a bright one.  Both modules require repeated fresh readings
+and verify the result before closing it; nothing is persisted between runs.
 """
 from src.daily_extras_reader import DailyExtrasReader
 from src.daily_rewards import DailyRewardsRunner, RewardsError
@@ -18,12 +18,12 @@ class DailyExtrasRunner(DailyRewardsRunner):
     SECTION_LABELS = {"signin": "开幕签到", "mail": "邮件"}
 
     def __init__(self, session, reader=None, stability_timeout=8.0, poll=.35,
-                 sections=None, gateway=None, report_unselected=True):
+                 sections=None, report_unselected=True):
         if reader is None:
             reader = DailyExtrasReader(task=getattr(session, "task", None))
         super().__init__(
             session, reader=reader, stability_timeout=stability_timeout, poll=poll,
-            sections=sections, gateway=gateway, report_unselected=report_unselected,
+            sections=sections, report_unselected=report_unselected,
         )
 
     # ---- navigation -------------------------------------------------
@@ -210,6 +210,6 @@ class DailyExtrasRunner(DailyRewardsRunner):
             return "nothing_to_claim"
         raise RewardsError(
             "邮件 claim-all was not confirmed by a receipt or a vanished claim control; "
-            "the guard stays closed until you check it manually.",
+            "no retry was made. Check the in-game mailbox before the next run.",
             code="mail_unconfirmed",
         )

@@ -1,6 +1,6 @@
 """Keep the screenshot taken when a task stops with an error, and say where it is.
 
-ok-script 3.0.27b7 already emits an error screenshot (``error/<Task>_<Error>``)
+ok-script 3.0.31 already emits an error screenshot (``error/<Task>_<Error>``)
 when a task raises, but it is written asynchronously by the screenshot worker:
 if the app is closed right after the failure the image can be lost, and
 nothing in ``ok-script.log`` links the failure to the file.  The stock cleanup

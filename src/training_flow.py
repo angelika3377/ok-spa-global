@@ -25,7 +25,7 @@ from src.frame_geometry import (
     client_area,
     resize_reference,
 )
-from src.input_guard import is_background_interaction
+from src.input_guard import is_background_interaction, is_child_session_interaction
 from src.held_inputs import register_pause_listener
 from src.training_combat import AttackHold, CombatPolicy, combat_state
 from src.training_reader import TRAINING_DUNGEON_OPTIONS, TRAINING_GROUPS
@@ -709,6 +709,23 @@ class TrainingFlow:
             interaction.move(x, y)
             interaction.move(x + dx, y)
             return
+        if is_child_session_interaction(interaction):
+            # 子会话里游戏窗口的 hwnd 只存在于子会话，宿主拿不到（hwnd=0）。
+            # 由 agent 在子会话内移动指针：先绝对定位到合法锚点，再发一次相对
+            # 移动（对应前台路径的 SetCursorPos + mouse_event），让游戏收到真正
+            # 的鼠标位移来转动镜头，同时不碰宿主桌面上的鼠标。
+            capture = getattr(interaction, "capture", None)
+            width = int(getattr(capture, "width", 0) or 0)
+            height = int(getattr(capture, "height", 0) or 0)
+            if width <= 0 or height <= 0 or abs(width / height - 16 / 9) > 0.015:
+                raise RuntimeError("游戏画面不是 16:9，未调整历练视角")
+            dx = round(step * width / 1920)
+            x = _turn_anchor_x(width, dx)
+            y = height // 2
+            interaction.move(x, y)
+            interaction.move_relative(dx, 0)
+            self.guard()
+            return
         if not self.session.foreground():
             raise RuntimeError("游戏失去焦点，未调整历练视角")
         try:
@@ -1226,9 +1243,9 @@ class TrainingFlow:
 
     def confirm_claim(self, claim_view, *, on_verified=None):
         fresh = self.verify_claim(claim_view)
-        # ``on_verified`` lets the runner arm its durable gateway after the
+        # ``on_verified`` lets the runner record its planned charge after the
         # fresh read and immediately before the click.  If the read fails, no
-        # action is authorised and no journal entry is written.
+        # action is authorised.
         if on_verified is not None:
             on_verified(fresh)
         self.guard()

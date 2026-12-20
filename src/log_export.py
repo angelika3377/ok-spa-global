@@ -1,20 +1,25 @@
 """Error-aware "Export Logs" archive for ok-spa.
 
-Replaces ``ok.util.log_export.build_log_archive`` (ok-script 3.0.27b7) with
+Replaces ``ok.util.log_export.build_log_archive`` (ok-script 3.0.31) with
 the same call contract and result fields.  The stock exporter walks ``logs/``
 first and treats every file there as log text, so binary files stored under
 ``logs/`` (MCP observations, probe captures, ...) spend the 20 MB budget and
 push the screenshots out of the zip; it also drops everything older than 24
-hours.  Here the order is:
+hours.  Development tooling also keeps scratch files under ``logs/`` (probe
+scripts, notes, patch archives, extracted copies of older exports), which the
+stock exporter happily packs as "logs".  Here the order is:
 
 1. task error screenshots (``<image folder>/error/``): newest first, age
    ignored, up to half of the size limit and at most
    ``ERROR_SCREENSHOT_LIMIT`` files (the newest one is kept even if it alone
    exceeds that share, as long as it fits in the archive);
 2. text logs: newest first, tail kept, deflated, cut to the newest lines when
-   needed;
+   needed.  Only real text files are considered (``LOG_TEXT_SUFFIXES`` and
+   their rotated copies); scripts, notes, archives, caches and extracted
+   copies of older exports under the log folders are ignored;
 3. other recent images from the image folders;
-4. binary files found under log folders, with whatever budget is left.
+4. image captures found under log folders (MCP observations, ...), with
+   whatever budget is left.
 
 The manifest lists the error screenshots that were included.
 """
@@ -22,20 +27,40 @@ The manifest lists the error screenshots that were included.
 from __future__ import annotations
 
 import os
+import re
 import time
 import zipfile
 import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# Mirrored from ok.util.log_export (ok-script 3.0.27b7) so the budget rules stay
+# Mirrored from ok.util.log_export (ok-script 3.0.31) so the budget rules stay
 # the ones the framework's diagnostics page was written for.
 DEFAULT_MAX_BYTES = 20 * 1024 * 1024
 DEFAULT_MAX_AGE_SECONDS = 24 * 60 * 60
 COMPRESS_LEVEL = 6
 MAX_LOG_READ_BYTES = 200 * 1024 * 1024
 MANIFEST_RESERVE = 16 * 1024
-STORED_SUFFIXES = {'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif', '.zip', '.7z', '.mp4'}
+# Image captures: stored uncompressed in the zip (also used for the "recent
+# images" and "images found under logs/" buckets).
+CAPTURE_SUFFIXES = {'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif'}
+# Everything that is stored rather than deflated; archives and videos only
+# matter as a compression choice, they are never taken from the log folders.
+STORED_SUFFIXES = CAPTURE_SUFFIXES | {'.zip', '.7z', '.mp4'}
+# Text files that can legitimately be a log or a structured diagnostic dump.
+# Anything else under logs/ is development scratch, not a log.
+LOG_TEXT_SUFFIXES = {'.log', '.txt', '.jsonl', '.json', '.csv', '.err', '.out'}
+# Rotated logs: ``ok-script.2026-12-18.log`` keeps the suffix, while numeric
+# rotations (``ok-spa-diagnostics.jsonl.1``) and the legacy ok-script naming
+# (``ok-script.log.2026-12-18``) end in a counter or a date.
+_ROTATED_LOG_NAME = re.compile(
+    r'\.(?:log|txt|jsonl|json|csv|err|out)\.(?:\d+|\d{4}-\d{2}-\d{2})$', re.IGNORECASE
+)
+# Subfolders that never hold runtime logs: caches, dependency trees and
+# copies of the runtime ``logs``/``screenshots`` folders.
+_SKIPPED_LOG_DIRS = {
+    '.git', '.hg', '.svn', '.venv', 'venv', '__pycache__', 'node_modules', 'logs', 'screenshots',
+}
 MANIFEST_NAME = 'export_info.txt'
 
 ERROR_SCREENSHOT_SUBDIR = 'error'
@@ -68,11 +93,35 @@ def _deflated_size(data: bytes) -> int:
     return len(compressor.compress(data)) + len(compressor.flush())
 
 
-def _scan(folders):
+def _is_log_text(path: Path) -> bool:
+    """True for runtime logs, structured diagnostics and their rotations."""
+
+    if path.suffix.lower() in LOG_TEXT_SUFFIXES:
+        return True
+    return bool(_ROTATED_LOG_NAME.search(path.name))
+
+
+def _skip_log_dir(path: Path) -> bool:
+    """True for caches, dependency trees and extracted copies of older exports."""
+
+    name = path.name.lower()
+    if name.startswith('.') or name in _SKIPPED_LOG_DIRS:
+        return True
+    try:
+        # A previous export unpacked under logs/ (analysis_*/...) has the
+        # manifest at its root; never re-export those nested copies.
+        return (path / 'export_info.txt').is_file()
+    except OSError:
+        return False
+
+
+def _scan(folders, prune=None):
     """Yield ``(mtime, path, arcname, in_error_subdir)`` for files under ``folders``.
 
     ``folders`` are ``(folder, name_in_archive)`` pairs; duplicates (resolved
     paths) are yielded once per call, like the framework's ``_recent_files``.
+    ``prune``, when given, receives every subdirectory and skips it (with its
+    whole subtree) when it returns true.
     """
 
     seen = set()
@@ -80,23 +129,28 @@ def _scan(folders):
         folder = Path(folder)
         if not folder.is_dir():
             continue
-        for path in folder.rglob('*'):
-            try:
-                if not path.is_file():
+        for dirpath, dirnames, filenames in os.walk(folder):
+            current = Path(dirpath)
+            if prune is not None:
+                dirnames[:] = [name for name in dirnames if not prune(current / name)]
+            for name in filenames:
+                path = current / name
+                try:
+                    if not path.is_file():
+                        continue
+                    resolved = path.resolve()
+                    if resolved in seen:
+                        continue
+                    seen.add(resolved)
+                    mtime = path.stat().st_mtime
+                except OSError:
                     continue
-                resolved = path.resolve()
-                if resolved in seen:
-                    continue
-                seen.add(resolved)
-                mtime = path.stat().st_mtime
-            except OSError:
-                continue
-            relative = path.relative_to(folder)
-            arcname = (Path(arc_root) / relative).as_posix()
-            is_error = (
-                len(relative.parts) > 1 and relative.parts[0] == ERROR_SCREENSHOT_SUBDIR
-            )
-            yield mtime, path, arcname, is_error
+                relative = path.relative_to(folder)
+                arcname = (Path(arc_root) / relative).as_posix()
+                is_error = (
+                    len(relative.parts) > 1 and relative.parts[0] == ERROR_SCREENSHOT_SUBDIR
+                )
+                yield mtime, path, arcname, is_error
 
 
 def _read_tail(path: Path, limit: int):
@@ -145,7 +199,17 @@ def build_log_archive(zip_path, log_folders, image_folders, max_bytes: int = DEF
     now = time.time() if now is None else now
     cutoff = now - max_age_seconds
     result = ExportResult(zip_path)
-    budget = max_bytes - MANIFEST_RESERVE - 22  # 22: end of central directory record
+    try:
+        from src.diagnostics_export import diagnostic_documents
+
+        diagnostic_entries = diagnostic_documents()
+    except Exception:
+        # Diagnostics are additive: never let them prevent the log export.
+        diagnostic_entries = []
+    diagnostic_cost = sum(
+        _deflated_size(data) + _entry_overhead(name) for name, data in diagnostic_entries
+    )
+    budget = max_bytes - MANIFEST_RESERVE - 22 - diagnostic_cost  # 22: end of central directory record
     used = 0
     error_budget = max(0, max_bytes // ERROR_SCREENSHOT_SHARE)
 
@@ -158,15 +222,21 @@ def build_log_archive(zip_path, log_folders, image_folders, max_bytes: int = DEF
             result.skipped_old += 1
         else:
             recent_images.append((mtime, path, arcname))
-    for mtime, path, arcname, _is_error in _scan(log_folders):
+    for mtime, path, arcname, _is_error in _scan(log_folders, prune=_skip_log_dir):
+        if _is_log_text(path):
+            bucket = log_files
+        elif path.suffix.lower() in CAPTURE_SUFFIXES:
+            # Image captures that happen to live under logs/ are not log text;
+            # they must not spend the text budget ahead of the screenshots.
+            bucket = leftover_binaries
+        else:
+            # Scripts, notes, archives, caches and other development scratch
+            # under logs/ are never part of a log archive.
+            continue
         if mtime < cutoff:
             result.skipped_old += 1
-        elif path.suffix.lower() in STORED_SUFFIXES:
-            # Binary captures that happen to live under logs/ are not log text;
-            # they must not spend the text budget ahead of the screenshots.
-            leftover_binaries.append((mtime, path, arcname))
         else:
-            log_files.append((mtime, path, arcname))
+            bucket.append((mtime, path, arcname))
     for bucket in (error_files, log_files, recent_images, leftover_binaries):
         bucket.sort(key=lambda item: item[0], reverse=True)
 
@@ -237,6 +307,13 @@ def build_log_archive(zip_path, log_folders, image_folders, max_bytes: int = DEF
                 used += archive.getinfo(arcname).compress_size + _entry_overhead(arcname)
                 result.included.append(arcname)
 
+            for name, data in diagnostic_entries:
+                info = zipfile.ZipInfo(name, date_time=time.localtime(now)[:6])
+                info.compress_type = zipfile.ZIP_DEFLATED
+                archive.writestr(info, data, compresslevel=COMPRESS_LEVEL)
+                used += info.compress_size + _entry_overhead(name)
+                result.included.append(name)
+
             manifest = [
                 *info_lines,
                 f'exported: {time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))}',
@@ -247,6 +324,8 @@ def build_log_archive(zip_path, log_folders, image_folders, max_bytes: int = DEF
                 f'older files left out: {result.skipped_old}',
                 f'left out for size: {len(result.skipped_too_large)}',
             ]
+            if diagnostic_entries:
+                manifest.append('diagnostics: ' + ', '.join(name for name, _data in diagnostic_entries))
             for arcname in error_included:
                 manifest.append(f'error screenshot: {arcname}')
             if result.truncated:

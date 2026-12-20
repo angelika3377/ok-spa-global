@@ -1,7 +1,7 @@
 import unittest
 from dataclasses import replace
 
-from src.estate import (CITY, ESC, ESTATE, HOME, INCOME, MENU, EstateAction,
+from src.estate import (CITY, ESC, ESTATE, HOME, INCOME, MENU, UNKNOWN, EstateAction,
                         EstateReading, EstateRun, EstateSession, EstateView, delta)
 
 
@@ -268,6 +268,80 @@ class TestEstateRun(unittest.TestCase):
         self.assertEqual(driver.run.outcome, "verified")
         self.assertTrue(driver.run.confirmed)
         self.assertIn("accepted by config", driver.run.report())
+
+    def test_slow_loading_and_cutscenes_pause_the_navigation_and_step_clocks(self):
+        driver = Driver(self, read_only=False, navigate_timeout=3.0, step_timeout=2.0,
+                        loading_timeout=60.0)
+        driver.assert_action(driver.stable(read(HOME)), "key", ESC, HOME)
+        # Far longer than both the 3 s navigation and the 2 s step timeout:
+        # unreadable loading/cutscene frames must not end the run or send input.
+        for _ in range(300):
+            self.assertIsNone(driver.tick(read(UNKNOWN)))
+        self.assertFalse(driver.run.finished)
+        driver.assert_action(driver.stable(read(MENU, {"城中动向": (400, 587)})),
+                             "click", "城中动向", MENU)
+        for _ in range(300):
+            self.assertIsNone(driver.tick(read(UNKNOWN)))
+        self.assertFalse(driver.run.finished)
+        driver.assert_action(driver.stable(read(CITY, {"地产": (500, 580)})),
+                             "click", "地产", CITY)
+        for _ in range(300):
+            self.assertIsNone(driver.tick(read(UNKNOWN)))
+        self.assertFalse(driver.run.finished)
+        action = driver.stable(READY)
+        self.assertEqual((action.kind, action.target), ("click", INCOME))
+        # The receipt wait is paused as well while a cutscene covers the page.
+        for _ in range(300):
+            self.assertIsNone(driver.tick(read(UNKNOWN)))
+        self.assertFalse(driver.run.finished)
+        self.assertIsNone(driver.tick(RECEIPT))
+        action = driver.tick(RECEIPT)
+        self.assertEqual((action.kind, action.target), ("key", ESC))
+        self.assertEqual(driver.run.outcome, "verified")
+        self.assertTrue(driver.run.confirmed)
+        self.assertEqual(sum(a.target == INCOME for a in driver.actions), 1)
+        self.assertEqual(driver.run.report().count("Timed out"), 0)
+
+    def test_loading_budget_ends_a_run_that_never_becomes_readable(self):
+        driver = Driver(self, read_only=False, navigate_timeout=3.0, step_timeout=2.0,
+                        loading_timeout=20.0)
+        driver.stable(read(HOME))
+        for _ in range(190):
+            driver.tick(read(UNKNOWN))
+        self.assertFalse(driver.run.finished)  # 19 s of loading is still allowed
+        for _ in range(15):
+            driver.tick(read(UNKNOWN))
+            if driver.run.finished:
+                break
+        self.assertTrue(driver.run.finished)
+        self.assertEqual(driver.run.outcome, "timeout")
+        self.assertIn("No readable MENU page for 20s", driver.run.report())
+        self.assertFalse(any(a.target == INCOME for a in driver.actions))
+        self.assertEqual(sum(a.kind == "key" for a in driver.actions), 1)  # only the HOME Esc
+
+    def test_unreadable_start_screen_gets_a_recovery_escape_after_the_grace(self):
+        driver = Driver(self, read_only=False, recover_after=3.0, loading_timeout=60.0)
+
+        def next_recovery(limit):
+            for _ in range(limit):
+                action = driver.tick(read(UNKNOWN))
+                if action is not None:
+                    return action
+            return None
+
+        action = next_recovery(40)
+        self.assertEqual((action.kind, action.target, action.source), ("key", ESC, UNKNOWN))
+        self.assertTrue(action.recovery)
+        self.assertEqual(len(driver.actions), 1)
+        # Another full grace period passes before any further recovery input.
+        for _ in range(25):
+            self.assertIsNone(driver.tick(read(UNKNOWN)))
+        self.assertEqual(len(driver.actions), 1)
+        action = next_recovery(10)
+        self.assertEqual((action.kind, action.target), ("key", ESC))
+        self.assertEqual(len(driver.actions), 2)
+        # Once the main screen is readable the normal flow resumes.
+        driver.assert_action(driver.stable(read(HOME)), "key", ESC, HOME)
 
 
 if __name__ == "__main__":

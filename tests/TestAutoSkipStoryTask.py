@@ -517,6 +517,29 @@ class TestAutoSkipStoryTask(unittest.TestCase):
             call(CURSOR_WAKE_SETTLE_SECONDS),
         ])
 
+    def test_child_session_click_leaves_the_host_cursor_alone(self):
+        class ChildSessionInteraction:
+            __module__ = "ok.device.interaction_methods.child_session"
+
+        task = self.make_task()
+        task.executor.interaction = ChildSessionInteraction()
+        box = SimpleNamespace(x=1000, y=600, width=100, height=40, confidence=0.9)
+        never = Mock(side_effect=AssertionError("must not touch the host cursor"))
+        api = SimpleNamespace(
+            GetCursorPos=never, GetSystemMetrics=never, mouse_event=never, SetCursorPos=never,
+        )
+        with patch.dict(sys.modules, {
+            "win32api": api,
+            "win32con": SimpleNamespace(MOUSEEVENTF_MOVE=1),
+        }):
+            # The agent moves the pointer inside the child session for each click,
+            # so the host pointer neither needs waking nor restoring.
+            self.assertIsNone(task._wake_cursor(box))
+            task._restore_cursor((500, 400))
+        for probe in (api.GetCursorPos, api.GetSystemMetrics, api.mouse_event, api.SetCursorPos):
+            probe.assert_not_called()
+        task.move.assert_not_called()
+
     def test_exported_template_matches_skip_story_screenshot(self):
         root = Path(__file__).resolve().parents[1]
         frame = cv2.imread(str(root / "tests" / "images" / "skip_story_screen.png"))

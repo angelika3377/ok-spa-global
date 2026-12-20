@@ -26,7 +26,7 @@ class TestUiPatchGuard(unittest.TestCase):
         self.assertEqual(pinned.split("==", 1)[1], guard.SUPPORTED_OK_SCRIPT_VERSION)
 
         requirements = (ROOT / "requirements.txt").read_text(encoding="utf-8")
-        self.assertIn(f"ok-script[adb, default, ocr, qt]=={guard.SUPPORTED_OK_SCRIPT_VERSION}", requirements)
+        self.assertIn(f"ok-script[adb,default,ocr,qt]=={guard.SUPPORTED_OK_SCRIPT_VERSION}", requirements)
 
     def test_all_contracts_match_the_installed_upstream(self):
         for feature, requirements in (
@@ -35,6 +35,8 @@ class TestUiPatchGuard(unittest.TestCase):
             ("update-source controls", guard.UPDATE_SOURCE_UI_REQUIREMENTS),
             ("GitHub Mirror update field", guard.UPDATE_MIRROR_UI_REQUIREMENTS),
             ("About changelog", guard.UPDATE_CHANGELOG_UI_REQUIREMENTS),
+            ("run bar launch stage", guard.RUN_BAR_PHASE_REQUIREMENTS),
+            ("child session methods", guard.CHILD_SESSION_METHODS_REQUIREMENTS),
         ):
             with self.subTest(feature=feature):
                 result = guard.check_ui_patch(feature, requirements)
@@ -99,6 +101,9 @@ class TestUiPatchGuard(unittest.TestCase):
             import ok.ui.qt.about.MirrorChyan as mirror_chyan
             import ok.ui.qt.about.AboutTab as about_tab
             import ok.ui.qt.about.UpdateCard as update_card
+            import ok.ui.qt.shell.run_bar as run_bar
+            import ok.ui.qt.child_session.child_session_tab as child_session_tab
+            import ok.device.DeviceManager as device_manager
 
             import src.ui_patch_guard as guard
             import src.ui_polish as ui_polish
@@ -106,6 +111,8 @@ class TestUiPatchGuard(unittest.TestCase):
             import src.update_source_ui as update_source_ui
             import src.update_mirror as update_mirror
             import src.update_changelog_ui as update_changelog_ui
+            import src.run_bar_phase as run_bar_phase
+            import src.child_session_methods as child_session_methods
 
             snapshot = {
                 "TaskIconTile": tasks_page.TaskIconTile,
@@ -127,6 +134,11 @@ class TestUiPatchGuard(unittest.TestCase):
                 "UpdateCard.__init__": update_card.UpdateCard.__init__,
                 "ChangeLogView": update_card.ChangeLogView,
                 "about.ChangeLogView": about_tab.ChangeLogView,
+                "RunBar.refresh": run_bar.RunBar.refresh,
+                "ChildSessionTab.enable_child_sessions": child_session_tab.ChildSessionTab.enable_child_sessions,
+                "ChildSessionTab._on_login_complete": child_session_tab.ChildSessionTab._on_login_complete,
+                "ChildSessionTab.stop_session": child_session_tab.ChildSessionTab.stop_session,
+                "DeviceManager.close": device_manager.DeviceManager.close,
             }
             with patch.object(guard, "installed_ok_script_version", return_value="0.0.0"), \
                     patch.object(guard.logger, "error") as log:
@@ -135,6 +147,8 @@ class TestUiPatchGuard(unittest.TestCase):
                 assert update_source_ui.install_update_source_ui() is False
                 assert update_mirror.install_update_mirror_ui() is False
                 assert update_changelog_ui.install_update_changelog_ui() is False
+                assert run_bar_phase.install_run_bar_phase() is None
+                assert child_session_methods.install_child_session_methods() is False
             current = {
                 "TaskIconTile": tasks_page.TaskIconTile,
                 "TaskRow": tasks_page.TaskRow,
@@ -155,9 +169,14 @@ class TestUiPatchGuard(unittest.TestCase):
                 "UpdateCard.__init__": update_card.UpdateCard.__init__,
                 "ChangeLogView": update_card.ChangeLogView,
                 "about.ChangeLogView": about_tab.ChangeLogView,
+                "RunBar.refresh": run_bar.RunBar.refresh,
+                "ChildSessionTab.enable_child_sessions": child_session_tab.ChildSessionTab.enable_child_sessions,
+                "ChildSessionTab._on_login_complete": child_session_tab.ChildSessionTab._on_login_complete,
+                "ChildSessionTab.stop_session": child_session_tab.ChildSessionTab.stop_session,
+                "DeviceManager.close": device_manager.DeviceManager.close,
             }
             assert current == snapshot
-            assert log.call_count == 5
+            assert log.call_count == 7
             print("UI_PATCH_GUARD_SKIP_OK")
         '''
         result = subprocess.run(

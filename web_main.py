@@ -12,6 +12,7 @@ if __name__ == '__main__':
         'ok-script 3 removed the web frontend; launching the desktop UI. Use main.py instead.',
         FutureWarning,
     )
+    install_ok_compat()
     app = OK(config)
     install_ok_compat(app, mode='minimal')
     app.start()

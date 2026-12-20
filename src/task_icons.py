@@ -24,6 +24,7 @@ TASK_ICON_KEYS = {
     "AutoBattleTask": "battle",
     "AutoResolveTask": "resolve",
     "AutoDodgeTask": "dodge",
+    "AutoRedeemCodeTask": "redeem",
 }
 
 

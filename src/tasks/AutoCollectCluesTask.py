@@ -7,6 +7,7 @@ import numpy as np
 from ok import Logger
 from src.combat_input import combat_input
 from src.diagnostic_log import record_diagnostic
+from src.frame_geometry import ASPECT_RATIO, ASPECT_TOLERANCE
 from src.task_diagnostics import describe_box, record_poll
 from src.tasks.GameTriggerTask import GameTriggerTask
 from src.task_icons import task_icon
@@ -18,6 +19,14 @@ logger = Logger.get_logger(__name__)
 # 「线索1」「线索2」「线索3」只是同一类线索图标的三个外观样本，并不是三种不同的线索；
 # 每次画面上可以出现任意数量，命中的外观样本由 deduplicate_clue_boxes 合并。
 CLUE_INTERFACE_TEMPLATE = "线索收集界面"
+# 16:9 下界面标题固定在右上角（1920x1080 实测位于 x=1443..1645、y=144..202），
+# 只在该区域附近查找，避免在普通探索画面每轮都全帧匹配而阻塞其他触发任务。
+# 16:9 未命中时不能回退到全帧：普通画面本来就没有标题，回退会重新引入整轮延迟；
+# 仍在寻找线索的暗屏由下方右下角的「寻找线索操作提示」兜底。
+CLUE_INTERFACE_SEARCH_X = 0.68
+CLUE_INTERFACE_SEARCH_Y = 0.07
+CLUE_INTERFACE_SEARCH_TO_X = 0.94
+CLUE_INTERFACE_SEARCH_TO_Y = 0.25
 CLUE_TEMPLATES = ("线索1", "线索2", "线索3")
 # 线索的光芒会随动画变化，但中心白色靶心较稳定；补充它以便识别新的光线外观。
 CLUE_CORE_TEMPLATE = "线索核心"
@@ -61,6 +70,18 @@ SAME_CLUE_CENTER_DISTANCE = 0.025
 SAME_CLUE_IOU = 0.3
 # 点击后图标可能还会停留一会儿：期间先跳过它去点其它线索；若它一直没消失，超时后允许重试。
 SAME_CLUE_REARM_SECONDS = 5.0
+
+
+def _is_16x9_frame(frame):
+    shape = getattr(frame, "shape", None)
+    if shape is None or len(shape) < 2:
+        return False
+    height, width = shape[:2]
+    return (
+        height > 0
+        and width > 0
+        and abs(width / height - ASPECT_RATIO) <= ASPECT_TOLERANCE
+    )
 
 
 def _center(box):
@@ -246,15 +267,21 @@ class AutoCollectCluesTask(ForegroundGuard, GameTriggerTask):
             return False
 
         threshold = float(self.config.get("Match Threshold", 0.8))
-        # 先在整帧确认「线索收集」界面标记；标题没识别到时，用右下角的寻找线索操作提示兜底。
+        # 16:9 的界面标题只存在于右上角，定点查找以避免普通探索画面每轮全帧匹配。
+        # 旧 16:10 等非 16:9 画面保留整帧查找兼容；标题没识别到时用右下角的寻找线索操作提示兜底。
+        if _is_16x9_frame(frame):
+            search_x, search_y = CLUE_INTERFACE_SEARCH_X, CLUE_INTERFACE_SEARCH_Y
+            search_to_x, search_to_y = CLUE_INTERFACE_SEARCH_TO_X, CLUE_INTERFACE_SEARCH_TO_Y
+        else:
+            search_x, search_y, search_to_x, search_to_y = 0, 0, 1, 1
         interface_box = self.find_one(
             CLUE_INTERFACE_TEMPLATE,
             threshold=threshold,
             frame=frame,
-            x=0,
-            y=0,
-            to_x=1,
-            to_y=1,
+            x=search_x,
+            y=search_y,
+            to_x=search_to_x,
+            to_y=search_to_y,
         )
         search_prompt_box = None
         if not interface_box:

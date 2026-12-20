@@ -14,8 +14,6 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-from src.action_gateway import ActionGateway
-from src.action_journal import ActionJournal
 from src.daily import ModuleResult
 from src.daily_rewards import RewardsError
 from src.daily_rewards_reader import gray
@@ -574,27 +572,14 @@ class TestTrainingRunnerGuard(unittest.TestCase):
         self.assertEqual(flow.calls, [])
         self.assertTrue(flow.released)
 
-    def test_pending_training_guard_blocks_even_before_capture(self):
-        with TemporaryDirectory() as temp:
-            gateway = ActionGateway(ActionJournal(Path(temp) / "training-guard.json"))
-            gateway.arm("training", "2 run(s), 60 stamina")
-            session = FakeSession(claim_frame(), task=FakeOcrTask([]))
-            report = TrainingRunner(session, dungeon="实战锻炼", gateway=gateway,
-                                    stability_timeout=.03, poll=.001).run()
-            self.assertEqual(report.outcome, "blocked")
-            self.assertTrue(report.guard_pending)
-            self.assertEqual(session.clicks, [])
-            self.assertTrue(gateway.pending())
-
-
 class TestTrainingRunnerFlow(unittest.TestCase):
-    def make_runner(self, flow, *, gateway=None, mode="until_empty",
+    def make_runner(self, flow, *, mode="until_empty",
                     limit_runs=3, multiplier="auto"):
         session = FakeSession(world(), task=FakeOcrTask([]))
         runner = TrainingRunner(
             session, dungeon="实战锻炼", mode=mode, limit_runs=limit_runs,
-            multiplier=multiplier, gateway=gateway, stability_timeout=.03,
-            poll=.001, combat_timeout=12)
+            multiplier=multiplier, stability_timeout=.03, poll=.001,
+            combat_timeout=12)
         runner.flow = flow
         return runner, session
 
@@ -607,7 +592,6 @@ class TestTrainingRunnerFlow(unittest.TestCase):
         self.assertTrue(report.returned_home)
         self.assertEqual((report.confirmed_runs, report.confirmed_points), (2, 90))
         self.assertEqual(report.started_battles, 2)
-        self.assertFalse(report.guard_pending)
         self.assertEqual(session.clicks, [])
         self.assertEqual(session.keys, [])
         self.assertEqual(flow.calls, [
@@ -669,25 +653,21 @@ class TestTrainingRunnerFlow(unittest.TestCase):
         self.assertEqual(sum(1 for call in flow.calls if call[0] == "confirm"), 2)
 
     def test_retry_rejection_after_a_verified_receipt_is_partial_and_does_not_reenter(self):
-        with TemporaryDirectory() as temp:
-            gateway = ActionGateway(ActionJournal(Path(temp) / "training-guard.json"))
-            flow = _FakeTrainingFlow([90], retry_error="未确认结算页的再来一次按钮")
-            runner, session = self.make_runner(flow, gateway=gateway)
-            report = runner.run()
-            self.assertEqual(report.outcome, "partial")
-            self.assertTrue(report.claim_confirmed)
-            self.assertFalse(report.returned_home)
-            self.assertEqual((report.confirmed_runs, report.confirmed_points), (1, 60))
-            self.assertFalse(report.guard_pending)
-            self.assertFalse(gateway.pending())
-            self.assertIn("未确认结算页的再来一次按钮", report.reason)
-            self.assertEqual([call[0] for call in flow.calls], [
-                "goto_list", "enter", "choose_rate", "confirm", "wait", "retry",
-            ])
-            self.assertEqual(sum(1 for call in flow.calls if call[0] == "goto_list"), 1)
-            self.assertNotIn("exit_result", [call[0] for call in flow.calls])
-            self.assertEqual(session.clicks, [])
-            self.assertTrue(flow.released)
+        flow = _FakeTrainingFlow([90], retry_error="未确认结算页的再来一次按钮")
+        runner, session = self.make_runner(flow)
+        report = runner.run()
+        self.assertEqual(report.outcome, "partial")
+        self.assertTrue(report.claim_confirmed)
+        self.assertFalse(report.returned_home)
+        self.assertEqual((report.confirmed_runs, report.confirmed_points), (1, 60))
+        self.assertIn("未确认结算页的再来一次按钮", report.reason)
+        self.assertEqual([call[0] for call in flow.calls], [
+            "goto_list", "enter", "choose_rate", "confirm", "wait", "retry",
+        ])
+        self.assertEqual(sum(1 for call in flow.calls if call[0] == "goto_list"), 1)
+        self.assertNotIn("exit_result", [call[0] for call in flow.calls])
+        self.assertEqual(session.clicks, [])
+        self.assertTrue(flow.released)
 
     def test_retry_keeps_auto_multiplier_for_the_next_round(self):
         flow = _FakeTrainingFlow([150])
@@ -709,54 +689,41 @@ class TestTrainingRunnerFlow(unittest.TestCase):
         ])
         self.assertEqual(sum(1 for call in flow.calls if call[0] in ("enter", "goto_list")), 2)
 
-    def test_claim_click_failure_leaves_guard_pending_and_never_waits_for_result(self):
-        with TemporaryDirectory() as temp:
-            gateway = ActionGateway(ActionJournal(Path(temp) / "training-guard.json"))
-            flow = _FakeTrainingFlow([90], fail_confirm=True)
-            runner, _ = self.make_runner(flow, gateway=gateway)
-            report = runner.run()
-            self.assertEqual(report.outcome, "failed")
-            self.assertFalse(report.claim_confirmed)
-            self.assertEqual((report.confirmed_runs, report.confirmed_points), (0, 0))
-            self.assertTrue(report.guard_pending)
-            self.assertTrue(gateway.pending())
-            self.assertEqual([call[0] for call in flow.calls],
-                             ["goto_list", "enter", "choose_rate", "confirm"])
-            self.assertNotIn("wait", [call[0] for call in flow.calls])
-            self.assertNotIn("exit_result", [call[0] for call in flow.calls])
+    def test_claim_click_failure_stops_without_waiting_for_result(self):
+        flow = _FakeTrainingFlow([90], fail_confirm=True)
+        runner, _ = self.make_runner(flow)
+        report = runner.run()
+        self.assertEqual(report.outcome, "failed")
+        self.assertFalse(report.claim_confirmed)
+        self.assertEqual((report.confirmed_runs, report.confirmed_points), (0, 0))
+        self.assertEqual([call[0] for call in flow.calls],
+                         ["goto_list", "enter", "choose_rate", "confirm"])
+        self.assertNotIn("wait", [call[0] for call in flow.calls])
+        self.assertNotIn("exit_result", [call[0] for call in flow.calls])
 
     def test_stale_claim_check_stops_before_authorising_or_clicking(self):
-        with TemporaryDirectory() as temp:
-            gateway = ActionGateway(ActionJournal(Path(temp) / "training-guard.json"))
-            flow = _FakeTrainingFlow([90])
+        flow = _FakeTrainingFlow([90])
 
-            def stale(claim_view, *, on_verified=None):
-                flow._record("confirm", claim_view.page)
-                raise RuntimeError("领奖页面已变化")
+        def stale(claim_view, *, on_verified=None):
+            flow._record("confirm", claim_view.page)
+            raise RuntimeError("领奖页面已变化")
 
-            flow.confirm_claim = stale
-            runner, _ = self.make_runner(flow, gateway=gateway)
-            report = runner.run()
-            self.assertEqual(report.outcome, "failed")
-            self.assertIn("未发送领取点击", report.reason)
-            self.assertFalse(report.guard_pending)
-            self.assertFalse(gateway.pending())
-            self.assertFalse((Path(temp) / "training-guard.json").exists())
-            self.assertEqual([call[0] for call in flow.calls],
-                             ["goto_list", "enter", "choose_rate", "confirm"])
+        flow.confirm_claim = stale
+        runner, _ = self.make_runner(flow)
+        report = runner.run()
+        self.assertEqual(report.outcome, "failed")
+        self.assertIn("未发送领取点击", report.reason)
+        self.assertEqual([call[0] for call in flow.calls],
+                         ["goto_list", "enter", "choose_rate", "confirm"])
 
-    def test_unconfirmed_settlement_keeps_guard_closed(self):
-        with TemporaryDirectory() as temp:
-            gateway = ActionGateway(ActionJournal(Path(temp) / "training-guard.json"))
-            flow = _FakeTrainingFlow([90], fail_wait=True)
-            runner, _ = self.make_runner(flow, gateway=gateway)
-            report = runner.run()
-            self.assertEqual(report.outcome, "failed")
-            self.assertFalse(report.claim_confirmed)
-            self.assertTrue(report.guard_pending)
-            self.assertTrue(gateway.pending())
-            self.assertIn(("wait", ("result",), True, "double"), flow.calls)
-            self.assertNotIn("exit_result", [call[0] for call in flow.calls])
+    def test_unconfirmed_settlement_stops_without_retrying(self):
+        flow = _FakeTrainingFlow([90], fail_wait=True)
+        runner, _ = self.make_runner(flow)
+        report = runner.run()
+        self.assertEqual(report.outcome, "failed")
+        self.assertFalse(report.claim_confirmed)
+        self.assertIn(("wait", ("result",), True, "double"), flow.calls)
+        self.assertNotIn("exit_result", [call[0] for call in flow.calls])
 
     def test_entrance_view_after_exit_is_not_reported_as_world(self):
         flow = _FakeTrainingFlow([90], exit_page="gate_walk")
@@ -1847,6 +1814,7 @@ class TestTrainingForegroundClick(unittest.TestCase):
 class TestAutoTrainingIntegration(unittest.TestCase):
     def make_task(self):
         task = AutoDailyTask(Mock(), None)
+        task._enabled = True  # executor enables a task before run()
         task.config = dict(task.default_config)
         task.config.update({"Run Auto Training": True, "Read Only (No Claim)": False,
                             "Claim Daily Rewards": False})
@@ -1859,8 +1827,6 @@ class TestAutoTrainingIntegration(unittest.TestCase):
         self.temp = Path(tmp.name)
         self.report_dir = self.temp / "reports" / "daily"
         task._reports_dir = lambda: self.report_dir
-        from src.estate_guard import EstateGuard
-        task._guard = EstateGuard(self.temp / "configs" / "estate-guard.json")
         return task
 
     @staticmethod
@@ -1875,7 +1841,7 @@ class TestAutoTrainingIntegration(unittest.TestCase):
     def training_result(status="completed"):
         report = TrainingReport(outcome=("completed" if status == "completed" else "failed"),
                                 returned_home=True, claim_confirmed=status == "completed",
-                                guard_pending=status == "blocked", mode="fixed",
+                                mode="fixed",
                                 requested_runs=3, confirmed_runs=(3 if status == "completed" else 0),
                                 confirmed_points=(90 if status == "completed" else 0))
         result = ModuleResult(module="auto_training", status=status,
@@ -1908,22 +1874,46 @@ class TestAutoTrainingIntegration(unittest.TestCase):
         self.assertEqual([m["module"] for m in report["modules"]],
                          ["auto_training", "city_estate"])
 
-    def test_failed_training_skips_estate_and_rewards_and_keeps_failure(self):
+    def test_failed_training_does_not_skip_estate_and_rewards(self):
         task = self.make_task()
         task.config["Claim Daily Rewards"] = True
-        task._run_training = Mock(return_value=self.training_result("failed"))
-        with patch.object(AutoDailyTask.__mro__[1], "run") as estate, \
-                patch.object(task, "_run_rewards") as rewards, \
+        order = []
+        def training():
+            order.append("training")
+            return self.training_result("failed")
+        def estate():
+            order.append("estate")
+            return self.fake_estate(task)
+        def rewards(sections=None):
+            order.append(("rewards", list(sections)))
+            return ModuleResult(
+                module="daily_rewards", status="completed", success=True,
+                outcome="; ".join(f"{name}=claimed" for name in sections),
+                returned_home=True, claim_confirmed=True,
+                steps={name: "completed" for name in sections},
+            )
+        task._run_training = training
+        task._run_rewards = rewards
+        with patch.object(AutoDailyTask.__mro__[1], "run", side_effect=estate) as estate_mock, \
                 patch("src.tasks.AutoDailyTask.record_event"), \
                 patch("src.tasks.AutoDailyTask.record_diagnostic", return_value=""):
             self.assertFalse(task.run())
-        estate.assert_not_called()
-        rewards.assert_not_called()
+        self.assertEqual(order, ["training", "estate",
+                                 ("rewards", ["roam", "pass", "plan"])])
+        estate_mock.assert_called_once()
         report = self.saved_report()
         self.assertEqual(report["status"], "failed")
-        self.assertEqual([m["module"] for m in report["modules"]], ["auto_training"])
-        self.assertIn("Skipped remaining daily steps after Auto Training ended as failed: "
-                      "estate, roam, pass, plan.", report["message"])
+        self.assertEqual([m["module"] for m in report["modules"]],
+                         ["auto_training", "city_estate", "daily_rewards"])
+        self.assertEqual([m["status"] for m in report["modules"]],
+                         ["failed", "completed", "completed"])
+        self.assertIn(
+            "Step results: Auto Training=failed; City Estate income=completed; "
+            "Roam rewards=completed; Truthfinder's Warrant rewards=completed; "
+            "Phase Plan rewards=completed.",
+            report["message"],
+        )
+        self.assertNotIn("Skipped remaining daily steps", report["message"])
 
     def test_wrong_start_page_is_explained_and_normal_daily_still_runs(self):
         task = self.make_task()
@@ -1994,8 +1984,7 @@ class TestAutoTrainingIntegration(unittest.TestCase):
         training.run.return_value = TrainingReport(outcome="failed", mode="until_empty",
                                                    dungeon=dungeon)
         with patch("src.tasks.AutoDailyTask.TrainingRunner", return_value=training) as factory, \
-                patch("src.tasks.AutoDailyTask.TaskRewardsSession"), \
-                patch("src.tasks.AutoDailyTask.ActionGateway"):
+                patch("src.tasks.AutoDailyTask.TaskRewardsSession"):
             task._run_training()
         self.assertEqual(factory.call_args.kwargs["dungeon"], dungeon)
 
@@ -2003,8 +1992,7 @@ class TestAutoTrainingIntegration(unittest.TestCase):
         task = self.make_task()
         self.assertEqual(task.config[TRAINING_DUNGEON_CATEGORY], NOT_SELECTED)
         with patch("src.tasks.AutoDailyTask.TrainingRunner") as factory, \
-                patch("src.tasks.AutoDailyTask.TaskRewardsSession"), \
-                patch("src.tasks.AutoDailyTask.ActionGateway"):
+                patch("src.tasks.AutoDailyTask.TaskRewardsSession"):
             report, result = task._run_training()
         factory.assert_not_called()
         self.assertIsNone(result)
@@ -2060,8 +2048,7 @@ class TestAutoTrainingIntegration(unittest.TestCase):
             task = self.make_task()
             task.config.update(overrides)
             with patch("src.tasks.AutoDailyTask.TrainingRunner") as factory, \
-                    patch("src.tasks.AutoDailyTask.TaskRewardsSession"), \
-                    patch("src.tasks.AutoDailyTask.ActionGateway"):
+                    patch("src.tasks.AutoDailyTask.TaskRewardsSession"):
                 report, result = task._run_training()
             factory.assert_not_called()
             self.assertIsNone(result)
@@ -2077,6 +2064,7 @@ class TestAutoTrainingTask(unittest.TestCase):
 
         training = AutoTrainingTask(Mock(), None)
         daily = AutoDailyTask(Mock(), None)
+        daily._enabled = True  # executor enables a task before run()
         other = SimpleNamespace(visible=True)
         executor = SimpleNamespace(onetime_tasks=[daily, training, other], trigger_tasks=[])
 
@@ -2115,6 +2103,7 @@ class TestAutoTrainingTask(unittest.TestCase):
         self.assertTrue(task._reports_dir().as_posix().endswith("reports/training"))
         self.assertNotIn("Run Auto Training", task.default_config)
         daily = AutoDailyTask(Mock(), None)
+        daily._enabled = True  # executor enables a task before run()
         for key in (TRAINING_DUNGEON_CATEGORY, *SUPPORTED_CATEGORIES):
             self.assertTrue(daily.config_type[key]["hidden"])
             standalone_schema = {

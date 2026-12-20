@@ -6,7 +6,6 @@ on:
       - 'v*'
 
 permissions:
-  actions: write
   contents: write
 
 jobs:
@@ -35,17 +34,13 @@ jobs:
       - name: Run unit tests
         run: python run_tests.py
 
-      - name: Set installer version
+      - name: Resolve release version
         shell: pwsh
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           $appVersion = $env:RELEASE_TAG -replace '^v', ''
           "APP_VERSION=$appVersion" >> $env:GITHUB_ENV
-          # Package the tagged checkout with release defaults, leaving source development unchanged.
-          $path = 'src/config.py'
-          $source = Get-Content $path -Raw -Encoding utf8
-          if (!$source.Contains('version = "dev"')) { throw 'Missing development version marker' }
           # Stable: 0.15 / 0.1.5. Test builds keep the stable number and append betaN: 0.15beta1.
           if ($appVersion -notmatch '^\d+\.\d+(\.\d+)?(beta[1-9]\d*)?$') { throw 'Invalid version' }
           if ($appVersion -match 'beta[1-9]\d*$') {
@@ -53,8 +48,8 @@ jobs:
           } else {
             'APP_PRERELEASE=false' >> $env:GITHUB_ENV
           }
-          $source.Replace('version = "dev"', ('version = "' + $appVersion + '"')) | Set-Content $path -Encoding utf8NoBOM -NoNewline
-          python -B -c "from src.config import config; assert not config['mcp']['enabled']"
+          # The action clones the tagged commit; release versions are resolved at runtime in src/config.py.
+          python -B -c "from src.config import config; assert config['version'] == 'dev' and config['mcp']['enabled']"
 
       - name: Build with PyAppify Action
         id: build-app
@@ -74,48 +69,34 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python tools/build_incremental_updates.py --dist pyappify_dist --index pyappify_dist/ok-spa-win32-Global-update.json --repo "${{ github.repository }}" --history-limit 10
+        run: python tools/build_incremental_updates.py --dist pyappify_dist --index pyappify_dist/ok-spa-global-win32-Global-update.json --repo "${{ github.repository }}" --history-limit 10
 
       - name: Verify release artifacts
         if: startsWith(github.ref, 'refs/tags/')
-        run: python tools/verify_release.py --dist pyappify_dist --index pyappify_dist/ok-spa-win32-Global-update.json --expect-version "${{ github.ref_name }}"
+        run: python tools/verify_release.py --dist pyappify_dist --index pyappify_dist/ok-spa-global-win32-Global-update.json --expect-version "${{ github.ref_name }}"
 
       - name: Release
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/')
         with:
-          generate_release_notes: true
+          # A draft is visible to the owner only. Try the installer, then publish it by hand.
+          draft: true
           prerelease: ${{ env.APP_PRERELEASE == 'true' }}
           fail_on_unmatched_files: true
-          # 每条更新公告都必须以下载指引开头；修改说明时不要删除这一段。
           body: |
-            > [!IMPORTANT]
-            > **下载指引**：Windows 用户推荐下载 **`*-setup-*-http-update.exe`**：安装后通过 ZIP 更新，无需 Git 或 pip。也可下载原版 **`*-setup-*.exe`**（使用 Git 和 pip 更新）或 **`*-full-*.zip`** 便携包（完整解压到单独文件夹后运行目录内的启动脚本，内嵌 Python 3.12 与依赖，免安装）。
-            > **HTTP 安装版与原版安装版**请分别安装到独立目录，不要相互覆盖；两者各自使用独立的卸载入口。
-            > **`*-update.json`** 仅用于客户端自动更新，请勿手动下载覆盖。
-            > **自动更新**：客户端会优先下载与当前版本匹配的 `*-patch-*.zip` 增量补丁包，只替换发生变化的文件；没有匹配补丁或补丁校验失败时会自动回退到按需或全量更新。补丁包仅供客户端使用，请勿手动解压覆盖。
-            > 交流 QQ 群：**230128311**
-            > [已有 Mirror酱 CDK？前往 Mirror 酱 高速下载](https://mirrorchyan.com/zh/projects?rid=yiboTvT_ok-spa&source=ok-spa-release)
+            **ok-spa Global** is an unofficial fork of [ok-spa](https://github.com/yiboTvT/ok-spa) for the English client of *Silver Palace*. You do not need to install the official ok-spa first.
 
-            ### ✨ 新功能
+            ### Which file do I need?
 
-            - **异常截图与日志导出**：任务因异常停止时立即将当时的游戏画面保存到 `screenshots/error/`，并在日志中记录对应路径；错误截图不参与普通截图的清理，最多保留最新 40 张。在日志页导出时，错误截图会优先打包，不受「仅最近 24 小时」限制；随后再打包文本日志、近期截图与图片。`logs/` 内的二进制截图不再挤占文本日志的额度，`export_info.txt` 会列出已包含的错误截图与被截断的日志。截图仍遵循隐私遮罩设置。
-            - **F9 运行状态通知**：按 `F9` 启动、暂停、继续或取消启动时，系统托盘通知会提示 ok-spa 当前是「已开启」还是「已关闭」；直接点击界面上的运行按钮不会额外发送这类通知，关闭系统托盘通知后也不会弹出提示。
+            - **`*-setup-*-http-update.exe`** (recommended): installer with Python and all libraries included.
+            - **`*-setup-*.exe`**: the same program, but updates use Git and pip.
+            - **`*-full-*.zip`**: portable version. Extract it to its own folder and start it from there.
+            - `*-update.json` and `*-patch-*.zip` are used by the built-in updater only.
 
-            ### 🚀 优化与修复
+            Install it in its own folder, not over the official ok-spa.
 
-            - **自动收集线索**：点击「结束观察」前增加按钮内文字核对，避免月卡等界面的金色「续订」按钮因外形相似被误判。
-            - **红藤卡牌花色识别**：对低饱和花色图案增加保守的颜色复核（例如绿色羽毛），证据不足时仍保持不确定，不凭猜测继续。
-            - **红藤卡牌等待更稳**：出牌／弃牌后仍立即确认次数变化或换页；长时间未确认时改为约每秒一次的低频观察，超过 60 秒只记录警告，不再停止或禁用任务，也不会重复出牌或弃牌。暂停、停止仍立即生效。
+            The installer is not signed, so Windows may show "Windows protected your PC". Download it only from this page.
+
+            What works on the English client: see [README](https://github.com/angelika3377/ok-spa-global#readme). License: AGPL-3.0.
 
           files: pyappify_dist/*
-
-      - name: Trigger MirrorChyanUploading
-        if: github.repository_owner == 'yiboTvT'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          gh workflow run --repo "$GITHUB_REPOSITORY" mirrorchyan.yml -f tag="$RELEASE_TAG"
-          gh workflow run --repo "$GITHUB_REPOSITORY" mirrorchyan_release_note.yml -f tag="$RELEASE_TAG"

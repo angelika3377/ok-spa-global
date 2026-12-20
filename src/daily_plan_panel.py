@@ -18,9 +18,65 @@ from ok.ui.qt.kit.labels import Label
 from ok.ui.qt.kit.theme import rgba, set_style_property, theme
 from src.daily_plan import (
     DAILY_STEPS, DEFAULT_PLAN_ORDER, ORDER_KEY, DailyStep,
-    migrate_plan, normalize_order, place_step, shift_step, step_text,
+    migrate_plan, normalize_order, place_step, shift_step, step_reason_key,
+    step_state_key, step_text,
 )
 from src.ui_text import tr as _tr
+
+
+# Compact per-step outcome marks shown beside the title after (and during) a run.
+# The colour token is resolved against the active theme on every render.
+_RESULT_VIEWS = {
+    "completed": ("✓", "success"),
+    "failed": ("✗", "danger"),
+    "blocked": ("✗", "danger"),
+    "partial": ("!", "warning"),
+    "stopped": ("✗", "warning"),
+    "skipped": ("–", "text_tertiary"),
+    "off": ("–", "text_tertiary"),
+    "pending": ("·", "text_tertiary"),
+    "running": ("…", "accent"),
+}
+
+
+def _result_tooltip(title: str, state: str, reason: str) -> str:
+    """Return the hover explanation; raw runner details stay available verbatim."""
+    reason = " ".join(str(reason or "").split())
+    if state == "completed":
+        detail = _tr("已完成。", "Completed.")
+    elif state in ("failed", "blocked"):
+        prefix = ("受阻原因：" if state == "blocked" else "失败原因：")
+        prefix_en = ("Blocked: " if state == "blocked" else "Failed: ")
+        detail = (_tr(prefix, prefix_en) + reason) if reason else _tr(
+            "未记录详细原因。", "No details were recorded.",
+        )
+    elif state == "partial":
+        detail = (_tr("部分完成：", "Partially completed: ") + reason) if reason else _tr(
+            "部分步骤未能确认完成。", "Not every part could be confirmed.",
+        )
+    elif state == "stopped":
+        detail = (_tr("运行已停止：", "Stopped: ") + reason) if reason else _tr(
+            "本次运行已停止。", "This run was stopped.",
+        )
+    elif state == "skipped":
+        detail = (_tr("已跳过：", "Skipped: ") + reason) if reason else _tr(
+            "本次未执行。", "Not run in this pass.",
+        )
+    elif state == "off":
+        detail = _tr("此步骤已停用。", "This step is off.")
+    elif state == "pending":
+        detail = _tr("等待本次运行。", "Waiting for this run.")
+    elif state == "running":
+        detail = _tr("正在执行此步骤。", "Running this step.")
+    else:
+        return ""
+    return f"{title}\n{detail}"
+
+
+def _result_color(token: str) -> str:
+    if token == "accent":
+        return theme.accent().name()
+    return theme.color(token).name()
 
 
 def _step_text(step_id: str) -> tuple[str, str, str, str]:
@@ -40,10 +96,9 @@ class _DragHandle(QWidget):
         self.setFixedSize(24, 30)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
-        self.setToolTip(_tr(
-            "拖动调整顺序；聚焦后也可按 ↑ / ↓ 移动。",
-            "Drag to reorder; when focused, press ↑ / ↓ to move.",
-        ))
+        # The grip is a direct-action control. Keep its screen-reader name,
+        # but do not cover the list with a hover card while reordering.
+        self._ok_no_hover_help = True
         self.setAccessibleName(_tr(
             f"拖动排序：{_step_text(step.id)[0]}",
             f"Reorder handle: {_step_text(step.id)[2]}",
@@ -150,6 +205,11 @@ class DailyPlanRow(QFrame):
         self.handle = _DragHandle(step, panel, self)
         self.switch = QCheckBox(self)
         self.switch.setObjectName("dailyRoutineCheck")
+        # Toggling a step needs no hover explanation; also stop tooltip text
+        # inherited from the row's run-result summary while the pointer is on
+        # the checkbox.
+        self.switch._ok_no_hover_help = True
+        self.switch.setToolTip("")
         self.switch.setAccessibleName(_tr("纳入本次日常任务", "Include in this daily routine"))
         self.switch.toggled.connect(self._toggled)
         self.title_label = Label(self.title, "strong", self, word_wrap=True)
@@ -159,6 +219,17 @@ class DailyPlanRow(QFrame):
         self.title_label.setSizePolicy(policy)
         self.title_label.setToolTip(self.title)
         self.title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.result_label = QLabel("", self)
+        self.result_label.setObjectName("dailyStepResult")
+        self.result_label.setFixedSize(22, 24)
+        self.result_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.result_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.result_label.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.result_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.result_label.hide()
+        self._result_key: tuple[str, str] | None = None
+        self._result_state = ""
+        self._result_reason = ""
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(6, 6, 12, 6)
@@ -166,6 +237,7 @@ class DailyPlanRow(QFrame):
         layout.addWidget(self.handle, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(self.switch, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(self.title_label, 1)
+        layout.addWidget(self.result_label, 0, Qt.AlignmentFlag.AlignVCenter)
 
     def _toggled(self, checked: bool) -> None:
         self.enabled_changed.emit(self.step.id, bool(checked))
@@ -184,11 +256,8 @@ class DailyPlanRow(QFrame):
             tip = self._panel._edit_reason or _tr(
                 "当前不能调整日常计划。", "The daily plan cannot be edited right now.",
             )
-            self.switch.setToolTip(tip)
             self.switch.setAccessibleName(f"{self.title}: {tip}")
         else:
-            self.switch.setToolTip(_tr(f"{self.title}：{state_zh}",
-                                       f"{self.title}: {state_en}"))
             self.switch.setAccessibleName(_tr(
                 f"{self.title}：{state_zh}。切换此步骤。",
                 f"{self.title}: {state_en}. Toggle this step.",
@@ -197,16 +266,6 @@ class DailyPlanRow(QFrame):
     def set_order(self, index: int, total: int) -> None:
         editable = self._panel._editing_enabled
         self.handle.setEnabled(editable)
-        if editable:
-            tip = _tr(
-                "拖动调整顺序；聚焦后也可按 ↑ / ↓ 移动。",
-                "Drag to reorder; when focused, press ↑ / ↓ to move.",
-            )
-        else:
-            tip = self._panel._edit_reason or _tr(
-                "当前不能调整顺序。", "The order cannot be changed right now.",
-            )
-        self.handle.setToolTip(tip)
         self.handle.setAccessibleName(_tr(
             f"拖动排序：{self.title}（第 {index + 1} / {total} 步）",
             f"Reorder handle: {self.title} (step {index + 1} of {total})",
@@ -215,6 +274,48 @@ class DailyPlanRow(QFrame):
 
     def set_selected(self, selected: bool) -> None:
         set_style_property(self, "selected", bool(selected))
+
+    def update_result(self, state, reason="") -> None:
+        """Show a compact outcome mark; unchanged state never repaints widgets."""
+        normalized = str(state or "").strip().lower()
+        if normalized not in _RESULT_VIEWS:
+            normalized = ""
+        cleaned = " ".join(str(reason or "").split())
+        key = (normalized, cleaned)
+        if key == self._result_key:
+            return
+        self._result_key = key
+        self._result_state = normalized
+        self._result_reason = cleaned
+        self._render_result()
+
+    def refresh_result_style(self) -> None:
+        """Re-apply the active theme colours without changing the reported state."""
+        self._render_result()
+
+    def _render_result(self) -> None:
+        state = self._result_state
+        view = _RESULT_VIEWS.get(state)
+        if view is None:
+            self.result_label.hide()
+            self.result_label.clear()
+            self.setToolTip("")
+            return
+        glyph, color_token = view
+        tooltip = _result_tooltip(self.title, state, self._result_reason)
+        self.result_label.setText(glyph)
+        self.result_label.setStyleSheet(
+            "QLabel#dailyStepResult {"
+            f" color: {_result_color(color_token)};"
+            " background: transparent; border: none;"
+            " font-weight: 700; padding: 0px; }"
+        )
+        self.result_label.setToolTip(tooltip)
+        self.result_label.setAccessibleName(tooltip.replace("\n", "："))
+        # The label is mouse-transparent so clicks still select the row; the
+        # row carries the same tooltip, so hovering the mark shows the reason.
+        self.setToolTip(tooltip)
+        self.result_label.show()
 
     def mouseReleaseEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(
@@ -352,6 +453,23 @@ class DailyPlanPanel(QWidget):
             f"QFrame#dailyRoutineRow:focus, QFrame#dailyRoutineOverview:focus {{"
             f" border-color: {accent.name()}; }}"
         )
+        for row in self.rows.values():
+            row.refresh_result_style()
+
+    def update_results(self, info=None) -> None:
+        """Mirror the task's persisted step states/reasons onto the rows."""
+        if info is None:
+            info = getattr(self.task, "info", None)
+        if not isinstance(info, dict):
+            info = {}
+        for step in DAILY_STEPS:
+            row = self.rows.get(step.id)
+            if row is None:
+                continue
+            row.update_result(
+                info.get(step_state_key(step.id)),
+                info.get(step_reason_key(step.id), ""),
+            )
 
     # -- data -----------------------------------------------------------------
     def _enabled_count(self) -> int:

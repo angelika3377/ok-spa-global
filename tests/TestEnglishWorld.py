@@ -42,13 +42,31 @@ class TestEnglishWorld(unittest.TestCase):
         self.assertTrue(runner._home())
         self.assertEqual(session.press.call_count, 3)
 
-    def test_unrecognized_world_is_tried_only_once_and_saved(self):
+    def test_unrecognized_world_gets_few_escapes_and_is_saved(self):
         runner, session = self.runner(["unknown"])
         runner._roam = runner._ensure_home
         report = runner.run()
         self.assertFalse(report.returned_home)
-        self.assertEqual(session.press.call_count, 10)
+        # One blind Esc per attempt to return; more would keep toggling the menu.
+        self.assertEqual(session.press.call_count, 3)
         self.assertEqual(session.save_frame.call_args_list[0].args, ("world-not-recognized",))
+
+    def test_next_section_runs_after_a_failure_unless_a_gauntlet_is_open(self):
+        for inside in (False, True):
+            runner, session = self.runner(["todo", "world"])
+            runner.enabled_sections = ["roam", "plan"]
+            runner._plan = Mock()
+
+            def roam():
+                runner._leave_map_open = True
+                runner.in_gauntlet = inside
+                raise RewardsError("unknown page")
+            runner._roam = roam
+            report = runner.run()
+            self.assertEqual(runner._plan.called, not inside)
+            self.assertEqual(runner._leave_map_open, inside)
+            self.assertEqual(session.press.called, not inside)
+            self.assertEqual(report.sections["roam"], "failed")
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ logger = Logger.get_logger(__name__)
 
 # Keep this in sync with the exact pin in pyproject.toml.  The UI patches are
 # written and tested against this build of ok-script.
-SUPPORTED_OK_SCRIPT_VERSION = "3.0.27b7"
+SUPPORTED_OK_SCRIPT_VERSION = "3.0.31"
 
 UI_POLISH_REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "ok.ui.qt.tasks.tasks_page": (
@@ -76,6 +76,26 @@ TEMPLATE_GROUPS_REQUIREMENTS: dict[str, tuple[str, ...]] = {
         "TemplateTab._update_selection_buttons",
         "TemplateTab.delete_image",
         "TemplateTab._add_image_to_coco",
+    ),
+}
+
+RUN_BAR_PHASE_REQUIREMENTS: dict[str, tuple[str, ...]] = {
+    "ok.ui.qt.shell.run_bar": (
+        "RunBar",
+        "RunBar.refresh",
+    ),
+}
+
+CHILD_SESSION_METHODS_REQUIREMENTS: dict[str, tuple[str, ...]] = {
+    "ok.ui.qt.child_session.child_session_tab": (
+        "ChildSessionTab",
+        "ChildSessionTab.enable_child_sessions",
+        "ChildSessionTab._on_login_complete",
+        "ChildSessionTab.stop_session",
+    ),
+    "ok.device.DeviceManager": (
+        "DeviceManager",
+        "DeviceManager.close",
     ),
 }
 

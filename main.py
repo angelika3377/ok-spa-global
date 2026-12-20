@@ -10,7 +10,7 @@ def prepare_portable_runtime():
     """Promote the bundled launcher after updating an older portable install.
 
     Older pyappify updaters only replace files inside data/apps/<name>/.  The
-    launcher shipped by pyappify 1.0.29 is copied up to the app directory on
+    launcher shipped by pyappify 1.0.30 is copied up to the app directory on
     the next start.  Never pass guessed hashes for launchers from other apps.
     """
     if not pyappify.is_package_install():

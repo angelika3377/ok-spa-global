@@ -40,13 +40,15 @@ GAUNTLET_CATEGORY = {name: category for category, names in GAUNTLET_CATEGORIES.i
 VITALITY_TARGETS = tuple(GAUNTLET_CATEGORY)
 TEMPLATES_PATH = Path(__file__).resolve().parent.parent / "assets" / "daily" / "ui.npz"
 
-# The world HUD keycaps stay opaque on both light and dark scenery; the cropped
-# lettering is the fallback when the surrounding icon is brighter than usual.
+# Keycap crops used by world_key.  Alt is contextual and Tab drops below the
+# match cutoff after some UI pages close, while H stays sharp on real world
+# captures (and is absent from menu/receipt captures).
 _KEYCAPS = {
     "mini_alt": (5, 4, 37, 15),
     "mini_tab": (58, 4, 84, 16),
     "mini_h": (40, 5, 53, 19),
 }
+_WORLD_KEYS = ("mini_h",)
 
 # The 1920x1080 client resampled to 1280x720 keeps the Tab keycap at .844-.850
 # on real world captures; receipt and menu captures stay below .32.
@@ -224,7 +226,9 @@ class RewardsReader:
         return ""
 
     def world(self, g):
-        return (all(self.tpl.world_key(g, key) for key in _KEYCAPS)
+        # The Alt keycap is only shown while a contextual prompt exists, so it
+        # is not required.
+        return (all(self.tpl.world_key(g, key) for key in _WORLD_KEYS)
                 or self._english_world(g))
 
     def _english_world(self, g):
@@ -525,19 +529,49 @@ class RewardsReader:
                    and 840 < x < 1035 and 640 < y < 680]
         return targets[0] if len(targets) == 1 else None
 
-    def stage_reward(self, img):
+    def stage_rewards(self, img):
+        """Every red-dotted 领取 button on the Stage Plan page, left to right.
+
+        ``None`` when the frame is not the Stage Plan page and ``()`` when no
+        claim is ready.  Several completed stages can be claimable at once, so
+        every template peak is checked instead of only the strongest match.
+        """
         if self.scene(img) != "plan":
             return None
         g = gray(img)
         if self.task is not None and not (self.tpl.visible(g, "plan") and self.tpl.visible(g, "plan_bar")):
             buttons = self.words(img, 25, 524, 1240, 594, .83, 2.5)
-            for label, x, y in sorted(buttons, key=lambda row: row[1]):
-                if (label.casefold() == "claim" and 110 <= x <= 1160 and 545 <= y <= 580
-                        and self.tpl.red(img, x + 101, y - 269, 12)):
-                    return x, y
+            return tuple(sorted((x, y) for label, x, y in buttons
+                                if label.casefold() == "claim" and 110 <= x <= 1160 and 545 <= y <= 580
+                                and self.tpl.red(img, x + 101, y - 269, 12)))
+        template = self.tpl.bank["plan_claim"]
+        h, w = template.shape
+        x, y, right, bottom = (22, 510, 1245, 615)
+        roi = g[y:bottom, x:right]
+        if roi.shape[0] < h or roi.shape[1] < w:
             return ()
-        point = self.tpl.locate(g, "plan_claim", (22, 510, 1245, 615), .82)
-        return point if point and self.tpl.red(img, point[0] + 101, point[1] - 269, 12) else ()
+        scores = cv2.matchTemplate(roi, template, cv2.TM_CCOEFF_NORMED)
+        floor = max(4, .43 * template.std())
+        points = []
+        while True:
+            _, score, _, (u, v) = cv2.minMaxLoc(scores)
+            if score < .82:
+                break
+            # Hide this peak and its slopes so the next-best button is read next.
+            scores[max(0, v - h // 2):v + h // 2 + 1,
+                   max(0, u - w // 2):u + w // 2 + 1] = -1
+            if roi[v:v + h, u:u + w].std() < floor:
+                continue
+            cx, cy = x + u + w // 2, y + v + h // 2
+            if self.tpl.red(img, cx + 101, cy - 269, 12):
+                points.append((cx, cy))
+        return tuple(sorted(points))
+
+    def stage_reward(self, img):
+        points = self.stage_rewards(img)
+        if points is None:
+            return None
+        return points[0] if points else ()
 
     # ---- OCR --------------------------------------------------------
     def words(self, image, x, y, right, bottom, threshold=.83, scale=1.0):

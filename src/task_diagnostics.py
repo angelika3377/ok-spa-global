@@ -11,6 +11,7 @@ import functools
 import inspect
 import numbers
 import time
+from pathlib import Path
 
 from ok import TriggerTask
 
@@ -90,6 +91,29 @@ def _result_value(result):
 
 
 def _wrap_run(original):
+    def failure_site(exc):
+        """Innermost frame outside this module: relative file, line and function."""
+
+        traceback = exc.__traceback__
+        chosen = None
+        while traceback is not None:
+            code = traceback.tb_frame.f_code
+            if code.co_filename != __file__:
+                chosen = (code, traceback.tb_lineno)
+            traceback = traceback.tb_next
+        if chosen is None:
+            return None
+        code, line = chosen
+        filename = code.co_filename or ""
+        if filename.startswith("<"):
+            relative = filename
+        else:
+            try:
+                relative = Path(filename).resolve().relative_to(Path(__file__).resolve().parent.parent).as_posix()
+            except (OSError, ValueError):
+                relative = "<external>/" + Path(filename).name
+        return {"file": relative, "line": line, "function": code.co_name}
+
     @functools.wraps(original)
     def wrapped(self, *args, **kwargs):
         if isinstance(self, TriggerTask):
@@ -101,6 +125,7 @@ def _wrap_run(original):
                     "run_error",
                     error_type=type(exc).__name__,
                     error=str(exc),
+                    failure_site=failure_site(exc),
                 )
                 raise
 
@@ -115,6 +140,7 @@ def _wrap_run(original):
                 duration_ms=_elapsed_ms(started),
                 error_type=type(exc).__name__,
                 error=str(exc),
+                failure_site=failure_site(exc),
             )
             raise
         record_diagnostic(

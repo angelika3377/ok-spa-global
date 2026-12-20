@@ -8,7 +8,7 @@ from src.config import config
 
 
 QQ_GROUP_URL = 'https://qm.qq.com/q/gkZUCKG3x6'
-GITHUB_URL = 'https://github.com/yiboTvT/ok-spa'
+GITHUB_URL = 'https://github.com/angelika3377/ok-spa-global'
 DOWNLOAD_URL = f'{GITHUB_URL}/releases/latest'
 FAQ_URL = 'https://yibotvt.github.io/docs/faq/'
 

@@ -444,6 +444,31 @@ class HeldInputTests(unittest.TestCase):
         # An unrelated interaction must not be mistaken for the PyDirect backend.
         self.assertFalse(_raw_release(object(), "key", "space"))
 
+    def test_child_session_raw_release_sends_agent_up_commands(self):
+        class ChildSessionInteraction:
+            __module__ = "ok.device.interaction_methods.child_session"
+
+            def __init__(self):
+                self.calls = []
+
+            def mouse_up(self, key="left"):
+                self.calls.append(("mouse_up", key))
+
+            def send_key_up(self, key):
+                self.calls.append(("send_key_up", key))
+
+        executor = FakeExecutor()
+        interaction = ChildSessionInteraction()
+        executor.interaction = interaction
+        mark_held(executor.current_task, "mouse", "Left")
+        mark_held(executor.current_task, "key", "SPACE")
+        # The agent releases inside the child session; no host focus gate applies.
+        self.assertEqual(release_held_inputs(executor), 2)
+        self.assertEqual(interaction.calls, [
+            ("mouse_up", "left"), ("send_key_up", "space"),
+        ])
+        self.assertEqual(held_controls(executor), frozenset())
+
     def test_release_uses_raw_backend_clears_tracking_and_notifies_once(self):
         executor = FakeExecutor()
         listener_calls = []
