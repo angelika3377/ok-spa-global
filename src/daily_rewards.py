@@ -21,6 +21,7 @@ run starts from the live page state again, so an unconfirmed claim can never
 lock later runs.
 """
 from dataclasses import dataclass, field
+from pathlib import Path
 import time
 
 import cv2
@@ -225,6 +226,9 @@ class TaskRewardsSession:
             pass
 
 
+#: How long a step waits for the player to release a held key or button.
+USER_WAIT_SECONDS = 60
+
 #: Time for walking to the reward before the player is asked to do it.
 REWARD_WALK_SECONDS = 90
 
@@ -360,6 +364,7 @@ class DailyRewardsRunner:
         self.minimum_wait = 0
         #: The character is inside a gauntlet: Esc and city navigation make no sense there.
         self.in_gauntlet = False
+        self._training_entered = False
         # A multi-pass daily plan can call the same runner more than once.  In
         # that case a section outside this call is not "disabled"; the caller
         # only needs the results for the steps in this pass.
@@ -898,7 +903,7 @@ class DailyRewardsRunner:
             self.report.sections["roam"] = "not_enough_vitality"
             self._leave_map_open = False
             return
-        self.in_gauntlet = True
+        self.in_gauntlet = self._training_entered = True
         self._click(1114, 660)
         while left >= 30:
             opened = self._fight(tasks)
@@ -1130,6 +1135,32 @@ class DailyRewardsRunner:
         self._ensure_home()
 
     # ---- entry point ------------------------------------------------
+    def _run_section(self, name):
+        """Run one section; start it again if the player's own click got in between.
+
+        The refused input was never sent and the page may have changed, so the
+        section starts from the main screen with new readings.  A section with an
+        unproven claim, or one that already spent Vitality, is never started again.
+        """
+        self._training_entered = False
+        for attempt in range(3):
+            try:
+                return getattr(self, f"_{name}")()
+            except RewardsError as exc:
+                if (exc.code != "user_busy" or attempt == 2 or self._active_claim is not None
+                        or self._training_entered or self._leave_map_open):
+                    raise
+                deadline = self._clock() + USER_WAIT_SECONDS
+                while self._held():
+                    if self.session.stopped():
+                        raise RewardsError(STOPPED_MESSAGE, code="stopped") from exc
+                    if self._clock() >= deadline:
+                        raise
+                    self._wait(self.poll)
+                self._note(f"{name}: a held key or mouse button was released; starting this step again.")
+                if not self._home():
+                    raise
+
     def run(self):
         self._leave_map_open = False
         self.report = RewardsReport()
@@ -1138,7 +1169,7 @@ class DailyRewardsRunner:
         try:
             for position, name in enumerate(self.enabled_sections):
                 try:
-                    getattr(self, f"_{name}")()
+                    self._run_section(name)
                 except RewardsError as exc:
                     error = exc
                 except Exception as exc:  # unexpected -> fail closed, never retry

@@ -155,6 +155,7 @@ class EstateRun:
         self.notes = []
         self.menu_retry = None
         self.income_rechecks = 0
+        self.claimed_at = None
 
     def _send(self, action):
         self.session.reset()
@@ -283,8 +284,8 @@ class EstateRun:
 
         if now >= self.deadline:
             if self.pending:
-                return self._finish("unconfirmed",
-                                    "Receipt not confirmed before the timeout. Stopped; no retry was made.")
+                return self._leave_unconfirmed(
+                    "Receipt not confirmed before the timeout. Stopped; no retry was made.", view, now)
             if self.returning:
                 text = ("Ordinary-income receipt was verified, but returning to the main screen "
                         "was not confirmed." if self.confirmed
@@ -346,9 +347,26 @@ class EstateRun:
                                 "region; no click was sent.")
         self.before = view
         self.pending = INCOME
+        self.claimed_at = float(now)
         self.expected = ESTATE
         self.deadline = float(now) + self.step_timeout
         return self._send(EstateAction("click", INCOME, point, ESTATE))
+
+    def _leave_unconfirmed(self, note, view, now):
+        """Give up on the receipt, but back out so that the next step can start.
+
+        Only the back key is sent from here on; the claim is never clicked again.
+        """
+        self.pending = None
+        self.notes.append(f"Before the claim: {self.before.describe()}. Last reading: {view.describe()}.")
+        return self._finish_leave("unconfirmed", note, now)
+
+    def _cleared(self, view, now):
+        """The counters restarted: at most what the rates produce since the click."""
+        seconds = max(0.0, float(now) - self.claimed_at)
+        return all(
+            value is not None and (value == 0 or (rate or 0) > 0 and value <= rate * seconds / 60 + 1)
+            for value, rate in zip(view.amount, view.rate))
 
     def _finish_loading(self):
         """Stop after the loading/transition budget ran out without the expected page."""
@@ -390,7 +408,8 @@ class EstateRun:
         old = self.before
         change = delta(old, view)
         cd = view.cooldown
-        exact = (view.amount == (0, 0) and not view.available and not view.conflict
+        cleared = self._cleared(view, now)
+        exact = (cleared and not view.available and not view.conflict
                  and cd is not None and cd > 0 and view.rate == old.rate
                  and change == old.amount)
         if exact:
@@ -405,7 +424,7 @@ class EstateRun:
 
         one_extra = (all(value and value > 0 for value in old.amount)
                      and None not in change
-                     and view.amount == (0, 0) and not view.available and not view.conflict
+                     and cleared and not view.available and not view.conflict
                      and view.rate == old.rate
                      and cd is not None and cd > 0
                      and prev is not None and prev.cooldown is not None and cd < prev.cooldown
@@ -423,10 +442,9 @@ class EstateRun:
             self.outcome = "verified"
             return self._leave(now)
         if one_extra:
-            return self._finish(
-                "unconfirmed",
+            return self._leave_unconfirmed(
                 f"Receipt differs from the preview by one extra in one column ({pair(change)}). "
-                "It was not accepted as verified; stopped and no retry was made.")
+                "It was not accepted as verified; stopped and no retry was made.", view, now)
         return None
 
     def report(self, scope="foreground game window"):

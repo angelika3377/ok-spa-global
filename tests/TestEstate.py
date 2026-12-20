@@ -219,15 +219,51 @@ class TestEstateRun(unittest.TestCase):
         # Balance never changes: the click receipt is unproven.
         for _ in range(130):
             driver.tick(READY)
-            if driver.run.finished:
+            if driver.run.returning:
                 break
-        self.assertTrue(driver.run.finished)
+        self.assertTrue(driver.run.returning)
         self.assertEqual(driver.run.outcome, "unconfirmed")
         self.assertFalse(driver.run.succeeded)
         self.assertEqual(sum(a.target == INCOME for a in driver.actions), 1)
-        self.assertEqual(driver.run.pending, INCOME)
         self.assertFalse(driver.run.home)
         self.assertIn("no retry was made", driver.run.report())
+
+    def test_unconfirmed_receipt_still_returns_home_as_a_failure(self):
+        driver = Driver(self, read_only=False, step_timeout=10.0)
+        driver.go_to_estate()
+        wrong = replace(RECEIPT, view=replace(RECEIPT.view, balance=(500, 40)))
+        driver.tick(wrong)
+        action = driver.tick(wrong, step=11)
+        self.assertEqual((action.kind, action.target), ("key", ESC))
+        driver.return_main()
+        self.assertTrue(driver.run.finished)
+        self.assertFalse(driver.run.succeeded)
+        self.assertEqual(driver.run.outcome, "unconfirmed")
+        self.assertIn("Last reading: ordinary income", driver.run.report())
+        self.assertEqual(sum(a.target == INCOME for a in driver.actions), 1)
+
+    def _claim_at_a_high_rate(self, amount, seconds):
+        driver = Driver(self, read_only=False, step_timeout=30.0)
+        ready = read(ESTATE, {INCOME: (370, 116)}, amount=(145, 10), rate=(29, 2),
+                     balance=(1000, 500), available=True)
+        self.assertEqual(driver.go_to_estate(ready).target, INCOME)
+        after = read(ESTATE, amount=amount, rate=(29, 2), balance=(1145, 510), cooldown=295)
+        driver.tick(after, step=seconds)
+        return driver, driver.tick(after)
+
+    def test_income_that_accrued_again_after_the_claim_is_accepted(self):
+        for amount, seconds in (((2, 0), 5), ((5, 0), 10)):
+            with self.subTest(amount=amount):
+                driver, action = self._claim_at_a_high_rate(amount, seconds)
+                self.assertEqual((action.kind, action.target), ("key", ESC))
+                self.assertEqual(driver.run.outcome, "verified")
+
+    def test_more_income_than_the_rate_allows_is_not_a_receipt(self):
+        for amount in ((20, 0), (2, 9), (None, 0)):
+            with self.subTest(amount=amount):
+                driver, action = self._claim_at_a_high_rate(amount, 5)
+                self.assertIsNone(action)
+                self.assertFalse(driver.run.confirmed)
 
     def test_exact_receipt_needs_zeroed_amount_and_cooldown(self):
         driver = Driver(self, read_only=False, step_timeout=10.0)
@@ -255,10 +291,10 @@ class TestEstateRun(unittest.TestCase):
 
     def test_one_extra_column_is_rejected_by_default(self):
         driver, action = self._run_one_extra(False)
-        self.assertIsNone(action)
-        self.assertTrue(driver.run.finished)
+        self.assertEqual((action.kind, action.target), ("key", ESC))
         self.assertEqual(driver.run.outcome, "unconfirmed")
         self.assertFalse(driver.run.confirmed)
+        self.assertFalse(driver.run.succeeded)
         self.assertIn("one extra", driver.run.report())
         self.assertEqual(sum(a.target == INCOME for a in driver.actions), 1)
 
