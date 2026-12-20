@@ -5,7 +5,7 @@ import re
 
 try:  # imported as ``src.cardgame.pilot``
     from . import planner
-    from .errors import CardGameExit
+    from .errors import CardGameExit, _Stop
     from .runner import (
         DISC_BTN,
         ME_BOX,
@@ -15,6 +15,7 @@ try:  # imported as ``src.cardgame.pilot``
         _ACTION_POLL,
         _CLICK_POLL,
         _DISCARD_SETTLE,
+        _ENGLISH_PAGE_WAIT,
         _PLAY_SETTLE,
         _SETTLE_SLOW_POLL,
         _SETTLE_WARN_AFTER,
@@ -28,7 +29,7 @@ try:  # imported as ``src.cardgame.pilot``
     )
 except ImportError:  # pragma: no cover - direct script-style import
     import planner  # type: ignore
-    from errors import CardGameExit  # type: ignore
+    from errors import CardGameExit, _Stop  # type: ignore
     from runner import (  # type: ignore
         DISC_BTN,
         ME_BOX,
@@ -38,6 +39,7 @@ except ImportError:  # pragma: no cover - direct script-style import
         _ACTION_POLL,
         _CLICK_POLL,
         _DISCARD_SETTLE,
+        _ENGLISH_PAGE_WAIT,
         _PLAY_SETTLE,
         _SETTLE_SLOW_POLL,
         _SETTLE_WARN_AFTER,
@@ -76,6 +78,7 @@ class CardGamePilot:
         warn_at = started + _SETTLE_WARN_AFTER
         slow_logged = False
         warn_logged = False
+        new_rounds = 0
         r._sleep(_ACTION_POLL)
         while True:
             lines = r._look()
@@ -90,10 +93,18 @@ class CardGamePilot:
                 marker in text
                 for marker in ("胜利奖励", "桌边服务", "回合开始", "竞秘失败", "领取奖励", "结算")
             )
-            if acknowledged or page_changed:
+            # Some English pages are unknown, so the player may click through
+            # them.  Another round, read twice, is a new table.
+            other_round = status.get("round") not in (None, st.get("cur_round"))
+            new_rounds = new_rounds + 1 if r._english and other_round else 0
+            page_changed = page_changed or (
+                r._english and any(marker in text for marker in ("点击任意处继续", "重新挑战", "领取奖励")))
+            if acknowledged or page_changed or new_rounds >= 2:
                 r._next_lines = lines
                 return
             now = r.session.now()
+            if r._english and now - started >= _ENGLISH_PAGE_WAIT:
+                raise _Stop("英文界面尚未支持，长时间未确认结果，已停止")
             if not slow_logged and now >= slow_at:
                 slow_logged = True
                 r._log(f"{name}仍在等待结果，改为低频观察（不会重复{name}）")
@@ -296,6 +307,8 @@ class CardGamePilot:
             elif "回合开始" in t and "对手得分" in t:
                 match = re.search(r"回合(\d+/\d+)", t)
                 if match:
+                    r._new_english_match(match[1])
+                    st = r.st
                     st["banner"] = match[1]
                 r._table_click(960, 300, ("回合开始",), 0.9)
             elif "剩余出牌次数" in t or ("胜利奖励" in t and "秘密线索" in t):
@@ -309,7 +322,11 @@ class CardGamePilot:
                 r._table_click(960, 250, ("胜利奖励", "秘密线索"), 1.0)
             elif ("出牌" in t or "弃牌" in t) and ("对方" in t or "火漆" in t) and "回合" in t:
                 status, _ = r._status(ls)
+                r._new_english_match(status.get("round"))
+                st = r.st
                 r._pilot_hand(ls, status)
+            elif r._english and "点击任意处继续" in t:
+                r._table_click(960, 300, ("点击任意处继续",), 1.0)
             else:
                 r._sleep(_UNKNOWN_PAGE_POLL)
                 continue

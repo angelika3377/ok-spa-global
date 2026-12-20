@@ -820,6 +820,354 @@ class PilotInvariantTests(RunnerTestBase):
         self.assertEqual(self.s.sleeps, [0.3, 0.12, 0.12])
 
 
+class EnglishTableTests(RunnerTestBase):
+    """Labels as OCR read them on a 1920x1080 frame of the English client."""
+
+    @staticmethod
+    def table(rnd="3/6", plays=3, discards=3):
+        return [
+            L("30", 397, 55), L("Round " + rnd, 1688, 86), L("Informants: 0/5", 325, 141),
+            L("Integrity", 1066, 149), L("Opponent: 300", 1800, 157), L("Wax Seals: 0/2", 1610, 345),
+            L(f"Discard ({discards})", 690, 691), L(f"Play ({plays})", 1223, 692),
+            L("Reset", 351, 813), L("Suit", 352, 897), L("8/8", 959, 1005), L("35/52", 1599, 1020),
+        ]
+
+    def test_table_labels_are_read_like_the_chinese_ones(self):
+        r = self.new_runner(self.table())
+        lines = r._look()
+        status, _ = r._status(lines)
+        self.assertEqual(status, {"round": "3/6", "opp": "300", "plays": "3", "discards": "3", "deck": "35"})
+        self.assertIn("重置", [line["t"] for line in lines])
+        self.assertEqual(runner.english_label("Opponent: 1,200"), "对方1200")
+        for text in ("Play", "Round", "How to Play (3) more", "Reset all", "Opponent"):
+            self.assertIsNone(runner.english_label(text), text)
+        self.assertEqual(self.s.saves, [])
+
+    def test_one_hand_is_played_from_the_english_table(self):
+        def on_click(fake, x, y):
+            if (x, y) == PLAY_BTN:
+                fake.set_page(self.table(plays=2))
+        self.s.set_page(self.table(), on_click)
+        r = self.new_runner(mode="pilot", pilot_idle_timeout=2.0)
+        r.st["pred"] = 21
+        boxes = {runner.ME_BOX: 21, runner.OPP_BOX: 300}
+        best = {"牌型": "成对", "分数": 40, "计分牌": []}
+        status, _ = r._status(r._look())
+        with mock.patch.object(r, "_hand", return_value=(self.s.frame, hand_cards(8 - 3))), \
+                mock.patch("src.cardgame.pilot.hand_size", return_value=5), \
+                mock.patch.object(r, "_read_num", side_effect=lambda box, grab=True: boxes[box]), \
+                mock.patch.object(r, "_money", return_value=30), \
+                mock.patch.object(r, "_select") as select, \
+                mock.patch("src.cardgame.planner.choose", return_value=("play", [1, 2], best)):
+            r._pilot_hand(r._last_lines, status)
+        select.assert_called_once()
+        self.assertEqual([c[:2] for c in self.s.clicks], [PLAY_BTN])
+        self.assertEqual(r.st["plays"], 2)
+        self.assertEqual(r.st["verified_target"], 300)
+
+    def test_english_scores_are_read_from_the_whole_line(self):
+        r = self.new_runner(self.table())
+        shapes = []
+
+        def ocr(image):
+            shapes.append(image.shape[:2])
+            return [L("You: 1234")]
+        r._look()
+        self.s.ocr_handler = ocr
+        self.assertEqual(r._num(runner.ME_BOX), 1234)
+        self.assertEqual(shapes, [(40, 160)])
+
+    SHOP = [
+        L("46", 363, 62), L("Informants: 2/5", 323, 231), L("Table Service", 531, 250),
+        L("Five Moons Lager", 680, 311, x=604), L("Grand Debut", 1203, 309, x=1144), L("Common", 1404, 310),
+        L("Increase the level of Straights. Gain +30", 763, 338, x=602),
+        L("Face cards played grant", 1247, 339, x=1146), L("Chips and +3 Integrity.", 694, 358, x=602),
+        L("+6 Integrity during scoring.", 1256, 360, x=1146), L("Fear: +50 Chips", 1206, 393, x=1142),
+        L("Wax Seals: 0/2", 1615, 436), L("田", 524, 460), L("3 Purchase", 868, 476), L("7 Purchase", 1410, 476),
+        L("Solo Lager", 648, 532, x=600), L("Decay", 1174, 533, x=1141),
+        L("Increase the level of High Cards. Gain", 753, 561, x=600),
+        L("Destroy up to 2 selected cards.", 1270, 560, x=1144), L("+10 Chips and +2 Integrity.", 710, 580, x=602),
+        L("3Purchase", 868, 699), L("3Purchase", 1410, 698), L("是", 1534, 885), L("4", 623, 968),
+        L("Reroll", 752, 969), L("Next Round", 1207, 969), L("52/52", 1557, 1012),
+    ]
+
+    def test_english_shop_offers(self):
+        rows = runner.market.offers({"knowers": [], "slots": 5}, self.SHOP)
+        self.assertEqual(rows[0][:4], (12, "首秀", 1397, 476))
+        self.assertEqual(rows[0][4], {"id": "named", "name": "首秀", "blue": 50})
+        self.assertEqual([row[1] for row in rows], ["首秀", "孤独拉格"])
+        played = runner.market.offers({"knowers": [], "slots": 5, "played": {"连环": 3}}, self.SHOP)
+        self.assertIn("五月拉格", [row[1] for row in played])
+        self.assertEqual([runner.displayed_price(self.SHOP, x, y) for x, y in runner.market.OFFER_BUTTONS], [3, 7, 3, 3])
+
+    def test_english_shop_buys_then_starts_the_next_round(self):
+        money = [46]
+
+        def on_click(fake, x, y):
+            if (x, y) == (1397, 476):
+                money[0] -= 7
+                fake.set_page([line for line in self.SHOP if line["cx"] < 1000 or line["cy"] > 500 or line["cy"] < 260], on_click)
+            elif (x, y) == runner.SHOP_REROLL:
+                money[0] -= rerolls.pop(0)
+            else:
+                fake.set_page([])
+        rerolls = [4, 5, 6]
+        self.s.set_page(self.SHOP, on_click)
+        r = self.new_runner(mode="pilot", pilot_idle_timeout=2.0)
+        r.st["knowers"] = [{"id": "named", "name": "a"}, {"id": "named", "name": "b"}]
+        with mock.patch.object(r, "_money", side_effect=lambda: money[0]), \
+                mock.patch.object(r, "_price", return_value=99):
+            self.assertEqual(r.run(), "idle")
+        clicks = [c[:2] for c in self.s.clicks]
+        self.assertEqual(clicks[0], (1397, 476))
+        self.assertEqual(clicks[-1], runner.SHOP_NEXT)
+        self.assertTrue(set(clicks[1:-1]) <= {runner.SHOP_REROLL})
+        self.assertEqual(r.st["owned"], ["首秀"])
+
+    def test_every_english_effect_names_at_most_one_card(self):
+        from src.cardgame import english_shop, market
+        texts = {
+            "五月拉格": ("Five Moons Lager", "Increase the level of Straights. Gain +30 Chips and +3 Integrity."),
+            "烟熏拉格": ("Smokey Lager", "Increase the level of Full Houses. Gain +25 Chips and +3 Integrity."),
+            "双料拉格": ("Some Lager", "Increase the level of Two Pairs. Gain +20 Chips and +2 Integrity."),
+            "琥珀拉格": ("Some Lager", "Increase the level of Pairs. Gain +15 Chips and +2 Integrity."),
+            "完美拉格": ("Some Lager", "Increase the level of Straight Flushes. Gain +40 Chips and +5 Integrity."),
+            "同心拉格": ("Some Lager", "Increase the level of Flushes. Gain +15 Chips and +3 Integrity."),
+            "最后一战": ("Last Stand", "x3 Integrity on the final play of each round"),
+            "安可": ("Encore", "Retrigger all played face cards 1 additional time during scoring"),
+            "双子之冠": ("Twin Crown", "+8 Integrity if played hand contains a One Pair"),
+            "默契之冠": ("Synergy Crown", "+60 Chips if played hand contains a Two Pair"),
+            "穷途之冠": ("Cornered Crown", "+15 Integrity if remaining discards >= 2"),
+            "二进之冠": ("Duality Crown", "+15 Integrity if exactly 2 played cards score"),
+            "同谋": ("Acquaintances", "+3 Integrity for each Informant you own"),
+            "辐射": ("Radiation", "Every played card counts in scoring"),
+        }
+        for name, (title, text) in texts.items():
+            self.assertEqual(english_shop.card(title, text, market.LAGER)[0], name, text)
+        for title, text in (
+            ("Decay", "Destroy up to 2 selected cards."),
+            ("Transformation", "Apply the Chaos Insignia to 1 card of your choice. (Chaos Insignia: +50 Chips, no rank, no suit)"),
+            ("Ascension", "Add Seize Insignia (+30 Chips) to 2 selected cards"),
+            ("Verdant Growth", "Convert up to 3 selected non-face cards to Rose suit"),
+            ("Mirror Crown", "+10 Integrity if played hand contains a Two Pair"),
+            ("Solitary Crown", "Gains +4 Integrity for each played card that does not score"),
+            ("Completionist", "Gains x0.3 Integrity for each distinct Insignia type in your deck"),
+            ("The Deal", "Maximum hand size -1, Discards per round +3"),
+            ("Ensemble", "All cards are considered face cards"),
+            ("Spy", "This Informant gains x0.3 Integrity with each face card that is destroyed. Current Integrity x1"),
+            ("Spout Wings", "Transform up to 3 cards into Feather cards."),
+            ("Consecutive Crown", "Gain +60 Chips if the cards played include a Straight. Fear: +50 Chips."),
+            ("Family Crown", "Gain +10 Integrity if the cards played include a Flush."),
+            ("Smokey Lager", "Increase the level of Full Houses. Gain +20 Chips and +3 Integrity."),
+            ("Grand Debut", "Face cards played grant"),
+            ("", "Face cards played grant +6 Integrity during scoring."),
+        ):
+            self.assertIsNone(english_shop.card(title, text, market.LAGER)[0], text)
+
+    def test_unknown_english_offer_is_logged_and_not_bought(self):
+        lines = [dict(line, t="Mystery words" if line["t"] == "Face cards played grant" else line["t"]) for line in self.SHOP]
+        r = self.new_runner(lines)
+        r.shop._note_english_offers(r._look())
+        r.shop._note_english_offers(r._look())
+        self.assertEqual([tag for tag, _ in self.s.saves], ["english_offer"])
+        self.assertIn("Grand Debut", self.s.texts())
+        self.assertNotIn("Decay", self.s.texts())
+        self.assertNotIn("首秀", [row[1] for row in runner.market.offers({"knowers": [], "slots": 5}, lines)])
+
+    def test_upgrades_are_forgotten_in_a_new_english_match(self):
+        r = self.new_runner()
+        r._english = True
+        r.st.update(cur_round="5/6", knowers=[{"name": "首秀"}], levels={"成对": [45, 4]})
+        r._new_english_match("6/6")
+        self.assertEqual(len(r.st["knowers"]), 1)
+        r._new_english_match("1/6")
+        self.assertEqual((r.st["knowers"], r.st["levels"]), ([], {}))
+
+    def test_english_round_start_is_clicked_away(self):
+        start = [
+            L("Red Rose", 1324, 438), L("Round Start", 448, 525), L("Round 4/6", 446, 580),
+            L("Opponent's Score", 1386, 532), L("1000", 1614, 530), L("Victory Rewards", 1378, 606),
+            L("4", 1639, 604), L("Press anywhere to continue", 959, 970),
+        ]
+        self.s.set_page(start, lambda fake, x, y: fake.set_page([]))
+        r = self.new_runner(mode="pilot", pilot_idle_timeout=2.0)
+        self.assertEqual(r.run(), "idle")
+        self.assertEqual([c[:2] for c in self.s.clicks], [(960, 300)])
+        self.assertEqual(r.st["banner"], "4/6")
+
+    def test_press_anywhere_after_the_last_play_is_followed(self):
+        self.s.set_page([L("Some Victory Page"), L("Press anywhere to continue", 959, 970)],
+                        lambda fake, x, y: fake.set_page([]))
+        r = self.new_runner(mode="pilot", pilot_idle_timeout=2.0)
+        r.st.update(cur_round="3/6", plays=0)
+        r._settle_action("play")
+        self.assertEqual(self.s.clicks, [])
+        self.assertEqual(r.run(), "idle")
+        self.assertEqual([c[:2] for c in self.s.clicks], [(960, 300)])
+
+    def test_english_victory_page_is_clicked_away(self):
+        won = [
+            L("Success", 448, 525), L("Round 2/8", 446, 580), L("Obtained Insider Info", 1401, 461), L("11", 1615, 460),
+            L("Victory Rewards", 1360, 506), L("Remaining Plays", 1361, 537), L("Bonus Info (max 5)", 1372, 567),
+        ]
+        self.s.set_page(won, lambda fake, x, y: fake.set_page([]))
+        r = self.new_runner(mode="pilot", pilot_idle_timeout=2.0)
+        r.st.update(cur_round="2/8", plays=2)
+        r._settle_action("play")
+        self.assertEqual(self.s.clicks, [])
+        self.assertEqual(r.run(), "idle")
+        self.assertEqual([c[:2] for c in self.s.clicks], [(960, 250)])
+        self.assertEqual(self.s.saves, [])
+
+    def test_score_animation_is_waited_out_without_clicks(self):
+        scoring = [
+            L("34", 397, 57), L("Round 5/6", 1688, 86), L("Two Pair Level 2", 960, 111),
+            L("71", 847, 146), L("7", 1066, 146), L("Informants: 2/5", 325, 141), L("You: 0", 1571, 157),
+            L("Opponent: 1500", 1800, 157), L("Wax Seals: 0/2", 1610, 345), L("44/52", 1599, 1020),
+        ]
+        self.s.set_page(scoring)
+        r = self.new_runner(mode="pilot")
+        r.st.update(cur_round="5/6", plays=2)
+        sleep = self.s.sleep
+
+        def later(seconds):
+            sleep(seconds)
+            if self.s.clock > 5:
+                self.s.set_page(self.table(rnd="5/6", plays=2))
+        with mock.patch.object(self.s, "sleep", side_effect=later):
+            r._settle_action("play")
+        self.assertGreater(self.s.clock, 5)
+        self.assertEqual(self.s.clicks, [])
+        self.assertEqual(self.s.saves, [])
+
+    @staticmethod
+    def lobby(cleared="1/8"):
+        return [
+            L("Scarlet Gambit", 180, 66), L("164/300", 1674, 60), L("Red Rose", 386, 396),
+            L("Gain an extra 10 Insider Info", 375, 443), L("at game start.", 308, 470),
+            L("Scarlet Sojourn 1", 179, 872), L("Secret Trade", 181, 973),
+            L("Challenge", 1713, 950), L("Cleared: " + cleared, 1681, 990),
+        ]
+
+    def test_challenge_is_clicked_on_the_english_character_page(self):
+        self.s.set_page(self.lobby(), lambda fake, x, y: fake.set_page([L("Unknown Difficulty Page"), L("Other Words")]))
+        r = self.new_runner()
+        self.assertIsNone(r._campaign_body({"losses": 0, "errors": 0, "last": None, "tried": False}))
+        self.assertEqual([c[:2] for c in self.s.clicks], [FIX["挑战"]])
+
+    def test_begin_is_clicked_on_the_english_difficulty_page(self):
+        level = [
+            L("Scarlet Gambit", 160, 51), L("Level Selection", 178, 80), L("164/300", 1673, 61),
+            L("Difficulty II", 958, 181), L("New Difficulty Unlocked", 958, 226), L("Public Parlour", 1528, 124),
+            L("Difficulty II", 1508, 156), L("Regular Rounds", 1532, 190), L("1st Clear Rewards", 1541, 648),
+            L("Contention Rewards", 1551, 783), L("5/run", 1853, 783), L("Red Rose", 606, 878), L("Begin", 1666, 990),
+        ]
+        self.s.set_page(level, lambda fake, x, y: fake.set_page([L("Loading Page"), L("Other Words")]))
+        r = self.new_runner()
+        r.st.update(cur_round="5/6", knowers=[{"name": "首秀"}])
+        self.assertIsNone(r._campaign_body({"losses": 0, "errors": 0, "last": None, "tried": False}))
+        self.assertEqual([c[:2] for c in self.s.clicks], [FIX["开始竞秘"]])
+        self.assertEqual(r.st["knowers"], [])
+        self.assertIn("难度II", self.s.texts())
+        self.s.clicks.clear()
+        r = self.new_runner([line for line in level if line["t"] != "Level Selection"])
+        self.assertEqual(r._campaign_body({"losses": 0, "errors": 0, "last": None, "tried": False}), "pilot")
+        self.assertEqual(self.s.clicks, [])
+
+    def test_exit_is_clicked_at_the_end_never_try_again(self):
+        end = [L("Match Result", 960, 200), L("Exit", 700, 980), L("Try Again", 1200, 980)]
+        self.s.set_page(end, lambda fake, x, y: fake.set_page([L("Other Page"), L("More Words")]))
+        r = self.new_runner()
+        state = {"losses": 0, "errors": 0, "last": None, "tried": False}
+        self.assertIsNone(r._campaign_body(state))
+        self.assertEqual([c[:2] for c in self.s.clicks], [(700.0, 980.0)])
+        self.s.clicks.clear()
+        for lines in (end[:2] + [L("Some Words")], [end[0], end[2], L("Some Words")]):
+            self.assertEqual(self.new_runner(lines)._campaign_body(dict(state)), "pilot")
+        self.assertEqual(self.s.clicks, [])
+
+    def test_rewards_are_claimed_before_exit(self):
+        claim = [
+            L("164/300+", 1780, 58), L("Success", 960, 203), L("Items obtained", 960, 407), L("6/6", 960, 601),
+            L("Expend Free Time to claim Contention rewards. Possible rewards:", 960, 646), L("30000", 960, 737),
+            L("Cost: 30", 1213, 938), L("Skip", 706, 990), L("Claim Rewards", 1213, 990),
+        ]
+        after = [
+            L("134/300", 1780, 58), L("Success", 960, 203), L("Items obtained", 960, 425), L("1st Clear", 848, 470),
+            L("Exit", 706, 990), L("Try Again", 1213, 990),
+        ]
+        state = {"losses": 0, "errors": 0, "last": None, "tried": False}
+        self.s.set_page(claim, lambda fake, x, y: fake.set_page(after))
+        r = self.new_runner(rewards=True)
+        r._campaign_body(state)
+        r._campaign_body(state)
+        self.assertEqual([c[:2] for c in self.s.clicks], [(1213.0, 990.0), (706.0, 990.0)])
+        self.assertFalse(state["tried"])
+        self.s.clicks.clear()
+        self.new_runner(claim)._campaign_body(dict(state))  # Rewards switched off.
+        self.assertEqual([c[:2] for c in self.s.clicks], [(706.0, 990.0)])
+        self.s.clicks.clear()
+        r = self.new_runner(claim + [L("Cancel", 700, 700), L("Confirm", 1200, 700)], rewards=True)
+        self.assertEqual(r._campaign_body(dict(state)), "pilot")
+        self.assertEqual(self.s.clicks, [])
+
+    def test_the_same_level_is_not_repeated_forever(self):
+        def level(name):
+            return [L("Level Selection", 178, 80), L("Difficulty " + name, 958, 181), L("Regular Rounds"), L("Begin", 1666, 990)]
+        state = {"losses": 0, "errors": 0, "last": None, "tried": False}
+        r = self.new_runner(level("I"), max_losses=2)
+        r._campaign_body(state)
+        for _ in range(2):
+            self.s.set_page(level("II"))
+            r._campaign_body(state)
+        self.assertEqual(state["losses"], 1)
+        before = len(self.s.clicks)
+        with self.assertRaises(runner._Stop):
+            r._campaign_body(state)
+        self.assertEqual(len(self.s.clicks), before)
+
+    def test_finished_english_character_is_not_challenged_again(self):
+        r = self.new_runner(self.lobby("8/8"))
+        with mock.patch.object(r, "_switch_character", return_value="all_cleared"):
+            self.assertEqual(r._campaign_body({"losses": 0, "errors": 0, "last": None, "tried": False}), "all_cleared")
+        self.assertEqual(self.s.clicks, [])
+
+    def test_challenge_elsewhere_is_not_clicked(self):
+        for page_lines in (self.lobby()[1:], self.lobby()[:-1]):
+            r = self.new_runner(page_lines)
+            self.assertEqual(r._campaign_body({"losses": 0, "errors": 0, "last": None, "tried": False}), "pilot")
+        self.assertEqual(self.s.clicks, [])
+
+    def test_unsupported_page_is_saved_once_and_never_clicked(self):
+        self.s.set_page([L("Some Result"), L("Other Words"), L("Confirm", 960, 900)])
+        r = self.new_runner(mode="pilot", pilot_idle_timeout=3.0)
+        self.assertEqual(r.run(), "idle")
+        self.assertEqual(self.s.clicks, [])
+        self.assertEqual([tag for tag, _ in self.s.saves], ["english_page"])
+
+    def test_chinese_pages_are_not_changed_or_saved(self):
+        self.s.set_page([L("回合1/5"), L("Play (3)"), L("Round 2/6"), L("Discard (3)"), L("Reset")])
+        r = self.new_runner(mode="pilot")
+        self.assertIn("Play (3)", [line["t"] for line in r._look()])
+        self.assertFalse(r._english)
+        self.assertEqual(self.s.saves, [])
+
+    def test_play_goes_on_after_the_player_reached_the_next_round(self):
+        r = self.new_runner(self.table(rnd="4/6", plays=3))
+        r.st.update(cur_round="3/6", plays=0)
+        r._settle_action("play")
+        self.assertLess(self.s.clock, 1.0)
+        self.assertEqual(self.s.clicks, [])
+
+    def test_unconfirmed_english_page_stops_the_run(self):
+        r = self.new_runner([L("Some Result"), L("Other Words"), L("Confirm")])
+        r.st.update(cur_round="3/6", plays=0)
+        with self.assertRaises(runner._Stop):
+            r._settle_action("play")
+        self.assertGreaterEqual(self.s.clock, 180)
+        self.assertEqual(self.s.clicks, [])
+
+
 class OcrAdapterTests(RunnerTestBase):
     def test_read_num_sends_in_memory_bgr_crop_and_parses_digits(self):
         frame = np.zeros((1080, 1920, 3), dtype=np.uint8)

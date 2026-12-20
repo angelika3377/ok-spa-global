@@ -40,6 +40,7 @@ What this fork changes so that features work with the English game interface:
 - **Sign-in and mail**: the daily sign-ins in City Events (Opening Sign In and days 1–7 of Fortnight of Deduction) and Claim All in the mailbox. Claim All is clicked only when a mail shows a red dot; Delete Read is never clicked.
 - **Hilbert's Hotel (EN)**: plays a stay you checked in to: fights, reward cards, random events and doors, up to the last room. Buying, spending Vitality and checking out are separate options, all off by default. Not yet tested on a live stay.
 - **Coffeehouse - Peak Service (EN)** and **Gift Guide**: see [Hotel, Peak Service and Gift Guide](docs/en/bureau.md).
+- **Scarlet Gambit (Redvine Card Game, first part)**: plays and discards at the table of the English client, started from the character page or the table. In the shop between rounds it buys Lagers and Informants with in-match currency, like on the Chinese client, but only cards whose English effect text it knows; seals are never bought. It clicks Challenge on the character page and Begin on the difficulty page, and at the end Exit instead of Try Again, so the next level follows (it stops after the same level was lost 5 times). With Claim Rewards on it first claims the chests (5 Free Time each, up to 30 after a match). Other pages are not known in English yet: the task clicks nothing there, saves a local screenshot, and goes on when you reach the next round yourself (it stops after 3 minutes).
 - **Interrupted claims**: after an interrupted City Roaming or gauntlet claim, the next run checks in the game whether it went through and continues by itself.
 
 The separate **Auto Training** task on the Tasks page uses the same English gauntlet when ok-spa's interface is not Simplified Chinese, with its own dungeon, number of runs and multiplier. If another window comes to the front, a run waits and continues once the game is in front again.
@@ -162,5 +163,6 @@ Thanks to the projects and contributors that made this possible:
 - [silverpalace-auto](https://github.com/Gloaming02/silverpalace-auto): reference logic, strategies, and assets for Coffee Workshop and Redvine Card Game, MIT licensed.
 - [Xicheng-Z/ok-sp](https://github.com/Xicheng-Z/ok-sp): reference open-world/main-menu activity navigation rules and 51 navigation templates at 1920×1080 for Coffee Workshop and Redvine Card Game.
 - [Silver Palace Bureau](https://github.com/MurasakiYou/silver-palace-bureau): Hilbert's Hotel and Peak Service logic, coffee templates and gift data for the English client, MIT licensed.
+- [SilverCityGambler](https://github.com/1606835963aa/SilverCityGambler): bilingual Scarlet Gambit card list used to check the English effect texts, AGPL-3.0.
 
 Third-party sources, original licenses, and rights information for game artwork are under [`third_party/`](third_party/) and [`icons/README.md`](icons/README.md). App icons and game artwork are not covered by this project's AGPL license.

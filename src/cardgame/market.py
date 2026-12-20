@@ -3,9 +3,10 @@
 import re
 
 try:
-    from . import name_check
+    from . import english_shop, name_check
     from .strategy import names
 except ImportError:  # pragma: no cover - direct script-style import
+    import english_shop  # type: ignore
     import name_check  # type: ignore
     from strategy import names  # type: ignore
 
@@ -22,6 +23,7 @@ LAGER = {
     '五月拉格': ('连环', 30, 3), '三花拉格': ('三方', 20, 2), '烟熏拉格': ('三二互证', 25, 3),
 }
 KNOWN = set(WEIGHTS) | set(LAGER)
+OFFER_BUTTONS = ((857, 476), (1397, 476), (857, 698), (1397, 698))
 
 
 def offers(st, ls):
@@ -29,7 +31,18 @@ def offers(st, ls):
     slots = st.get('slots', 6) - len(held)
     rnd = int((st.get('cur_round') or '1/1').split('/')[0])
     rows = []
-    for x, y in [(857, 476), (1397, 476), (857, 698), (1397, 698)]:
+    english = english_shop.is_shop(ls)
+    for x, y in OFFER_BUTTONS:
+        if english:
+            n, edition = english_shop.card(*english_shop.offer(ls, x, y), LAGER)
+            if n in LAGER:
+                desc = '提升' + LAGER[n][0]  # The effect text was checked already.
+            else:
+                desc = {'fear': '恐惧:', 'cunning': '狡猾:', 'delight': '愉悦:', 'joy': '愉悦:', 'fated': '宿命:'}.get(edition, '')
+            row = _rated(st, n, desc, x, y, held, slots, rnd)
+            if row:
+                rows.append(row)
+            continue
         title = [re.sub('[^一-鿿]', '', l['t']) for l in ls if abs(l['cx'] - (x - 211)) <= 55 and abs(l['cy'] - (y - 167)) <= 12]
         if len(title) != 1:
             continue
@@ -37,60 +50,66 @@ def offers(st, ls):
         # The name line alone is not trusted: the description read from the
         # same offer must confirm the card among confusable names.
         n, _why = name_check.shop_name(title[0], desc, KNOWN)
-        if n is None:
-            continue
-        if n in LAGER:
-            hand, blue, red = LAGER[n]
-            if '提升' not in desc or hand not in desc:
-                continue
-            # A permanent upgrade consumes no knower slot. Prioritize actual usage.
-            uses = st.get('played', {}).get(hand, 0)
-            w = 8 if hand in ('散证', '成对', '双发') else 6
-            w += min(5, 2 * uses)
-            if hand == '散证' and held & {'加冕', '上流阶层', '首秀'}:
-                w += 2
-            if hand == '成对' and '二进之冠' in held:
-                w += 4
-            if hand in ('成对', '双发') and held & {'双射之冠', '孪生之冠', '双子之冠', '默契之冠'}:
-                w += 4
-            if hand == '同族' and held & {'同盟', '亲与爱', '血亲之冠'}:
-                w += 6
-            if hand == '连环' and held & {'跳跃', '顺与从'}:
-                w += 5
-            rec = None
-        elif n in WEIGHTS and n not in held and slots > 0 and not (st.get('no_face') and n in ('加冕', '上流阶层', '首秀', '安可')):  # these need J/Q/K in the deck
-            if n == '二进之冠' and '辐射' in held:
-                continue
-            w = WEIGHTS[n]
-            rec = dict(id={'穷途之冠': 'qiongtu', '同盟': 'alliance', '辐射': 'radiate', '苦修': 'kuxiu'}.get(n, 'named'), name=n)
-            if re.search('恐惧[：:]', desc):
-                rec['blue'] = 50
-                w += 5
-            if re.search('狡猾[：:]', desc):
-                rec['red'] = 10
-                w += 3
-            if re.search('[愉怵]悦[：:]', desc):
-                rec['joy'] = 1.5
-                w += 6
-            if '加冕' in held and n == '安可':
-                w += 9
-            if n == '苦修' and rnd > 8:
-                w -= 6
-            if n == '安可' and '上流阶层' in held:
-                w += 5
-            if n == '亲与爱' and '同盟' in held:
-                w += 5
-            if n in ('特权', '跳跃', '首秀', '同盟', '金月之冠', '长风之冠', '血蔷之冠', '霜雪之冠', '偶合之冠') and '双射之冠' in held:
-                w -= 3
-            if slots <= 2 and w < 11:
-                w -= 4
-            if '宿命' in desc and w < 10:
-                w -= 3
-        else:
-            continue
-        if w >= 8:
-            rows.append((w, n, x, y, rec))
+        row = _rated(st, n, desc, x, y, held, slots, rnd)
+        if row:
+            rows.append(row)
     return sorted(rows, key=lambda item: -item[0])
+
+
+def _rated(st, n, desc, x, y, held, slots, rnd):
+    """Return the shop row of a recognised card, or ``None`` if it is not wanted."""
+    if n in LAGER:
+        hand, blue, red = LAGER[n]
+        if '提升' not in desc or hand not in desc:
+            return None
+        # A permanent upgrade consumes no knower slot. Prioritize actual usage.
+        uses = st.get('played', {}).get(hand, 0)
+        w = 8 if hand in ('散证', '成对', '双发') else 6
+        w += min(5, 2 * uses)
+        if hand == '散证' and held & {'加冕', '上流阶层', '首秀'}:
+            w += 2
+        if hand == '成对' and '二进之冠' in held:
+            w += 4
+        if hand in ('成对', '双发') and held & {'双射之冠', '孪生之冠', '双子之冠', '默契之冠'}:
+            w += 4
+        if hand == '同族' and held & {'同盟', '亲与爱', '血亲之冠'}:
+            w += 6
+        if hand == '连环' and held & {'跳跃', '顺与从'}:
+            w += 5
+        rec = None
+    elif n in WEIGHTS and n not in held and slots > 0 and not (st.get('no_face') and n in ('加冕', '上流阶层', '首秀', '安可')):  # these need J/Q/K in the deck
+        if n == '二进之冠' and '辐射' in held:
+            return None
+        w = WEIGHTS[n]
+        rec = dict(id={'穷途之冠': 'qiongtu', '同盟': 'alliance', '辐射': 'radiate', '苦修': 'kuxiu'}.get(n, 'named'), name=n)
+        if re.search('恐惧[：:]', desc):
+            rec['blue'] = 50
+            w += 5
+        if re.search('狡猾[：:]', desc):
+            rec['red'] = 10
+            w += 3
+        if re.search('[愉怵]悦[：:]', desc):
+            rec['joy'] = 1.5
+            w += 6
+        if '加冕' in held and n == '安可':
+            w += 9
+        if n == '苦修' and rnd > 8:
+            w -= 6
+        if n == '安可' and '上流阶层' in held:
+            w += 5
+        if n == '亲与爱' and '同盟' in held:
+            w += 5
+        if n in ('特权', '跳跃', '首秀', '同盟', '金月之冠', '长风之冠', '血蔷之冠', '霜雪之冠', '偶合之冠') and '双射之冠' in held:
+            w -= 3
+        if slots <= 2 and w < 11:
+            w -= 4
+        if '宿命' in desc and w < 10:
+            w -= 3
+    else:
+        return None
+    if w >= 8:
+        return w, n, x, y, rec
+    return None
 
 
 def select_lagers(st, rows):
