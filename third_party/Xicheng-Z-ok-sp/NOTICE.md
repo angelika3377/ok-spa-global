@@ -21,3 +21,12 @@ The navigation implementation was adapted to ok-spa's foreground guard,
 1920×1080 reference frames, existing Coffee Workshop / Redvine Card Game
 drivers, and resume behavior. The upstream rules are not presented as being
 covered by ok-spa's AGPL-3.0-or-later license.
+
+## Royal Equestrian Tournament
+
+The steering in src/riding_steering.py and the HUD matching in src/riding.py
+adapt [riding.py by Xicheng-Z and contributors](https://github.com/Xicheng-Z/ok-sp/blob/ab254a6da7b27aad7bba234e81be4ef30bef4144/src/daily_flow/modules/riding.py)
+for English menu recognition and guarded keyboard input. This revision includes
+the [AGPL-3.0 license](https://github.com/Xicheng-Z/ok-sp/blob/ab254a6da7b27aad7bba234e81be4ef30bef4144/LICENSE).
+The six HUD crops in assets/riding come from the same revision's
+assets/templates/sp_auto_ride_* files. Game UI rights remain with their respective owners.
