@@ -47,6 +47,12 @@ What this fork changes so that features work with the English game interface:
 
 The separate **Auto Training** task on the Tasks page uses the same English gauntlet when ok-spa's interface is not Simplified Chinese, with its own dungeon, number of runs and multiplier. If another window comes to the front, a run waits and continues once the game is in front again.
 
+## Royal Equestrian Tournament (EN)
+
+Open Recreational Pursuits or Activity Location, choose one of the four courses in the task settings and run the task. It checks the destination before Fast Travel. It approaches the organizer in up to three short steps and presses F only when the tournament prompt appears. You can also start the task facing the organizer. It presses F again when Take part is selected above Leave. It checks the course at each of the three steps, confirms both course screens and selects Ready with your current rider and mount. The loading timeout defaults to 180 seconds per step. You can also launch the task during a race. Keep the 16:9 game window in front. The experimental driver follows arrows and rails and uses Shift when stamina allows. After one race it dismisses Press anywhere to continue. Claim Rewards (25 Energy) is enabled by default. It checks the cost, balance and 25,000 reward before one claim attempt. It never retries an unconfirmed claim. Not yet tested in a live race.
+
+Steering and race HUD recognition are adapted from [Xicheng-Z/ok-sp](https://github.com/Xicheng-Z/ok-sp). See the [credits](third_party/Xicheng-Z-ok-sp/NOTICE.md).
+
 ## How it runs
 
 - All tasks target Simplified Chinese game UI and a normally displayed 16:9 game window. They send real foreground mouse and keyboard input through `Pynput` (falling back to `PyDirect`) by default. Keep the game in the foreground while a task is running and do not operate the game mouse or keyboard manually at the same time. Background trigger tasks are on by default; turn off any you do not need on the Tasks page.
