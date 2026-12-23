@@ -222,6 +222,7 @@ class CaptureFallback:
         self._lock = threading.Lock()
         self._streak = 0
         self._streak_since: float | None = None
+        self._streak_backend: str | None = None
         self._switches = 0
         self._tried: set[str] = set()
         self._exhausted = False
@@ -290,6 +291,15 @@ class CaptureFallback:
                     # backend just chosen; ignore them until it reports.
                     return None
                 self._awaiting = None
+            if backend != self._streak_backend:
+                # The user picked another backend: it gets its own full window.
+                self._streak = 0
+                self._streak_since = None
+                self._streak_backend = backend
+            if backend not in self.candidates():
+                # ChildSession and other unconfigured backends are never
+                # judged, and must not use up the fallback for later.
+                return None
             if not black:
                 self._streak = 0
                 self._streak_since = None

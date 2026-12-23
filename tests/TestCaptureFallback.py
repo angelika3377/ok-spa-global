@@ -235,6 +235,30 @@ class TestCaptureFallbackSwitching(unittest.TestCase):
         now[0] = 6.0
         self.assertEqual(watcher.observe("WGC", black_frame()), "BitBlt_RenderFull")
 
+    def test_another_backend_gets_its_own_time_window(self):
+        now = [0.0]
+        switch = FakeSwitcher()
+        watcher = make_watcher(switch, blank_min_seconds=5.0, clock=lambda: now[0])
+
+        for now[0] in (0.0, 4.9):
+            watcher.observe("WGC", black_frame())
+        for now[0] in (5.0, 5.1, 9.9):  # the user switched by hand
+            self.assertIsNone(watcher.observe("BitBlt_RenderFull", black_frame()))
+        self.assertEqual(switch.calls, [])
+        now[0] = 10.0
+        self.assertEqual(watcher.observe("BitBlt_RenderFull", black_frame()), "BitBlt")
+
+    def test_a_black_child_session_does_not_use_up_the_fallback(self):
+        switch = FakeSwitcher()
+        watcher = make_watcher(switch)
+
+        for _ in range(10):
+            self.assertIsNone(watcher.observe("Child Session", black_frame()))
+        self.assertFalse(watcher.exhausted)
+        for _ in range(3):
+            watcher.observe("WGC", black_frame())
+        self.assertEqual(switch.calls, ["BitBlt_RenderFull"])
+
     def test_set_capture_runs_without_holding_the_watcher_lock(self):
         """set_capture stops/starts capture threads; holding the lock deadlocks."""
 
