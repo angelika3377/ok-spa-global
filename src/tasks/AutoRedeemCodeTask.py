@@ -5,6 +5,7 @@ import time
 
 from ok import Logger
 
+from src.input_timing import KEY_HOLD_SECONDS
 from src.redeem_codes import (
     BUILTIN_CODES,
     ONLINE_CODES_URL,
@@ -131,7 +132,7 @@ class AutoRedeemCodeTask(ForegroundGuard, MyBaseTask):
     def _press_escape(self):
         if not self._input_allowed():
             return False
-        self.send_key("esc", after_sleep=0.35)
+        self.send_key("esc", down_time=KEY_HOLD_SECONDS, after_sleep=0.35)
         return True
 
     def _type_code(self, code):
