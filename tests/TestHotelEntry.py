@@ -19,7 +19,7 @@ def picture(unlocked=0, selected=None, button=False):
     for index in range(unlocked):
         frame[960:980, CENTERS[index] - 40:CENTERS[index] + 40] = 230
     if selected is not None:
-        frame[1005:1019, CENTERS[selected] - 20:CENTERS[selected] + 20] = 200
+        frame[1005:1019, CENTERS[selected] - 20:CENTERS[selected] + 20] = 120
     if button:
         frame[960:1016, 1500:1780] = (150, 200, 220)
     return frame
@@ -82,6 +82,25 @@ class ReadEntryTest(unittest.TestCase):
         self.assertEqual(see(*registration(selected=None)).kind, "wait")
         self.assertEqual(see(*registration(lit=False)).kind, "wait")
         self.assertEqual(see(*registration(button="Rules")).kind, "wait")
+
+    def test_padlock_of_a_selected_locked_tab_does_not_unlock_it(self):
+        # Seen on real English pages: the padlock lights up to 255 pixels, a caption 600 and more.
+        frame, words = registration(unlocked=1, selected=2, lit=False)
+        frame[965:980, 727:744] = 230
+        self.assertEqual(see(frame, words, difficulty="Highest Unlocked").point, (165 / 1920, 981 / 1080))
+        self.assertEqual(see(frame, words, difficulty="III").kind, "stop")
+
+    def test_current_difficulty_needs_only_the_lit_button(self):
+        self.assertEqual(see(*registration(selected=None), difficulty="Current").label, "Check In")
+
+    def test_title_decides_when_no_tab_glows_and_must_not_contradict_the_glow(self):
+        title = ("Difficulty I", .78, .142)
+        self.assertEqual(see(*registration(GLORY, title, selected=None)).label, "Check In")
+        self.assertEqual(see(*registration(GLORY, title, selected=1)).kind, "wait")
+
+    def test_blurred_header_is_replaced_by_level_and_difficulty(self):
+        frame, words = registration(GLORY, ("Difficulty I", .78, .142))
+        self.assertEqual(see(frame, words[1:]).label, "Check In")
 
     def test_empty_team_stops(self):
         step = see(*registration(button="Edit Team"))

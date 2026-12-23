@@ -24,6 +24,8 @@ DIFFICULTIES = ("Current", "Lowest", "Highest Unlocked", *TIERS)
 # Reference pixels on 1920x1080, as measured by ok-spa.
 WIDTH, HEIGHT = 1920, 1080
 TAB_CENTERS, TAB_Y = (165, 450, 735, 1020, 1305), 981
+CAPTION_PIXELS = 400
+DIFFICULTY_RE = re.compile(r"difficulty(iii|ii|iv|i|v)(?![a-z])")
 CHECK_IN_WINGS = ((1510, 970, 1575, 1006), (1700, 970, 1765, 1006))
 BACK_POINT = (1847 / WIDTH, 65 / HEIGHT)
 # Where each text is read, as fractions of the picture.
@@ -67,19 +69,20 @@ def _letters(text):
 
 
 def _available(frame):
-    """Unlocked difficulties: their tab has a lit caption, a locked one a dim padlock."""
-    lit = [int((frame[940:1015, x - 90:x + 90].min(axis=2) > 160).sum()) >= 100 for x in TAB_CENTERS]
+    """Unlocked difficulties: a lit caption has 600 bright pixels or more, a padlock at most 255."""
+    lit = [int((frame[940:1015, x - 90:x + 90].min(axis=2) > 160).sum()) >= CAPTION_PIXELS for x in TAB_CENTERS]
     count = lit.index(False) if False in lit else len(lit)
     return TIERS[:count] if not any(lit[count:]) else ()
 
 
-def _selected(frame, available):
-    """The chosen tab glows below its caption; None when two glow alike."""
+def _selected(frame, title):
+    """The chosen difficulty: its tab glows and the page title names it. None unless clear."""
     glow = sorted(((float(frame[1005:1019, x - 12:x + 18].mean()), tier)
-                   for tier, x in zip(available, TAB_CENTERS)), reverse=True)
-    if not glow or glow[0][0] - (glow[1][0] if len(glow) > 1 else 0) < 8:
-        return None
-    return glow[0][1]
+                   for tier, x in zip(TIERS, TAB_CENTERS)), reverse=True)
+    glowing = glow[0][1] if glow[0][0] - glow[1][0] >= 8 else None
+    named = DIFFICULTY_RE.search(title)
+    named = named.group(1).upper() if named else None
+    return None if glowing and named and glowing != named else glowing or named
 
 
 def _button_lit(frame):
@@ -90,19 +93,19 @@ def _button_lit(frame):
     return True
 
 
-def _registration(frame, read, title, options):
-    if title != _letters(options.level):
+def _registration(frame, read, level, title, options):
+    if level != options.level:
         return Step("click", "Back to the lobby", BACK_POINT)
-    available = _available(frame)
-    selected = _selected(frame, available)
-    if selected is None:
-        return Step("wait", "Reading the difficulty")
-    wanted = {"Current": selected, "Lowest": available[0],
-              "Highest Unlocked": available[-1]}.get(options.difficulty, options.difficulty)
-    if wanted not in available:
-        return Step("stop", f"Difficulty {wanted} is locked or could not be read. Nothing was started.")
-    if wanted != selected:
-        return Step("click", f"Difficulty {wanted}", (TAB_CENTERS[TIERS.index(wanted)] / WIDTH, TAB_Y / HEIGHT))
+    if options.difficulty != "Current":
+        available, selected = _available(frame), _selected(frame, title)
+        if not available or selected is None:
+            return Step("wait", "Reading the difficulty")
+        wanted = {"Lowest": available[0], "Highest Unlocked": available[-1]}.get(
+            options.difficulty, options.difficulty)
+        if wanted not in available:
+            return Step("stop", f"Difficulty {wanted} is locked or could not be read. Nothing was started.")
+        if wanted != selected:
+            return Step("click", f"Difficulty {wanted}", (TAB_CENTERS[TIERS.index(wanted)] / WIDTH, TAB_Y / HEIGHT))
     buttons = {_letters(b.text): (b.cx, b.cy) for b in read(BUTTONS)}
     if "checkin" in buttons:
         if _button_lit(frame):
@@ -148,10 +151,12 @@ def read_entry(frame, vision, options):
     header = _letters("".join(b.text for b in read(HEADER)))
     if "cityevents" in header:
         return _events(read)
+    title = " ".join(_letters(b.text) for b in read(LEVEL_TITLE))
+    level = next((level for level in LEVELS if _letters(level) in title), "")
+    if level and (HOTEL in header or "difficulty" in title):
+        return _registration(frame, read, level, title, options)
     if HOTEL in header:
-        title = _letters("".join(b.text for b in read(LEVEL_TITLE)))
-        shown = next((_letters(level) for level in LEVELS if _letters(level) in title), "")
-        return _registration(frame, read, shown, options) if shown else _lobby(read, options)
+        return _lobby(read, options)
     menu = {_letters(b.text): (b.cx, b.cy) for b in read(MENU)}
     if "cityevents" in menu and "cityaffairs" in menu:
         return Step("click", "City Events", menu["cityevents"])
