@@ -135,6 +135,7 @@ config = {
         ['src.tasks.BureauTasks', 'AutoPeakTask'],
         ['src.tasks.BureauTasks', 'AutoStandardTask'],
         ['src.tasks.BureauTasks', 'AutoHotelTask'],
+        ['src.tasks.AutoRidingTask', 'AutoRidingTask'],
     ],
     'trigger_tasks': [
         ['src.tasks.AutoLoginTask', 'AutoLoginTask'],  # Click to enter when the login screen appears.
