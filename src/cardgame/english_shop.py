@@ -66,6 +66,10 @@ _CARDS = {
     "孤行之冠": ({"+4 integrity"}, (_UNSCORED,), r"destroy|discard|\beven\b"),
     "互斥集": ({"+60 chips"}, (r"\bdifferent\b", r"\b(2|two)\b"), r"two pair|straight|flush"),
     "高等教育": ({"+15 chips"}, (r"\b(each|every|per) level\b",), r"straight|flush"),
+    "笼络": ({"+50 chips"}, (_STRAIGHT, r"\b(3|three)\b", r"\bsuit"), r"flush|pair"),
+    "节律之冠": ({"+15 chips"}, (_STRAIGHT,), r"flush|level"),
+    "公信之冠": (set(), (r"\btotal\b", r"\blevels?\b", r"\bintegrity\b"), r"chance|chips|informant level"),
+    "稳定结构": ({"+10 integrity"}, (r"\b(2|two)\b", _UNSCORED), r"pair|destroy|discard"),
     "挑剔": (set(), (r"\bdiscards?\b.*\+ ?1\b",), r"- ?\d|\bhand\b|insignia|play"),
     # Known but not wanted: they need destroyed cards, seals, chaos cards or luck.
     "奸细": ({"x0.3 integrity"}, (r"\bface card", r"destroyed"), r"discard"),
