@@ -177,6 +177,6 @@ Thanks to the projects and contributors that made this possible:
 - [silverpalace-auto](https://github.com/Gloaming02/silverpalace-auto): reference logic, strategies, and assets for Coffee Workshop and Redvine Card Game, MIT licensed.
 - [Xicheng-Z/ok-sp](https://github.com/Xicheng-Z/ok-sp): reference open-world/main-menu activity navigation rules and 51 navigation templates at 1920×1080 for Coffee Workshop and Redvine Card Game.
 - [Silver Palace Bureau](https://github.com/MurasakiYou/silver-palace-bureau): Hilbert's Hotel and Peak Service logic, coffee templates and gift data for the English client, MIT licensed.
-- [SilverCityGambler](https://github.com/1606835963aa/SilverCityGambler): bilingual Scarlet Gambit card list used to check the English effect texts, AGPL-3.0.
+- [SilverCityGambler](https://github.com/1606835963aa/SilverCityGambler): bilingual Scarlet Gambit card list and scoring rules used to check the English effect texts and scores, AGPL-3.0.
 
 Third-party sources, original licenses, and rights information for game artwork are under [`third_party/`](third_party/) and [`icons/README.md`](icons/README.md). App icons and game artwork are not covered by this project's AGPL license.

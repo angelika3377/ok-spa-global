@@ -21,7 +21,7 @@ def two_play_finish(choices, st, need, preferred):
     cache = {}
 
     def followups(first):
-        bonus = tuple(8 if k['name'] == '双射之冠' and first['牌型'] in PAIR else
+        bonus = tuple(8 if k['name'] == '双射之冠' and advise.has_pair(first['牌型'], first['计分牌']) else
                       4 if k['name'] == '饱和集' and len(first['计分牌']) == 5 else 0
                       for k in boosters)
         if bonus not in cache:
@@ -55,7 +55,7 @@ def plan(cards, st, need):
     best = choices[0]
     goal = need / max(plays, 1)
     if '双射之冠' in owned:
-        pair = next((b for b in choices if b['牌型'] in PAIR), None)
+        pair = next((b for b in choices if advise.has_pair(b['牌型'], b['计分牌'])), None)
         if pair and (pair['分数'] >= need or
                      (plays > 1 and best['分数'] < need and pair['分数'] >= best['分数'] * .86)):
             best = pair

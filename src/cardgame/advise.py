@@ -63,7 +63,49 @@ def val(c):
 # Chips that one level adds, used to read a hand's level back from its chips.
 LEVEL_CHIPS = {'散证': 10, '族中秘闻': 40, '四家族': 40, '成对': 15, '双发': 20,
                '同族': 15, '连环': 30, '三方': 20, '三二互证': 25}
+PAIR_HANDS = ('成对', '双发', '三方', '三二互证', '四家族')
 suit_bonus = {'金月之冠': 'M', '霜雪之冠': 'S', '血蔷之冠': 'R', '长风之冠': 'F'}
+
+
+# Rounding, pairs inside a Flush and the cards 笼络, 节律之冠, 公信之冠 and 稳定结构 follow
+# SilverCityGambler v1.0.7 (https://github.com/1606835963aa/SilverCityGambler, AGPL-3.0).
+
+def level_ups(name, levels):
+    """How many Lagers raised this hand, read back from its chips."""
+    return max(0, levels.get(name, BASE[name])[0] - BASE[name][0]) // LEVEL_CHIPS[name]
+
+
+def has_pair(name, used):
+    """A Flush can hold a pair too: 同盟 joins two suits, one deck has two suits only."""
+    return name in PAIR_HANDS or max(Counter(c[0] for c in used).values(), default=0) > 1
+
+
+def growth(knower, name, used, unscored, alliance):
+    """What a growing card gains, and keeps, with this play: ``(field, amount)``."""
+    if knower == '双射之冠' and has_pair(name, used):
+        return 'red', 8
+    if knower == '饱和集' and len(used) == 5:
+        return 'red', 4
+    if knower == '孤行之冠':
+        return 'red', 4 * unscored
+    if name in ('连环', '族中秘闻'):
+        if knower == '节律之冠':
+            return 'blue', 15
+        if knower == '笼络':
+            suits = Counter({'R': 'M', 'F': 'S'}.get(c[1], c[1]) if alliance else c[1] for c in used)
+            if max(suits.values(), default=0) >= 3:
+                return 'blue', 50
+    return 'red', 0
+
+
+def grow(knowers, result, played):
+    """Record the growth of the held cards after ``played`` cards were played."""
+    used = result.get('计分牌', [])
+    alliance = any(k.get('id') == 'alliance' for k in knowers)
+    for k in knowers:
+        field, amount = growth(k.get('name'), result['牌型'], used, played - len(used), alliance)
+        if amount:
+            k[field] = k.get(field, 0) + amount
 
 
 def evaluate(cards, st, joy=(), discards=4):
@@ -80,7 +122,7 @@ def evaluate(cards, st, joy=(), discards=4):
         if len(set(v)) == 5 and all(1 <= b - a <= 2 for a, b in zip(v, v[1:])):
             name = '族中秘闻' if name == '同族' else '连环'
     blue, red = st['levels'].get(name, BASE[name])
-    level = 1 + max(0, blue - BASE[name][0]) // LEVEL_CHIPS[name]
+    level = 1 + level_ups(name, st['levels'])
     cnt = Counter(c[0] for c in cards)
     if 'radiate' in ks:  # 辐射: every played card scores
         used = list(cards)
@@ -90,7 +132,8 @@ def evaluate(cards, st, joy=(), discards=4):
         used = [c for c in cards if cnt[c[0]] > 1]
     else:
         used = list(cards)
-    pair = name in ('成对', '双发', '三方', '三二互证', '四家族')
+    pair = has_pair(name, used)
+    two_pair = sum(n > 1 for n in cnt.values()) > 1
     flush = name in ('同族', '族中秘闻')
     straight = name in ('连环', '族中秘闻')
     for c in used:
@@ -129,19 +172,16 @@ def evaluate(cards, st, joy=(), discards=4):
             red += 3 * len(names)
         if n == '双子之冠' and pair:
             red += 8
-        if n == '双射之冠' and pair:
-            red += 8
-        # 同盟同族也可能含对子，孪生之冠只加一次。强化模式下也奖励
-        # 带杂牌的近成同族，使模拟器愿意保留同花听牌。
-        if n == '孪生之冠' and (pair or (offline and flush and len(cnt) < len(used))):
+        # 同盟同族也可能含对子（SilverCityGambler 与上游模拟器一致），只加一次。
+        if n == '孪生之冠' and pair:
             blue += 50
-        if n == '默契之冠' and name in ('双发', '三二互证'):
+        if n == '默契之冠' and two_pair:
             blue += 60
         if n == '二进之冠' and len(used) == 2:
             red += 15
         if n == '同乐之冠' and flush:
             red += 10
-        if n == '镜中之冠' and name in ('双发', '三二互证'):
+        if n == '镜中之冠' and two_pair:
             red += 10
         if n == '血亲之冠' and flush:
             blue += 60
@@ -155,25 +195,31 @@ def evaluate(cards, st, joy=(), discards=4):
             blue += 60
         if n == '最后一战' and st.get('last_play'):
             red *= 3
-        if n == '饱和集' and len(used) == 5:
-            red += 4
         if n == '众者之冠' and name in ('三方', '三二互证', '四家族'):
             red += 12
         if n == '三位之冠' and name in ('三方', '三二互证', '四家族'):
             blue += 80
         if n == '高等教育':
             blue += 15 * level
-        if n == '孤行之冠':
-            red += 4 * (len(cards) - len(used))
+        if n == '公信之冠':
+            red += 2 * sum(level_ups(hand, st['levels']) for hand in BASE)
+        if n == '稳定结构' and len(cards) - len(used) == 2:
+            red += 10
         if n == '弃子之冠':
             blue += 20 * (len(cards) - len(used))
         if n == '互斥集' and len(used) >= 2 and len(cnt) == len(cards):
             blue += 60
+        field, amount = growth(n, name, used, len(cards) - len(used), 'alliance' in ks)
+        if field == 'blue':
+            blue += amount
+        else:
+            red += amount
         blue += k.get('blue', 0)
         red += k.get('red', 0)
         red *= k.get('mult', 1)
         red *= k.get('joy', 1)
-    score = int(blue * red) if offline else round(blue * red)
+    # Drop the fraction, but not a point lost to float noise (80 x 11.4 = 911.99...).
+    score = int(round(blue * red, 8)) if offline else round(blue * red)
     return dict(牌型=name, 计分牌=used, 传闻=blue, 可信度=round(red, 2), 分数=score)
 
 

@@ -908,6 +908,24 @@ class EnglishTableTests(RunnerTestBase):
         self.assertEqual(r.st["plays"], 2)
         self.assertEqual(r.st["verified_target"], 300)
 
+    def test_a_score_other_than_calculated_is_logged_once(self):
+        r = self.new_runner(self.table(), mode="pilot", pilot_idle_timeout=2.0)
+        r.st.update(cur_round="3/6", pred=40, knowers=[{"id": "named", "name": "首秀"}])
+        boxes = {runner.ME_BOX: 21, runner.OPP_BOX: 300}
+        status, _ = r._status(r._look())
+        r.st["cur_round"] = status["round"]
+        best = {"牌型": "成对", "分数": 40, "计分牌": []}
+        with mock.patch.object(r, "_hand", return_value=(self.s.frame, hand_cards(5))), \
+                mock.patch("src.cardgame.pilot.hand_size", return_value=5), \
+                mock.patch.object(r, "_read_num", side_effect=lambda box, grab=True: boxes[box]), \
+                mock.patch.object(r, "_money", return_value=30), \
+                mock.patch.object(r, "_select"), mock.patch.object(r, "_settle_action"), \
+                mock.patch("src.cardgame.planner.choose", return_value=("discard", [1], best)):
+            r._pilot_hand([], status)
+            r._pilot_hand([], status)
+        self.assertEqual(self.s.texts().count("得分与计算不符"), 1)
+        self.assertEqual(r.st["pred"], 21)
+
     def test_english_scores_are_read_from_the_whole_line(self):
         r = self.new_runner(self.table())
         shapes = []

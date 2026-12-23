@@ -63,7 +63,7 @@ def proposals(hand, owned):
 
 
 def gain(result):
-    return int(result['牌型'] in strategy.PAIR), int(len(result['计分牌']) == 5)
+    return int(advise.has_pair(result['牌型'], result['计分牌'])), int(len(result['计分牌']) == 5)
 
 
 def candidates(cards, st, base, choices):
