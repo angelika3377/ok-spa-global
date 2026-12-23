@@ -1833,3 +1833,27 @@ msgstr "Saviour's Aid"
 
 msgid "Witness's Verdict"
 msgstr "Witness's Verdict"
+
+msgid "Child Session Game Resolution"
+msgstr "Child Session Game Resolution"
+
+msgid "Keep Game Resolution"
+msgstr "Keep Game Resolution"
+
+msgid "在子会话里通过官方启动器启动游戏后，是否把游戏窗口的客户区调整为指定分辨率。默认「保持游戏自身分辨率」，不调整窗口；选择具体分辨率后只调整本次运行时的窗口大小，不修改游戏自己的显示设置，也不影响主会话。"
+msgstr "After launching the game through the official launcher in the child session, whether to resize the game window client area to the selected resolution. The default, Keep Game Resolution, leaves the window untouched; picking a resolution only changes the window size for this run and never edits the game display settings or affects the main session."
+
+msgid "Partner Gift Plan"
+msgstr "Partner Gift Plan"
+
+msgid "Send Partner Gifts"
+msgstr "Send Partner Gifts"
+
+msgid "Configure recipients and gift limits in Daily Tasks."
+msgstr "Configure recipients and gift limits in Daily Tasks."
+
+msgid "Invalid partner gift settings."
+msgstr "Invalid partner gift settings."
+
+msgid "Invalid partner, daily target or gift permission."
+msgstr "Invalid partner, daily target or gift permission."

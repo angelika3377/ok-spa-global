@@ -23,6 +23,7 @@ DAILY_GROUPS = (
     DailyGroup("estate", "city_estate", "City Estate"),
     DailyGroup("rewards", "daily_rewards", "Daily rewards"),
     DailyGroup("extras", "daily_extras", "Daily extras"),
+    DailyGroup("gifts", "partner_gifts", "Partner gifts"),
     DailyGroup("training", "auto_training", "Auto Training"),
 )
 GROUP_BY_ID = {group.id: group for group in DAILY_GROUPS}
@@ -34,7 +35,7 @@ class DailyStep:
 
     id: str
     config_key: str
-    group: str                 # estate | rewards | extras | training
+    group: str                 # estate | rewards | extras | training | gifts
     default_enabled: bool
     title_zh: str
     help_zh: str
@@ -92,11 +93,18 @@ DAILY_STEPS = (
         "Auto Training",
         "Travel to the gauntlet chosen below, fight and claim its rewards with Vitality. Skipped in read-only preview.",
     ),
+    DailyStep(
+        "gifts", "Send Partner Gifts", "gifts", False,
+        "同谋赠礼",
+        "按顺序核对默契等级和今日余量，只赠送背包中的礼物，优先使用蓝礼。实验性功能，未配置收礼人或只读时跳过。",
+        "Partner gifts",
+        "Give gifts from your bag to the partners you choose, blue ones first, within the daily limits. Never buys. Experimental. Skipped in read-only mode or without partners.",
+    ),
 )
 STEP_BY_ID = {step.id: step for step in DAILY_STEPS}
 # Keep the opt-in training step ahead of the daily claims, as it was when it
 # ran as an embedded option.  It can still be moved anywhere on the page.
-DEFAULT_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "signin", "mail")
+DEFAULT_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "signin", "mail", "gifts")
 STEP_CONFIG_KEYS = tuple(step.config_key for step in DAILY_STEPS)
 
 
@@ -108,11 +116,11 @@ def step_text(step_id: str) -> tuple[str, str, str, str]:
 
 ORDER_KEY = "Daily Plan Order"
 VERSION_KEY = "Daily Plan Version"
-PLAN_VERSION = 2
+PLAN_VERSION = 3
 _LEGACY_PLAN_ORDER = ("estate", "roam", "pass", "plan", "signin", "mail")
 # Compatibility key from the original single-master implementation. It is read
-# once during migration and is deliberately ignored after that: the six
-# daily switches and the training switch are the only runtime authority.
+# once during migration and is deliberately ignored after that: the
+# individual step switches are the only runtime authority.
 LEGACY_MASTER_KEY = "Claim Daily Rewards"
 PROGRESS_CURRENT_KEY = "Daily Plan Current"
 PROGRESS_DONE_KEY = "Daily Plan Done"
@@ -149,15 +157,25 @@ def validate_order(value) -> str | None:
     return None
 
 
+def upgrade_order(value):
+    """Accept only complete legacy permutations; keep all user ordering."""
+    if isinstance(value, (list, tuple)) and all(isinstance(x, str) for x in value):
+        for old, prefix in ((_LEGACY_PLAN_ORDER, ["training"]), (DEFAULT_PLAN_ORDER[:-1], [])):
+            if len(value) == len(old) and set(value) == set(old):
+                return [*prefix, *value, "gifts"]
+    return value
+
+
 def normalize_order(value) -> list[str]:
     """Use a valid saved order, otherwise fall back to the known default."""
+    value = upgrade_order(value)
     if validate_order(value) is None:
         return list(value)
     return list(DEFAULT_PLAN_ORDER)
 
 
 def migrate_plan(config) -> bool:
-    """Upgrade legacy switches and insert the new training step into old plans.
+    """Upgrade legacy switches and preserve the order of existing steps.
 
     Keeping this explicit avoids a surprising upgrade: a user who had turned
     the old master off should not silently start claiming rewards again.
@@ -171,18 +189,16 @@ def migrate_plan(config) -> bool:
         version = 0
     if version >= PLAN_VERSION:
         return False
-    if not bool(config.get(LEGACY_MASTER_KEY, True)):
+    if version < 2 and not bool(config.get(LEGACY_MASTER_KEY, True)):
         for step in DAILY_STEPS:
             # The legacy master only governed the original six steps. Training
             # remains independently opt-in even when upgrading an old off plan.
             if step.id in _LEGACY_PLAN_ORDER and step.group != "estate":
                 config[step.config_key] = False
     saved_order = config.get(ORDER_KEY)
-    if (isinstance(saved_order, (list, tuple))
-            and len(saved_order) == len(_LEGACY_PLAN_ORDER)
-            and all(isinstance(item, str) for item in saved_order)
-            and set(saved_order) == set(_LEGACY_PLAN_ORDER)):
-        config[ORDER_KEY] = ["training", *saved_order]
+    upgraded = upgrade_order(saved_order)
+    if upgraded != saved_order:
+        config[ORDER_KEY] = upgraded
     config[LEGACY_MASTER_KEY] = True
     config[VERSION_KEY] = PLAN_VERSION
     return True

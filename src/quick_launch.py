@@ -12,6 +12,7 @@ then waits for the game window.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import threading
 import time
@@ -94,22 +95,15 @@ LAUNCHER_MAX_RESTARTS = 2
 LAUNCH_CONFIRM_TIMEOUT = 30.0
 LAUNCH_CONFIRM_POLL_INTERVAL = 0.25
 
-# The child-session launch helper turns the game window into a borderless window
-# that covers the child session's desktop.  This only changes the window style
-# at runtime; the game's saved display settings (shared with the main session)
-# are never touched.
-FULLSCREEN_WINDOW_TIMEOUT = 90.0
-FULLSCREEN_WINDOW_POLL_INTERVAL = 0.5
-FULLSCREEN_SETTLE_DELAY = 0.6
-FULLSCREEN_APPLY_ATTEMPTS = 3
-_BORDERLESS_REMOVE_STYLES = (
-    'WS_CAPTION', 'WS_THICKFRAME', 'WS_BORDER', 'WS_DLGFRAME', 'WS_SYSMENU',
-    'WS_MINIMIZEBOX', 'WS_MAXIMIZEBOX', 'WS_MAXIMIZE', 'WS_MINIMIZE',
-)
-_BORDERLESS_ADD_STYLES = ('WS_POPUP', 'WS_VISIBLE', 'WS_CLIPSIBLINGS', 'WS_CLIPCHILDREN')
-_BORDERLESS_REMOVE_EXSTYLES = (
-    'WS_EX_WINDOWEDGE', 'WS_EX_CLIENTEDGE', 'WS_EX_DLGMODALFRAME', 'WS_EX_STATICEDGE',
-)
+# When the user picks a child-session game resolution, the launch helper resizes
+# the game window's client area after the official launcher started the game.
+# By default the window is left exactly as the game created it.  Resizing only
+# changes the window size at runtime; the game's saved display settings (shared
+# with the main session) are never touched.
+GAME_WINDOW_RESIZE_TIMEOUT = 90.0
+GAME_WINDOW_RESIZE_POLL_INTERVAL = 0.5
+GAME_WINDOW_RESIZE_SETTLE_DELAY = 0.6
+GAME_WINDOW_RESIZE_APPLY_ATTEMPTS = 3
 
 # A closing game process can linger for a few seconds after its window is gone.
 # Wait for it to exit (then launch once) or for a starting window to appear
@@ -119,13 +113,34 @@ _RUNNING_GAME_RESTORE_POLL = 0.25
 
 GAME_PATH_KEY = 'Game Path'
 AUTO_START_KEY = 'Auto Start When Game Window Is Ready'
+GAME_WINDOW_RESOLUTION_KEY = 'Child Session Game Resolution'
+KEEP_GAME_WINDOW_RESOLUTION = 'Keep Game Resolution'
+# 16:9 choices only: recognition is calibrated for 16:9 game frames.
+GAME_WINDOW_RESOLUTION_OPTIONS = (
+    KEEP_GAME_WINDOW_RESOLUTION,
+    '1280x720',
+    '1600x900',
+    '1920x1080',
+    '2560x1440',
+)
 game_launch_option = ConfigOption(
     'Game Launch',
-    {GAME_PATH_KEY: '', AUTO_START_KEY: True},
-    config_type={GAME_PATH_KEY: {'type': 'line_edit', 'minimum_width': 480, 'maximum_width': 800}},
+    {GAME_PATH_KEY: '', AUTO_START_KEY: True, GAME_WINDOW_RESOLUTION_KEY: KEEP_GAME_WINDOW_RESOLUTION},
+    config_type={
+        GAME_PATH_KEY: {'type': 'line_edit', 'minimum_width': 480, 'maximum_width': 800},
+        GAME_WINDOW_RESOLUTION_KEY: {
+            'type': 'drop_down',
+            'options': list(GAME_WINDOW_RESOLUTION_OPTIONS),
+        },
+    },
     config_description={
         GAME_PATH_KEY: '《白银之城》官方启动器 Launcher.exe、其安装目录或游戏目录的完整路径；留空自动查找。',
         AUTO_START_KEY: '检测到游戏窗口可用（未最小化、未移出屏幕）时自动启动右上角的 ok-spa 总开关；关闭后只手动启动。',
+        GAME_WINDOW_RESOLUTION_KEY: (
+            '在子会话里通过官方启动器启动游戏后，是否把游戏窗口的客户区调整为指定分辨率。'
+            '默认「保持游戏自身分辨率」，不调整窗口；选择具体分辨率后只调整本次运行时的窗口大小，'
+            '不修改游戏自己的显示设置，也不影响主会话。'
+        ),
     },
     icon=Icon.GAME,
 )
@@ -387,91 +402,142 @@ def enable_dpi_awareness() -> None:
         logger.debug(f'failed to enable DPI awareness: {e}')
 
 
-def _screen_size() -> tuple[int, int]:
-    import win32api
-    import win32con
-    return (win32api.GetSystemMetrics(win32con.SM_CXSCREEN),
-            win32api.GetSystemMetrics(win32con.SM_CYSCREEN))
+def parse_window_resolution(value) -> tuple[int, int] | None:
+    """Return the ``(width, height)`` named by a configured resolution option.
+
+    None means "keep the game's own resolution": the default option, an empty
+    value, or anything that is not a WIDTHxHEIGHT pair.
+    """
+    if isinstance(value, (tuple, list)):
+        if len(value) != 2:
+            return None
+        try:
+            width, height = int(value[0]), int(value[1])
+        except (TypeError, ValueError):
+            return None
+    elif isinstance(value, str):
+        text = value.strip().lower().replace('×', 'x').replace('*', 'x')
+        if not text or text == KEEP_GAME_WINDOW_RESOLUTION.lower():
+            return None
+        match = re.fullmatch(r'(\d{3,5})\s*x\s*(\d{3,5})', text)
+        if not match:
+            return None
+        width, height = int(match.group(1)), int(match.group(2))
+    else:
+        return None
+    if width <= 0 or height <= 0:
+        return None
+    return width, height
 
 
-def _style_flags(win32con, names) -> int:
-    value = 0
-    for name in names:
-        value |= getattr(win32con, name, 0)
-    return value
+def child_session_game_window_size() -> tuple[int, int] | None:
+    """Return the configured child-session game window client size.
+
+    None (the default) tells the launch helper to leave the game window at the
+    resolution the game itself picked.
+    """
+    try:
+        from ok import og
+        config = og.global_config.get_config(game_launch_option)
+        return parse_window_resolution(config.get(GAME_WINDOW_RESOLUTION_KEY))
+    except Exception as e:
+        logger.debug(f'could not read Child Session Game Resolution setting: {e}')
+        return None
 
 
-def is_window_borderless_fullscreen(hwnd, screen_size: tuple[int, int] | None = None) -> bool:
-    """Return whether the window has no frame and covers the whole desktop."""
-    if os.name != 'nt' or not hwnd:
+def is_window_client_size(hwnd, width: int, height: int) -> bool:
+    """Return whether the window is visible and its client area is exactly width x height."""
+    if os.name != 'nt' or not hwnd or width <= 0 or height <= 0:
         return False
     try:
-        import win32con
         import win32gui
         if not win32gui.IsWindow(hwnd) or not win32gui.IsWindowVisible(hwnd) or win32gui.IsIconic(hwnd):
             return False
-        style = win32gui.GetWindowLong(hwnd, win32con.GWL_STYLE)
-        if style & _style_flags(win32con, ('WS_CAPTION', 'WS_THICKFRAME', 'WS_BORDER')):
-            return False
-        left, top, right, bottom = win32gui.GetWindowRect(hwnd)
-        width, height = screen_size or _screen_size()
-        return (width > 0 and height > 0 and left <= 0 and top <= 0
-                and right - left >= width and bottom - top >= height)
+        left, top, right, bottom = win32gui.GetClientRect(hwnd)
+        return (right - left, bottom - top) == (int(width), int(height))
     except Exception as e:
-        logger.debug(f'failed to read the window style of {hwnd}: {e}')
+        logger.debug(f'failed to read the client size of window {hwnd}: {e}')
         return False
 
 
-def make_window_borderless_fullscreen(hwnd) -> bool:
-    """Give the window a borderless popup style and stretch it over the desktop.
+def _outer_size_for_client(width: int, height: int, style: int, exstyle: int,
+                           has_menu: bool, hwnd: int = 0) -> tuple[int, int]:
+    """Outer window size (frame included) for a width x height client area."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        rect = wintypes.RECT(0, 0, int(width), int(height))
+        user32 = ctypes.windll.user32
+        adjusted = False
+        adjust_for_dpi = getattr(user32, 'AdjustWindowRectExForDpi', None)
+        if adjust_for_dpi is not None:
+            dpi = int(getattr(user32, 'GetDpiForWindow', lambda _hwnd: 96)(hwnd) or 96)
+            adjusted = bool(adjust_for_dpi(ctypes.byref(rect), int(style), bool(has_menu), int(exstyle), dpi))
+        if not adjusted:
+            adjusted = bool(user32.AdjustWindowRectEx(ctypes.byref(rect), int(style), bool(has_menu), int(exstyle)))
+        if not adjusted:
+            return 0, 0
+        return rect.right - rect.left, rect.bottom - rect.top
+    except Exception as e:
+        logger.debug(f'could not calculate the window frame: {e}')
+        return 0, 0
 
-    A minimized or maximized window is restored first so Windows recomputes its
-    placement from the new style.  The call is best effort: failures are logged
-    and reported as False.
+
+def _window_outer_size(hwnd, width: int, height: int) -> tuple[int, int]:
+    """Outer window size (frame included) that gives a width x height client area."""
+    try:
+        import win32con
+        import win32gui
+        style = win32gui.GetWindowLong(hwnd, win32con.GWL_STYLE)
+        exstyle = win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE)
+        menu = bool(win32gui.GetMenu(hwnd))
+        return _outer_size_for_client(width, height, style, exstyle, menu, hwnd)
+    except Exception as e:
+        logger.debug(f'could not calculate the frame of window {hwnd}: {e}')
+        return 0, 0
+
+
+def make_window_client_size(hwnd, width: int, height: int) -> bool:
+    """Resize the window so its client area is exactly width x height.
+
+    The window is moved to the desktop origin and keeps the style (title bar,
+    frame) the game chose; only the runtime window size changes.  A minimized or
+    maximized window is restored first.  Best effort: failures are logged and
+    reported as False.
     """
-    if os.name != 'nt' or not hwnd:
+    if os.name != 'nt' or not hwnd or width <= 0 or height <= 0:
         return False
     try:
         import win32con
         import win32gui
         if not win32gui.IsWindow(hwnd):
             return False
-        width, height = _screen_size()
-        if width <= 0 or height <= 0:
-            return False
         style = win32gui.GetWindowLong(hwnd, win32con.GWL_STYLE)
         if win32gui.IsIconic(hwnd) or style & win32con.WS_MAXIMIZE:
             win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
-            style = win32gui.GetWindowLong(hwnd, win32con.GWL_STYLE)
-        new_style = ((style & ~_style_flags(win32con, _BORDERLESS_REMOVE_STYLES))
-                     | _style_flags(win32con, _BORDERLESS_ADD_STYLES))
-        exstyle = win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE)
-        new_exstyle = exstyle & ~_style_flags(win32con, _BORDERLESS_REMOVE_EXSTYLES)
-        if new_style != style:
-            win32gui.SetWindowLong(hwnd, win32con.GWL_STYLE, new_style)
-        if new_exstyle != exstyle:
-            win32gui.SetWindowLong(hwnd, win32con.GWL_EXSTYLE, new_exstyle)
+        outer_width, outer_height = _window_outer_size(hwnd, width, height)
+        if outer_width <= 0 or outer_height <= 0:
+            return False
         flags = win32con.SWP_FRAMECHANGED | win32con.SWP_SHOWWINDOW
-        win32gui.SetWindowPos(hwnd, win32con.HWND_TOP, 0, 0, width, height, flags)
+        win32gui.SetWindowPos(hwnd, win32con.HWND_TOP, 0, 0, outer_width, outer_height, flags)
         _activate_window(hwnd)
-        return is_window_borderless_fullscreen(hwnd, (width, height))
+        return is_window_client_size(hwnd, width, height)
     except Exception as e:
-        logger.warning(f'failed to make window {hwnd} borderless fullscreen: {e}')
+        logger.warning(f'failed to resize window {hwnd} to a {width}x{height} client area: {e}')
         return False
 
 
-def ensure_game_window_borderless_fullscreen(hwnd: int | None = None, *,
-                                             timeout: float | None = None) -> bool:
-    """Wait for the game window, then make it a borderless fullscreen window.
+def ensure_game_window_resolution(width: int, height: int, hwnd: int | None = None, *,
+                                  timeout: float | None = None) -> bool:
+    """Wait for the game window, then resize its client area to width x height.
 
-    Only the child-session launch helper calls this after the official launcher
-    started the game: the game renders in its own Windows session there and the
-    default window frame wastes desktop space.  Failures are logged and never
-    abort the launch.
+    Only the child-session launch helper calls this when the user picked a
+    resolution in Game Launch settings.  Failures are logged and never abort
+    the launch.
     """
-    if os.name != 'nt':
+    if os.name != 'nt' or width <= 0 or height <= 0:
         return False
-    timeout = FULLSCREEN_WINDOW_TIMEOUT if timeout is None else timeout
+    timeout = GAME_WINDOW_RESIZE_TIMEOUT if timeout is None else timeout
     deadline = time.monotonic() + timeout
     while not hwnd:
         hwnd = find_game_window()
@@ -479,19 +545,19 @@ def ensure_game_window_borderless_fullscreen(hwnd: int | None = None, *,
             break
         if time.monotonic() >= deadline:
             logger.warning(
-                f'game window did not appear within {timeout:.0f}s; borderless fullscreen was skipped')
+                f'game window did not appear within {timeout:.0f}s; keeping the resolution chosen by the game')
             return False
-        time.sleep(FULLSCREEN_WINDOW_POLL_INTERVAL)
-    for attempt in range(1, FULLSCREEN_APPLY_ATTEMPTS + 1):
-        if make_window_borderless_fullscreen(hwnd):
-            time.sleep(FULLSCREEN_SETTLE_DELAY)
-            if is_window_borderless_fullscreen(hwnd):
-                logger.info(f'game window {hwnd} is borderless fullscreen')
+        time.sleep(GAME_WINDOW_RESIZE_POLL_INTERVAL)
+    for attempt in range(1, GAME_WINDOW_RESIZE_APPLY_ATTEMPTS + 1):
+        if make_window_client_size(hwnd, width, height):
+            time.sleep(GAME_WINDOW_RESIZE_SETTLE_DELAY)
+            if is_window_client_size(hwnd, width, height):
+                logger.info(f'game window {hwnd} client area is {width}x{height}')
                 return True
-        if attempt < FULLSCREEN_APPLY_ATTEMPTS:
-            logger.debug(f'borderless fullscreen attempt {attempt} for window {hwnd} did not stick, retrying')
-            time.sleep(FULLSCREEN_WINDOW_POLL_INTERVAL)
-    logger.warning(f'could not make the game window {hwnd} borderless fullscreen')
+        if attempt < GAME_WINDOW_RESIZE_APPLY_ATTEMPTS:
+            logger.debug(f'window resize attempt {attempt} for window {hwnd} did not stick, retrying')
+            time.sleep(GAME_WINDOW_RESIZE_POLL_INTERVAL)
+    logger.warning(f'could not resize the game window {hwnd} to a {width}x{height} client area')
     return False
 
 
@@ -1230,6 +1296,30 @@ def _is_taskless_controller_start(controller):
             and getattr(controller, '_active_task', None) is None)
 
 
+def _handle_launch_login(controller, executor, wait_for_appear):
+    """Click through the game login screen before a task is started.
+
+    Returns True when the start was cancelled and must stop.
+    """
+    from src.launch_login import LOGIN_CANCELLED, handle_launch_login
+    from src.run_bar_phase import set_starting_phase
+    set_starting_phase('正在处理游戏登录界面')
+    try:
+        result = handle_launch_login(
+            executor,
+            controller=controller,
+            wait_for_appear=wait_for_appear,
+            allow_focus=not _is_taskless_controller_start(controller),
+        )
+    except Exception as e:
+        # A login helper failure must never prevent the game/task from starting.
+        logger.error(f'launch login unexpected error: {e}', e)
+        return False
+    finally:
+        set_starting_phase('')
+    return result == LOGIN_CANCELLED
+
+
 def install_game_launch(controller):
     """Route the app's normal Windows start action through the official launcher."""
     original_start_device = controller.start_device
@@ -1255,6 +1345,11 @@ def install_game_launch(controller):
             # forward. Only an explicitly requested task may change focus.
             if not taskless_start and is_game_running():
                 restore_game_window()
+                # The connected game may still be showing the login screen.
+                # Handle it before the onetime task takes over the executor
+                # (which would starve the Auto Login trigger task).
+                if _handle_launch_login(controller, getattr(og, 'executor', None), wait_for_appear=False):
+                    return False
             return original_start_device(initial_refresh_done=initial_refresh_done)
         with _cancellation_scope(controller):
             try:
@@ -1291,6 +1386,11 @@ def install_game_launch(controller):
             if not controller._wait_until_device_ready():
                 return False
             controller.resize_to_requested_size()
+            # The game may stop at the login screen ("CLICK TO START"). Handle
+            # it here, while the start sequence is still waiting and before a
+            # onetime task is enabled and starves the Auto Login trigger.
+            if _handle_launch_login(controller, getattr(og, 'executor', None), wait_for_appear=True):
+                return False
             communicate.starting_emulator.emit(True, None, 0)
             return True
 

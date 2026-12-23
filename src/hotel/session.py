@@ -121,7 +121,7 @@ class GlobalSession(ForegroundSession):
         self.task.log_info(redact_uid(" ".join(map(str, args))))
 
     def status(self, text):
-        self.task.info_set("State", text)
+        self.task.info_set("State", redact_uid(str(text)))
 
 
 class HotelSession(GlobalSession):

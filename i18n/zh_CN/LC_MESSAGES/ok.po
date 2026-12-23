@@ -1518,3 +1518,27 @@ msgstr "救星的援手"
 
 msgid "Witness's Verdict"
 msgstr "证人的裁决"
+
+msgid "Child Session Game Resolution"
+msgstr "子会话游戏分辨率"
+
+msgid "Keep Game Resolution"
+msgstr "保持游戏自身分辨率"
+
+msgid "在子会话里通过官方启动器启动游戏后，是否把游戏窗口的客户区调整为指定分辨率。默认「保持游戏自身分辨率」，不调整窗口；选择具体分辨率后只调整本次运行时的窗口大小，不修改游戏自己的显示设置，也不影响主会话。"
+msgstr "在子会话里通过官方启动器启动游戏后，是否把游戏窗口的客户区调整为指定分辨率。默认「保持游戏自身分辨率」，不调整窗口；选择具体分辨率后只调整本次运行时的窗口大小，不修改游戏自己的显示设置，也不影响主会话。"
+
+msgid "Partner Gift Plan"
+msgstr "同谋赠礼计划"
+
+msgid "Send Partner Gifts"
+msgstr "同谋赠礼"
+
+msgid "Configure recipients and gift limits in Daily Tasks."
+msgstr "在日常任务中设置收礼人和赠礼上限。"
+
+msgid "Invalid partner gift settings."
+msgstr "同谋赠礼设置无效。"
+
+msgid "Invalid partner, daily target or gift permission."
+msgstr "同谋、每日目标或礼物许可无效。"
