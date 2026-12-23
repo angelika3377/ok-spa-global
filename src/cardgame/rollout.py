@@ -62,8 +62,8 @@ def proposals(hand, owned):
             yield tuple(run)
 
 
-def gain(result):
-    return int(advise.has_pair(result['牌型'], result['计分牌'])), int(len(result['计分牌']) == 5)
+def add_up(grown, boost):
+    return tuple(a + b for a, b in zip(grown, boost))
 
 
 def candidates(cards, st, base, choices):
@@ -142,31 +142,26 @@ def search(cards, st, need, base, actions, stats):
         return base
 
     @lru_cache(None)
-    def state(last, pairs, fives):
-        ks = [dict(k) for k in st['knowers']]
-        for k in ks:
-            if k['name'] in ('双射之冠', '饱和集'):
-                k['red'] = k.get('red', 0) + (8 * pairs if k['name'] == '双射之冠' else 4 * fives)
-        return dict(st, knowers=ks, last_play=last)
+    def state(last, grown):
+        return dict(st, knowers=advise.with_growth(st['knowers'], grown), last_play=last)
 
     @lru_cache(16384)
-    def score(combo, last, disc, pairs, fives):
-        b = advise.evaluate(combo, state(last, pairs, fives), discards=disc)
-        return b['分数'], tuple(b['计分牌']), gain(b)
+    def score(combo, last, disc, grown):
+        b = advise.evaluate(combo, state(last, grown), discards=disc)
+        return b['分数'], tuple(b['计分牌']), advise.gains(st['knowers'], b, len(combo))
 
     def rollout(action, deck):
         kind, idx, b = action
         hand = tuple(cards)
         picked = tuple(cards[i - 1] for i in idx)
         plays, disc, left = st['plays'], st['disc'], need
-        pairs = fives = offset = 0
-        points, boost = b['分数'], gain(b)
+        grown, offset = (0,) * len(st['knowers']), 0
+        points, boost = b['分数'], advise.gains(st['knowers'], b, len(idx))
         while True:
             if kind == 'play':
                 left -= points
                 plays -= 1
-                pairs += boost[0]
-                fives += boost[1]
+                grown = add_up(grown, boost)
                 if left <= 0 or not plays:
                     return int(left <= 0)
             else:
@@ -175,7 +170,7 @@ def search(cards, st, need, base, actions, stats):
             hand = tuple(sorted([c for c in hand if c not in picked] + deck[offset:end], key=order))
             offset = end
             (points, used, boost), combo = max(
-                ((score(x, plays == 1, disc, pairs, fives), x) for x in proposals(hand, owned)),
+                ((score(x, plays == 1, disc, grown), x) for x in proposals(hand, owned)),
                 key=lambda item: item[0][0])
             if points >= left:
                 return 1

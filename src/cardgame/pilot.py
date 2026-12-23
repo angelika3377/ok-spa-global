@@ -263,7 +263,8 @@ class CardGamePilot:
         st.pop("selecting", None)
         if action == "play":
             r._click(*PLAY_BTN, 0.2)
-            advise.grow(st.get("knowers", []), best, len(idx))
+            held = st.get("knowers", [])
+            st["knowers"] = advise.with_growth(held, advise.gains(held, best, len(idx)))
             st["pred"] = me + best["分数"]
             st["plays"] -= 1
             st.setdefault("played", {})

@@ -80,32 +80,41 @@ def has_pair(name, used):
     return name in PAIR_HANDS or max(Counter(c[0] for c in used).values(), default=0) > 1
 
 
+GROWS = {'双射之冠': 'red', '饱和集': 'red', '孤行之冠': 'red', '节律之冠': 'blue', '笼络': 'blue'}
+
+
 def growth(knower, name, used, unscored, alliance):
-    """What a growing card gains, and keeps, with this play: ``(field, amount)``."""
-    if knower == '双射之冠' and has_pair(name, used):
-        return 'red', 8
-    if knower == '饱和集' and len(used) == 5:
-        return 'red', 4
+    """What a card in ``GROWS`` gains, and keeps, with this play."""
+    if knower == '双射之冠':
+        return 8 if has_pair(name, used) else 0
+    if knower == '饱和集':
+        return 4 if len(used) == 5 else 0
     if knower == '孤行之冠':
-        return 'red', 4 * unscored
-    if name in ('连环', '族中秘闻'):
-        if knower == '节律之冠':
-            return 'blue', 15
-        if knower == '笼络':
-            suits = Counter({'R': 'M', 'F': 'S'}.get(c[1], c[1]) if alliance else c[1] for c in used)
-            if max(suits.values(), default=0) >= 3:
-                return 'blue', 50
-    return 'red', 0
+        return 4 * unscored
+    if name not in ('连环', '族中秘闻'):
+        return 0
+    if knower == '节律之冠':
+        return 15
+    suits = Counter({'R': 'M', 'F': 'S'}.get(c[1], c[1]) if alliance else c[1] for c in used)
+    return 50 if max(suits.values(), default=0) >= 3 else 0
 
 
-def grow(knowers, result, played):
-    """Record the growth of the held cards after ``played`` cards were played."""
+def gains(knowers, result, played):
+    """The growth of each held card after ``played`` cards were played."""
     used = result.get('计分牌', [])
     alliance = any(k.get('id') == 'alliance' for k in knowers)
-    for k in knowers:
-        field, amount = growth(k.get('name'), result['牌型'], used, played - len(used), alliance)
+    return tuple(growth(k['name'], result['牌型'], used, played - len(used), alliance)
+                 if k.get('name') in GROWS else 0 for k in knowers)
+
+
+def with_growth(knowers, amounts):
+    """Copies of the held cards after they gained ``amounts``."""
+    out = [dict(k) for k in knowers]
+    for k, amount in zip(out, amounts):
         if amount:
+            field = GROWS[k['name']]
             k[field] = k.get(field, 0) + amount
+    return out
 
 
 def evaluate(cards, st, joy=(), discards=4):
@@ -209,11 +218,12 @@ def evaluate(cards, st, joy=(), discards=4):
             blue += 20 * (len(cards) - len(used))
         if n == '互斥集' and len(used) >= 2 and len(cnt) == len(cards):
             blue += 60
-        field, amount = growth(n, name, used, len(cards) - len(used), 'alliance' in ks)
-        if field == 'blue':
-            blue += amount
-        else:
-            red += amount
+        if n in GROWS:
+            amount = growth(n, name, used, len(cards) - len(used), 'alliance' in ks)
+            if GROWS[n] == 'blue':
+                blue += amount
+            else:
+                red += amount
         blue += k.get('blue', 0)
         red += k.get('red', 0)
         red *= k.get('mult', 1)

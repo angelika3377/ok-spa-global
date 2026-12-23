@@ -1,7 +1,10 @@
 """Scoring rules checked against SilverCityGambler v1.0.7 (AGPL-3.0)."""
 import unittest
+from unittest import mock
 
-from src.cardgame import advise, english_shop, market, rollout
+from collections import Counter
+
+from src.cardgame import advise, english_shop, market, planner, rollout, strategy
 
 
 def knower(name, **extra):
@@ -51,8 +54,9 @@ class PairInsideFlushTests(unittest.TestCase):
         self.assertEqual(values('KM QM 9M 7M 2M', knower('双子之冠'))[1], 6)
 
     def test_simulated_growth_counts_the_pair(self):
-        self.assertEqual(rollout.gain(result(self.FLUSH, knower('同盟'))), (1, 1))
-        self.assertEqual(rollout.gain(result('KM QM 9M 7M 2M')), (0, 1))
+        held = [knower('同盟'), knower('双射之冠'), knower('饱和集')]
+        self.assertEqual(advise.gains(held, result(self.FLUSH, *held), 5), (0, 8, 4))
+        self.assertEqual(advise.gains(held[1:], result('KM QM 9M 7M 2M'), 5), (0, 4))
 
 
 class NewCardTests(unittest.TestCase):
@@ -78,8 +82,8 @@ class NewCardTests(unittest.TestCase):
 
     def test_growth_that_stays_on_the_card(self):
         def grown(name, cards, *others):
-            k = knower(name)
-            advise.grow([*others, k], result(cards, *others), len(cards.split()))
+            held = [*others, knower(name)]
+            k = advise.with_growth(held, advise.gains(held, result(cards, *others), len(cards.split())))[-1]
             return k.get('blue', 0), k.get('red', 0)
         straight, mixed = '9M 8M 7M 6R 5S', '9M 8M 7R 6R 5S'
         self.assertEqual(grown('笼络', straight), (50, 0))
@@ -91,6 +95,26 @@ class NewCardTests(unittest.TestCase):
         self.assertEqual(grown('饱和集', mixed), (0, 4))
         self.assertEqual(grown('孤行之冠', '9M 9R 4S 2F'), (0, 8))
         self.assertEqual(grown('稳定结构', '9M 9R 4S 2F'), (0, 0))
+
+    def test_the_next_play_is_planned_with_the_growth_of_this_one(self):
+        cards = advise.parse('KM KR 9M 8M 7M 6R 5S')
+        st = dict(knowers=[knower('笼络', blue=50)], levels={}, plays=2, disc=0, seen=[], enhanced=True)
+        choices = advise.solve(cards, st, discards=0)
+        # The Straight scores 700, then the pair of Kings (30 + 20 + 100) x 2 = 300.
+        first = strategy.two_play_finish(choices, st, 1000, choices[0])
+        self.assertEqual((first['牌型'], first['分数']), ('连环', 700))
+        self.assertIsNone(strategy.two_play_finish(choices, st, 1001, choices[0]))
+
+    def test_the_simulations_use_the_growth(self):
+        cards = advise.parse('KM KR 9M 8M 7M 6R 5S 2F')
+        for name in ('笼络', '节律之冠', '孤行之冠'):
+            st = dict(knowers=[knower(name)], levels={}, plays=3, disc=2, seen=[], enhanced=True,
+                      cur_round='2/8', money=9)
+            for search in (rollout.plan, planner.plan):
+                with mock.patch.object(advise, 'with_growth', side_effect=advise.with_growth) as spy:
+                    search(cards, st, 5000, Counter())
+                    grown = [any(call.args[1]) for call in spy.call_args_list]
+                self.assertTrue(any(grown), (name, search.__module__))
 
     def test_english_texts(self):
         texts = {
