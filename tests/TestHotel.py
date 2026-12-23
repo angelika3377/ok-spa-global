@@ -264,6 +264,22 @@ class HotelTaskTest(unittest.TestCase):
             self.assertEqual(task.play(Mock()), "done")
         self.assertEqual(runner.call_args.args[2], HotelOptions(check_out=True))
 
+    def test_checking_in_is_left_to_the_player_unless_a_level_is_chosen(self):
+        from src.tasks.BureauTasks import AutoHotelTask
+        task = AutoHotelTask(Mock(), None)
+        with patch("src.hotel.runner.HotelRunner") as runner, patch("src.hotel.entry.HotelEntry") as entry:
+            for level, entered in ((None, 0), ("Check In Myself", 0), ("Tiers of Glory", 1)):
+                entry.reset_mock()
+                task.config = dict(task.default_config, **({"Check In": level} if level else {}))
+                task.play(Mock())
+                self.assertEqual(entry.call_count, entered)
+            options = entry.call_args.args[2]
+            self.assertEqual((options.level, options.difficulty), ("Tiers of Glory", "Current"))
+            task.config = dict(task.default_config, **{"Check In": "Penthouse"})
+            with self.assertRaises(RuntimeError):
+                task.play(Mock())
+        self.assertEqual(runner.return_value.run.call_count, 3)
+
     def test_stop_reason_is_shown(self):
         from src.tasks.BureauTasks import AutoHotelTask
         task = AutoHotelTask(Mock(), None)
