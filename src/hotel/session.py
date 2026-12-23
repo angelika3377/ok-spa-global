@@ -9,6 +9,7 @@ import numpy as np
 from src.daily_rewards import RewardsError, TaskRewardsSession
 from src.foreground_session import ForegroundSession, redact_uid
 from src.frame_geometry import FrameGeometryError, client_area, resize_reference
+from src.input_timing import KEY_HOLD_SECONDS
 
 _TURN_CHUNK = 30      # Mouse counts per step: a smooth turn instead of one jump.
 _FOCUS_WAIT = 20.0    # The focus pause normally takes over within a moment.
@@ -95,7 +96,7 @@ class GlobalSession(ForegroundSession):
 
     def press(self, key):
         self._ready()
-        self.task.send_key(key, down_time=.06, after_sleep=.05)
+        self.task.send_key(key, down_time=KEY_HOLD_SECONDS, after_sleep=.05)
 
     def hold(self, key, seconds):
         self._ready()
