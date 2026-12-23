@@ -13,6 +13,11 @@ Framework surfaces covered by the installers behind this facade:
   the aliases already imported into ``ok.*`` modules.
 * Capture health: ``ok.device.capture_methods.base.BaseCaptureMethod.get_frame``
   (passive counters only, read by the log exporter).
+* Capture fallback: the same ``BaseCaptureMethod.get_frame`` also watches for
+  runs of black frames and switches to the next configured backend through
+  ``DeviceManager.set_capture`` (ok-script only falls back when the first frame
+  never arrives, so a backend that returns black frames looks healthy; see
+  ``src.capture_fallback``).
 * Child session: ``ok.device.capture_methods.child_session.ChildSessionCaptureMethod``
   uses a dedicated agent connection for WGC frames.
 * Screenshot privacy: ``ok.core.screenshot.Screenshot.to_pil_image`` and
@@ -61,11 +66,13 @@ def _install_wgc_probe():
 
 def _install_foundations():
     from src.config_guard import install_config_guard
+    from src.capture_fallback import install_capture_fallback
     from src.capture_health import install_capture_health
     from src.child_session_capture import install_child_session_capture
 
     install_config_guard()
     install_capture_health()
+    install_capture_fallback()
     install_child_session_capture()
 
 
