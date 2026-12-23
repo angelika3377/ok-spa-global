@@ -4,11 +4,15 @@ from unittest.mock import Mock, PropertyMock, patch
 import cv2
 import numpy as np
 
-from src.dial_vision import _CENTER, _UNIT, read_dial
+from src.dial_vision import read_dial
 from src.tasks import AutoSkillDialTask as module
 from src.tasks.AutoSkillDialTask import AutoSkillDialTask
 
 
+# Measured on game recordings.  Written out here instead of imported from the
+# reader, so a wrong change to its calibration fails these tests.
+CENTER = (0.6245, 0.476)
+UNIT = 0.13 / 320
 ZONE = (213, 114)  # start and length of the yellow arc in the game
 
 
@@ -17,8 +21,8 @@ def draw_dial(pointer, *, full=False, size=(1920, 1080), background=(70, 60, 50)
     """The dial's layout and colours as measured on game recordings."""
     width, height = size
     frame = np.full((height, width, 3), background, np.uint8)
-    unit = width * _UNIT
-    center = (round(width * _CENTER[0]), round(height * _CENTER[1]))
+    unit = width * UNIT
+    center = (round(width * CENTER[0]), round(height * CENTER[1]))
 
     def ring(radius, thickness, colour, start=0, length=360):
         cv2.ellipse(frame, center, (round(radius * unit),) * 2, -90, start, start + length,
