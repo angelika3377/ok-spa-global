@@ -18,6 +18,7 @@ from src.tasks.AutoEstateTask import AutoEstateTask
 from src.tasks.AutoLoginTask import AutoLoginTask
 from src.tasks.AutoRedeemCodeTask import AutoRedeemCodeTask
 from src.tasks.AutoResolveTask import AutoResolveTask
+from src.tasks.AutoSkillDialTask import AutoSkillDialTask
 from src.tasks.AutoSkipStoryTask import AutoSkipStoryTask
 from src.tasks.AutoTrainingTask import AutoTrainingTask
 
@@ -34,6 +35,7 @@ TASKS = (
     AutoLoginTask,
     AutoRedeemCodeTask,
     AutoResolveTask,
+    AutoSkillDialTask,
     AutoSkipStoryTask,
     AutoTrainingTask,
 )

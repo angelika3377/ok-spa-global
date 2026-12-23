@@ -119,6 +119,7 @@ class TestOkSpaTasks(TaskTestCase):
                 ('src.tasks.AutoCollectCluesTask', 'AutoCollectCluesTask'),
                 ('src.tasks.AutoResolveTask', 'AutoResolveTask'),
                 ('src.tasks.AutoDodgeTask', 'AutoDodgeTask'),
+                ('src.tasks.AutoSkillDialTask', 'AutoSkillDialTask'),
                 ('src.tasks.AutoBattleTask', 'AutoBattleTask'),
             },
         )
@@ -867,6 +868,44 @@ class TestOkSpaTasks(TaskTestCase):
             ("down", {"key": "left"}),
         ])
         self.assertTrue(self.battle_task._holding_attack)
+
+    def test_combat_tasks_read_a_fresh_frame_for_each_decision(self):
+        sentinel = np.zeros((1440, 2304, 3), dtype=np.uint8)
+        for task in (self.battle_task, self.dodge_task, self.auto_task):
+            with self.subTest(task=type(task).__name__), \
+                    patch.object(task.executor, "next_frame", return_value=sentinel) as next_frame:
+                self.assertIs(task.frame, sentinel)
+                next_frame.assert_called_once_with(time_out=task.decision_frame_timeout)
+        self.assertGreater(self.battle_task.decision_frame_timeout, 0)
+        self.assertLessEqual(self.battle_task.decision_frame_timeout, 2)
+
+    def test_prompt_resume_uses_a_frame_captured_after_the_action(self):
+        from ok.test import ok
+        self.set_image(DODGE_IMAGE)
+        self.battle_task._holding_attack = True
+        seen_frames = []
+
+        def dodge_action(*args, **kwargs):
+            # The game moved on while the key was pressed; the old cached
+            # prompt frame must not be reused to confirm the combat HUD.
+            ok.device_manager.capture_method.set_images([IMAGE])
+
+        def no_hud(frame, **kwargs):
+            seen_frames.append(frame)
+            return None
+
+        with patch.object(self.dodge_task, "_is_foreground", return_value=True), \
+                patch.object(self.battle_task, "_is_foreground", return_value=True), \
+                patch.object(self.battle_task, "mouse_up"), \
+                patch.object(self.battle_task, "mouse_down") as mouse_down, \
+                patch.object(self.dodge_task, "send_key", side_effect=dodge_action), \
+                patch("src.tasks.AutoBattleTask.find_combat_hud", side_effect=no_hud):
+            self.assertTrue(self.dodge_task.run())
+        mouse_down.assert_not_called()
+        self.assertFalse(self.battle_task._holding_attack)
+        self.assertEqual(len(seen_frames), 1)
+        expected = ok.task_executor.next_frame(time_out=1.0)
+        self.assertTrue(np.array_equal(seen_frames[0], expected))
 
     def test_prompt_action_restores_attack_even_when_action_raises(self):
         self.set_image(RESOLVE_IMAGE)

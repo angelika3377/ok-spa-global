@@ -142,6 +142,7 @@ config = {
         ['src.tasks.AutoCollectCluesTask', 'AutoCollectCluesTask'],  # Click clues on the investigation screen.
         ['src.tasks.AutoResolveTask', 'AutoResolveTask'],  # Right-click on the Resolve prompt.
         ['src.tasks.AutoDodgeTask', 'AutoDodgeTask'],  # Press Shift on the Dodge prompt.
+        ['src.tasks.AutoSkillDialTask', 'AutoSkillDialTask'],  # Press E on the skill's timing dial.
         ['src.tasks.AutoBattleTask', 'AutoBattleTask'],  # Lock on, approach and hold attack. Separate triggers handle Resolve and Dodge.
     ],
 }

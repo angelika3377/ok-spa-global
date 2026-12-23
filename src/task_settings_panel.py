@@ -220,6 +220,30 @@ TASK_SETTINGS: dict[str, dict] = {
         "note_zh": "识别到闪避提示后自动按键；这是默认开启的常驻任务，不需要时请在任务列表关闭。",
         "note_en": "Presses the dodge key when the prompt appears. This is an always-on trigger enabled by default; switch it off in the task list when you do not need it.",
     },
+    "AutoSkillDialTask": {
+        "summary_zh": "出现馨西亚二世的技能表盘时，在指针经过黄色区域时按下技能键。",
+        "summary_en": "Presses the skill key while the pointer of Cynthia II's timing dial is on the yellow zone.",
+        "fields": (
+            _field(
+                "Skill Key", "技能按键", "Skill key", kind="text",
+                tip_zh="表盘出现时按下的按键。",
+                tip_en="Key pressed on the dial.",
+            ),
+            _field(
+                "Input Delay (s)", "输入延迟（秒）", "Input delay (s)", minimum=0, maximum=0.2, step=0.01,
+                tip_zh="从截取画面到游戏收到按键的时长。",
+                tip_en="Time between the captured picture and the game receiving the key.",
+            ),
+            _field(
+                "Press Cooldown (s)", "按键冷却（秒）", "Press cooldown (s)",
+                minimum=0, maximum=10, step=0.1, decimals=1,
+                tip_zh="两次自动按下技能键之间的最短间隔时长。",
+                tip_en="Minimum interval between automatic skill-key presses.",
+            ),
+        ),
+        "note_zh": "请自行释放技能；任务只负责表盘上的按键时机。",
+        "note_en": "Start the skill yourself; the task only times the presses on the dial.",
+    },
     "AutoEstateTask": {
         "summary_zh": "从主界面进入城市地产收益，核对并领取收益后返回主界面。",
         "summary_en": "Opens City Trends > Estate from the main screen, checks and claims the income, then returns to the main screen.",
