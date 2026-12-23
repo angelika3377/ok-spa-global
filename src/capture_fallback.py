@@ -52,7 +52,9 @@ BLANK_MAX_MEAN = 6.0
 #: Consecutive black frames before the current backend is treated as broken.
 BLANK_RUN = 3
 #: Minimum time the near-black run must last before switching backends.
-BLANK_MIN_SECONDS = 1.0
+#: Upstream uses one second.  A switch is saved and not undone, so a normal
+#: black loading or start-up screen must not cause one; steps wait far longer.
+BLANK_MIN_SECONDS = 5.0
 #: How many backend switches one run may perform.
 MAX_SWITCHES = 2
 
