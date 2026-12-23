@@ -379,7 +379,8 @@ class Peak:
         if len(pairs) != 1:
             return None
         n,total = pairs[0]
-        if 0 <= n <= total and (total == 300 if box == FT_BOX else 0 < total <= 99):
+        # Refill items lift Free Time above its 300 cap, e.g. 320/300; chests never pass theirs.
+        if total == 300 if box == FT_BOX else n <= total and 0 < total <= 99:
             return n,total
 
     def menu(self, f, now):
