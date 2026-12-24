@@ -27,7 +27,7 @@ This fork of [yiboTvT/ok-spa](https://github.com/yiboTvT/ok-spa) adds English lo
 
 ### Background assistance
 
-- **Combat Assistance**: Auto Battle, Auto Resolve, Auto Dodge, and Auto Skill Dial (times `E` on Cynthia II's dial). Enable Simplified Combat and Offensive Assist in the game first. By default, Auto Battle presses middle click once to lock a target in each new fight, then holds left click for combos. The task settings let you change the lock button or turn automatic locking off. ok-spa does not move your character, find paths, or cast active skills.
+- **Combat Assistance**: Auto Battle, Auto Resolve, Auto Dodge, Auto Skill Dial (times `E` on Cynthia II's dial), and Auto F Prompts (finisher ring and quick-time discs). Enable Simplified Combat and Offensive Assist in the game first. By default, Auto Battle presses middle click once to lock a target in each new fight, then holds left click for combos. The task settings let you change the lock button or turn automatic locking off. ok-spa does not move your character, find paths, or cast active skills.
 - **Auto Login**: clicks `CLICK TO START` on the login title screen.
 - **Auto Advance Story**: by default clicks advance prompts, or sends Space to advance dialogue when no clickable prompt is available. Turn on "Skip Story" in the task settings to use Skip buttons and confirmations; it is off by default.
 - **Auto Collect Clues**: clicks each currently visible clue icon on the collection screen and handles the multiple appearances of a clue according to how many are actually shown. While searching is still active but no clue is visible, it briefly holds `S` to move the camera, waits for the view to settle, and scans again; the lower-right search prompt also serves as a screen check. Once all clues are gone, it clicks "End Observation" automatically, supporting both single-button and "Continue Observing / End Observation" layouts. The interval between consecutive clicks is adjustable in the task settings.
@@ -175,7 +175,7 @@ Thanks to the projects and contributors that made this possible:
 - [OnnxOCR](https://github.com/ok-oldking/OnnxOCR): text recognition support.
 - [PyQt-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets): interface controls and themes.
 - [silverpalace-auto](https://github.com/Gloaming02/silverpalace-auto): reference logic, strategies, and assets for Coffee Workshop and Redvine Card Game, MIT licensed.
-- [Xicheng-Z/ok-sp](https://github.com/Xicheng-Z/ok-sp): reference open-world/main-menu activity navigation rules and 51 navigation templates at 1920×1080 for Coffee Workshop and Redvine Card Game.
+- [Xicheng-Z/ok-sp](https://github.com/Xicheng-Z/ok-sp): reference open-world/main-menu activity navigation rules and 51 navigation templates at 1920×1080 for Coffee Workshop and Redvine Card Game; recognition of the finisher ring and the F quick-time disc.
 - [Silver Palace Bureau](https://github.com/MurasakiYou/silver-palace-bureau): Hilbert's Hotel and Peak Service logic, coffee templates and gift data for the English client, MIT licensed.
 - [SilverCityGambler](https://github.com/1606835963aa/SilverCityGambler): bilingual Scarlet Gambit card list used to check the English effect texts, AGPL-3.0.
 

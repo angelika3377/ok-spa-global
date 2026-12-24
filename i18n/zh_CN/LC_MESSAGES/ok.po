@@ -1550,3 +1550,27 @@ msgstr "技能按键必须是单个字符或受支持的按键名（例如 e）�
 
 msgid "Input Delay must be between 0 and 0.2 seconds."
 msgstr "输入延迟必须在 0 到 0.2 秒之间。"
+
+msgid "Auto F Prompts"
+msgstr "自动 F 提示"
+
+msgid ""
+"Press F when the red finisher ring appears on a broken enemy, and hold or "
+"tap F when a round quick-time disc with an F appears. Ordinary F prompts "
+"such as picking up items or talking are left alone."
+msgstr "敌人被打崩后出现红圈 F 时按下 F；出现带 F 的 QTE 圆盘时按住或连按 F。拾取、对话等普通 F 提示不会触发。"
+
+msgid "Finisher"
+msgstr "红圈 F 追击"
+
+msgid "Quick-Time Disc"
+msgstr "F 圆盘 QTE"
+
+msgid "Press F once when the red ring with an F appears on a broken enemy."
+msgstr "敌人被打崩后身上出现红圈 F 时按一次 F。"
+
+msgid "Hold F on the round disc, or tap it when the disc flashes yellow."
+msgstr "圆盘出现时按住 F，圆盘闪黄时改为连按。"
+
+msgid "Minimum seconds between two finisher presses."
+msgstr "两次自动追击之间的最短间隔（秒）。"

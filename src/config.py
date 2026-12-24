@@ -143,6 +143,7 @@ config = {
         ['src.tasks.AutoResolveTask', 'AutoResolveTask'],  # Right-click on the Resolve prompt.
         ['src.tasks.AutoDodgeTask', 'AutoDodgeTask'],  # Press Shift on the Dodge prompt.
         ['src.tasks.AutoSkillDialTask', 'AutoSkillDialTask'],  # Press E on the skill's timing dial.
+        ['src.tasks.AutoFPromptTask', 'AutoFPromptTask'],  # Press F on the finisher ring and the QTE disc.
         ['src.tasks.AutoBattleTask', 'AutoBattleTask'],  # Lock on, approach and hold attack. Separate triggers handle Resolve and Dodge.
     ],
 }

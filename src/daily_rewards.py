@@ -169,7 +169,7 @@ class TaskRewardsSession:
             self.log(f"Could not save a diagnostic screen ({type(exc).__name__}).")
 
     def combat_tasks(self):
-        names = ("AutoResolveTask", "AutoDodgeTask", "AutoSkillDialTask", "AutoBattleTask")
+        names = ("AutoResolveTask", "AutoDodgeTask", "AutoSkillDialTask", "AutoFPromptTask", "AutoBattleTask")
         enabled = {type(t).__name__: t for t in self.task.executor.trigger_tasks
                    if type(t).__name__ in names and t.enabled}
         if "AutoBattleTask" not in enabled:
