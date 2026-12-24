@@ -287,6 +287,12 @@ _rule(
     r"Skill dial: pressed (?P<key>.+) on the yellow zone\.",
     _format("技能表盘：已在黄色区域按下 {key}。"),
 )
+_rule(r"Finisher prompt: pressed F\.", _format("追击提示：已按下 F。"))
+_rule(r"Answered the F quick-time disc\.", _format("已完成 F 圆盘 QTE。"))
+_rule(
+    r"The F quick-time disc did not end; please press F yourself\.",
+    _format("F 圆盘 QTE 一直没有结束，请自己按 F。"),
+)
 
 # One-click daily and the City Estate status report.  Lines are translated
 # independently because a report joins many status sentences with newlines.

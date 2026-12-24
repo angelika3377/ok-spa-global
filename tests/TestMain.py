@@ -121,6 +121,7 @@ class TestOkSpaTasks(TaskTestCase):
                 ('src.tasks.AutoResolveTask', 'AutoResolveTask'),
                 ('src.tasks.AutoDodgeTask', 'AutoDodgeTask'),
                 ('src.tasks.AutoSkillDialTask', 'AutoSkillDialTask'),
+                ('src.tasks.AutoFPromptTask', 'AutoFPromptTask'),
                 ('src.tasks.AutoBattleTask', 'AutoBattleTask'),
             },
         )

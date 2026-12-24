@@ -26,6 +26,7 @@ TASK_ICON_KEYS = {
     "AutoDodgeTask": "dodge",
     "AutoRedeemCodeTask": "redeem",
     "AutoSkillDialTask": "dial",
+    "AutoFPromptTask": "finisher",
 }
 
 

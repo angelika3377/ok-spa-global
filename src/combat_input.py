@@ -128,6 +128,12 @@ def host_left_button_down():
     return bool(state & _KEY_DOWN)
 
 
+def host_key_down(vk):
+    """Whether the OS sees this key held; False when the state is unavailable."""
+    state = _async_key_state(vk)
+    return bool(state and state & _KEY_DOWN)
+
+
 def drain_interrupt_presses():
     """Names of dodge/resolve controls pressed since the previous call.
 
