@@ -20,6 +20,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from src.frame_geometry import CAPTURE_WITH_TITLE_BAR, client_area
+
 
 _KEYCAP = Path(__file__).resolve().parents[1] / "assets" / "battle" / "f_keycap_1920x1080.png"
 _SIZE = (1920, 1080)
@@ -50,8 +52,16 @@ _RIM_X = np.outer(_RIM_RADII, np.cos(_RIM_ANGLES))
 _RIM_Y = np.outer(_RIM_RADII, np.sin(_RIM_ANGLES))
 
 
+def client_frame(frame):
+    """The game picture without the title bar of a full-window capture."""
+    if frame is not None and frame.shape[:2] == CAPTURE_WITH_TITLE_BAR:
+        return client_area(frame, inset_sides=True)
+    return frame
+
+
 def reference_frame(frame):
     """The picture at 1920x1080, or None when it is not a usable 16:9 frame."""
+    frame = client_frame(frame)
     if frame is None or frame.ndim != 3 or frame.shape[2] < 3:
         return None
     height, width = frame.shape[:2]
