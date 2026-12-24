@@ -5,6 +5,7 @@ import cv2
 import numpy as np
 
 from src.dial_vision import read_dial
+from src.frame_geometry import CAPTURE_WITH_TITLE_BAR, client_area
 from src.tasks import AutoSkillDialTask as module
 from src.tasks.AutoSkillDialTask import AutoSkillDialTask
 
@@ -74,6 +75,14 @@ class TestDialVision(unittest.TestCase):
                 dial = read_dial(draw_dial(pointer, health_bar=True))
                 self.assertIsNotNone(dial)
                 self.assertLess(abs((dial.pointer - pointer + 180) % 360 - 180), 6)
+
+    def test_capture_with_a_title_bar_reads_like_the_game_picture(self):
+        for pointer in (0, 120, 270):
+            window = np.full((*CAPTURE_WITH_TITLE_BAR, 3), 240, np.uint8)
+            picture = draw_dial(pointer)
+            client_area(window, inset_sides=True)[:] = picture
+            self.assertIsNotNone(read_dial(window))
+            self.assertEqual(read_dial(window), read_dial(picture))
 
     def test_other_pictures_are_not_a_dial(self):
         for colour in ((0, 0, 0), (255, 255, 255), (120, 180, 250), (68, 68, 122)):
