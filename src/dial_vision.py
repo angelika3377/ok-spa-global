@@ -16,6 +16,8 @@ from functools import lru_cache
 import cv2
 import numpy as np
 
+from src.frame_geometry import CAPTURE_WITH_TITLE_BAR, client_area
+
 
 # Dial centre relative to a 16:9 frame; radii are fractions of its width.
 _CENTER = (0.6245, 0.476)
@@ -130,6 +132,8 @@ def read_dial(frame):
     """Return the dial's pointer and yellow zone, or None when it is not shown."""
     if frame is None or frame.ndim != 3 or frame.shape[2] < 3:
         return None
+    if frame.shape[:2] == CAPTURE_WITH_TITLE_BAR:
+        frame = client_area(frame, inset_sides=True)
     height, width = frame.shape[:2]
     if width < _MIN_WIDTH or not _WIDTH_RANGE[0] <= width / height <= _WIDTH_RANGE[1]:
         return None
