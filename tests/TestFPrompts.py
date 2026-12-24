@@ -6,7 +6,7 @@ from unittest.mock import Mock, PropertyMock, patch
 import cv2
 import numpy as np
 
-from src.f_prompt_vision import find_finisher, find_qte, qte_is_yellow, reference_frame
+from src.f_prompt_vision import client_frame, find_finisher, find_qte, qte_is_yellow, reference_frame
 from src.tasks import AutoFPromptTask as module
 from src.tasks.AutoFPromptTask import AutoFPromptTask
 
@@ -77,6 +77,13 @@ class TestFPromptVision(unittest.TestCase):
                 self.assertIsNotNone(find_qte(reference_frame(cv2.resize(qte(), size))))
         self.assertIsNone(reference_frame(None))
         self.assertIsNone(reference_frame(np.zeros((1080, 1080, 3), np.uint8)))
+
+    def test_title_bar_of_a_full_window_capture_is_cut_off(self):
+        for draw, find, center in ((finisher, find_finisher, (800, 560)), (qte, find_qte, (600, 720))):
+            window = np.zeros((1134, 1924, 3), np.uint8)
+            window[52:1132, 2:1922] = draw()
+            np.testing.assert_array_equal(client_frame(window), draw())
+            self.assertTrue(near(find(reference_frame(window)), center, 3))
 
     def test_real_screens_have_no_prompt(self):
         """Fights, menus and the open world."""

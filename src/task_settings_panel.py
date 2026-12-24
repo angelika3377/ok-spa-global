@@ -249,7 +249,7 @@ TASK_SETTINGS: dict[str, dict] = {
         "summary_en": "Presses F on the red finisher ring of a broken enemy and answers round QTE discs with an F.",
         "fields": (
             _field(
-                "Finisher", "红圈 F 追击", "Finisher", kind="bool",
+                "Finisher", "红圈 F 追击", "Finisher ring", kind="bool",
                 tip_zh="敌人被打崩后出现红圈 F 时按一次 F，让位于化解和闪避。",
                 tip_en="Presses F once on the red ring of a broken enemy; resolve and dodge come first.",
             ),

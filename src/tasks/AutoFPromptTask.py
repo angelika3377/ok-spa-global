@@ -4,7 +4,7 @@ from ok import Logger
 from src.battle_vision import find_combat_hud, find_dodge_prompt, find_resolve_prompt
 from src.combat_input import combat_input, host_key_down
 from src.diagnostic_log import record_diagnostic
-from src.f_prompt_vision import find_finisher, find_qte, qte_is_yellow, reference_frame
+from src.f_prompt_vision import client_frame, find_finisher, find_qte, qte_is_yellow, reference_frame
 from src.task_diagnostics import record_poll
 from src.task_icons import task_icon
 from src.tasks.GameTriggerTask import GameTriggerTask
@@ -73,7 +73,7 @@ class AutoFPromptTask(FreshFrameMixin, ForegroundGuard, GameTriggerTask):
             self._forget()
             record_poll(self, "not_foreground")
             return False
-        raw = self.frame
+        raw = client_frame(self.frame)
         frame = reference_frame(raw)
         if frame is None:
             self._forget()
