@@ -5,6 +5,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from src import battle_vision
 from src.battle_vision import (
     DEFAULT_PROMPT_REGION,
     LEGACY_PROMPT_REGION,
@@ -372,6 +373,19 @@ class TestBattleVision(unittest.TestCase):
         hud = find_combat_hud(dark)
         self.assertIsNotNone(hud)
         self.assertGreater(hud.confidence, 0.85)
+
+    def test_combat_hud_is_not_proven_by_the_status_core_alone(self):
+        """A menu panel's bottom edge looks like that thin strip (English sign-in page)."""
+        strip = cv2.imread(str(
+            battle_vision._BATTLE_ASSETS / "hud_16x9_status_2304x1296.png"))[44:56]
+        frame = np.full((1296, 2304, 3), 40, np.uint8)
+        frame[1208:1208 + strip.shape[0], 948:948 + strip.shape[1]] = strip
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY).astype(np.float32)
+        high_pass = gray - cv2.GaussianBlur(gray, (0, 0), battle_vision._HUD_CONTRAST_SIGMA)
+        scores = dict(battle_vision._combat_hud_scores(high_pass, "16x9")[0])
+        self.assertGreater(scores["status"], 0.8)  # the strip itself is matched
+        self.assertIsNone(find_combat_hud(frame))
+        self.assertIsNone(find_combat_hud(cv2.resize(frame, (1920, 1080))))
 
     def test_combat_hud_accepts_primary_legend_with_fallback_status_core(self):
         # Real boss capture reported by the player.  The legend remains at its
