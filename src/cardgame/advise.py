@@ -75,6 +75,14 @@ def level_ups(name, levels):
     return max(0, levels.get(name, BASE[name])[0] - BASE[name][0]) // LEVEL_CHIPS[name]
 
 
+def level_sum(levels):
+    """The levels of all hands together. A hand that was never raised is level 1.
+
+    公信之冠 counts them all since SilverCityGambler v1.1.0, so it starts at +18, not +0.
+    """
+    return sum(1 + level_ups(hand, levels) for hand in BASE)
+
+
 def has_pair(name, used):
     """A Flush can hold a pair too: 同盟 joins two suits, one deck has two suits only."""
     return name in PAIR_HANDS or max(Counter(c[0] for c in used).values(), default=0) > 1
@@ -211,7 +219,7 @@ def evaluate(cards, st, joy=(), discards=4):
         if n == '高等教育':
             blue += 15 * level
         if n == '公信之冠':
-            red += 2 * sum(level_ups(hand, st['levels']) for hand in BASE)
+            red += 2 * level_sum(st['levels'])
         if n == '稳定结构' and len(cards) - len(used) == 2:
             red += 10
         if n == '弃子之冠':
