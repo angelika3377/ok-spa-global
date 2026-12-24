@@ -68,7 +68,7 @@ _CARDS = {
     "高等教育": ({"+15 chips"}, (r"\b(each|every|per) level\b",), r"straight|flush"),
     "笼络": ({"+50 chips"}, (_STRAIGHT, r"\b(3|three)\b", r"\bsuit"), r"flush|pair"),
     "节律之冠": ({"+15 chips"}, (_STRAIGHT,), r"flush|level"),
-    "公信之冠": (set(), (r"\btotal\b", r"\blevels?\b", r"\bintegrity\b"), r"chance|chips|informant level"),
+    "公信之冠": (set(), (r"\b(total|sum)\b", r"\blevels?\b", r"\bintegrity\b"), r"chance|chips|informant level"),
     "稳定结构": ({"+10 integrity"}, (r"\b(2|two)\b", _UNSCORED), r"pair|destroy|discard"),
     "挑剔": (set(), (r"\bdiscards?\b.*\+ ?1\b",), r"- ?\d|\bhand\b|insignia|play"),
     # Known but not wanted: they need destroyed cards, seals, chaos cards or luck.

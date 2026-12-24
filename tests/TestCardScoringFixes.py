@@ -1,4 +1,4 @@
-"""Scoring rules checked against SilverCityGambler v1.0.7 (AGPL-3.0)."""
+"""Scoring rules checked against SilverCityGambler v1.0.7 and v1.1.0 (AGPL-3.0)."""
 import unittest
 from unittest import mock
 
@@ -71,10 +71,11 @@ class NewCardTests(unittest.TestCase):
         self.assertEqual(values('9M 8M 7R 6R 5S', knower('节律之冠', blue=30))[0], 40 + 35 + 45)
         self.assertEqual(values('9M 9R', knower('节律之冠', blue=30))[0], 30 + 18 + 30)
 
-    def test_crown_of_credibility_counts_the_upgrades_of_every_hand(self):
+    def test_crown_of_credibility_counts_the_level_of_every_hand(self):
+        # Nine hands at level 1, as SilverCityGambler counts since v1.1.0.
+        self.assertEqual(values('9M 9R', knower('公信之冠'))[1], 2 + 2 * 9)
         levels = {'成对': [60, 6], '同族': [65, 9]}  # two upgrades and one
-        self.assertEqual(values('9M 9R', knower('公信之冠'), levels=levels)[1], 6 + 6)
-        self.assertEqual(values('9M 9R', knower('公信之冠'))[1], 2)
+        self.assertEqual(values('9M 9R', knower('公信之冠'), levels=levels)[1], 6 + 2 * (9 + 3))
 
     def test_high_stability_needs_exactly_two_unscored_cards(self):
         self.assertEqual(values('9M 9R 4S 2F', knower('稳定结构'))[1], 2 + 10)
@@ -122,7 +123,9 @@ class NewCardTests(unittest.TestCase):
                    'This Informant gains +50 Chips if the cards played include a Straight and 3 cards of the same suit. Current Chips +50'),
             '节律之冠': ('Rhythm Crown', 'Gains +15 Chips whenever played hand contains a Straight',
                      'This Informant gains +15 Chips if the cards played include a Straight. Current Chips +0'),
-            '公信之冠': ('Crown of Credibility', 'Adds (total level upgrades across hand types x 2) to Integrity',),
+            '公信之冠': ('Crown of Credibility', 'Adds (total level upgrades across hand types x 2) to Integrity',
+                     'Adds (sum of all hand levels x 2) to Integrity',
+                     'Adds the level sum of the current cards × 2 to Integrity. Current Integrity +0'),
             '稳定结构': ('High Stability', '+10 Integrity if exactly 2 played cards do not score',
                      'This Informant gains +10 Integrity during scoring if exactly 2 cards are unscored. Current Integrity +0'),
         }
