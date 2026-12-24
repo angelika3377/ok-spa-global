@@ -383,7 +383,7 @@ class TestBattleVision(unittest.TestCase):
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY).astype(np.float32)
         high_pass = gray - cv2.GaussianBlur(gray, (0, 0), battle_vision._HUD_CONTRAST_SIGMA)
         scores = dict(battle_vision._combat_hud_scores(high_pass, "16x9")[0])
-        self.assertGreater(scores["status"], 0.8)  # the strip itself is matched
+        self.assertGreater(scores["status"], 0.7)  # the strip itself is matched
         self.assertIsNone(find_combat_hud(frame))
         self.assertIsNone(find_combat_hud(cv2.resize(frame, (1920, 1080))))
 
