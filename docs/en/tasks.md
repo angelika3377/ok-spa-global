@@ -22,7 +22,7 @@ One-time tasks never start just because the app is open. Daily steps are started
 
 ## Combat Assistance {#combat-assistance}
 
-Combat assistance consists of three independent trigger tasks: **Auto Battle**, **Auto Resolve**, and **Auto Dodge**. They act when a matching combat screen or prompt is recognized while the game is in the foreground. With ChildSession, "foreground" means the game window is in front inside the child session, and tasks bring that window forward within its own session. Auto Resolve and Auto Dodge check for prompts every 0.04 seconds to shorten the wait after a brief prompt appears.
+Combat assistance consists of four independent trigger tasks: **Auto Battle**, **Auto Resolve**, **Auto Dodge**, and **Auto Skill Dial**. They act when a matching combat screen or prompt is recognized while the game is in the foreground. With ChildSession, "foreground" means the game window is in front inside the child session, and tasks bring that window forward within its own session. Auto Resolve and Auto Dodge check for prompts every 0.04 seconds to shorten the wait after a brief prompt appears.
 
 Before using them, enable **Simplified Combat** and **Offensive Assist** in the game. ok-spa is not a complete combat AI: it does not move your character, find paths, turn the camera, select targets, or cast active skills. Bring your character to the fight yourself. Without Simplified Combat enabled in the game, Auto Battle sends no combo input.
 
@@ -46,8 +46,15 @@ Before using them, enable **Simplified Combat** and **Offensive Assist** in the 
 - The default dodge key is left `Shift`. If you rebind dodge in the game, select the same key under `Dodge Key` in the task settings, or dodges may not trigger.
 - When Auto Battle is enabled at the same time, Auto Dodge checks whether the skill bar is still in a combat-ready state after a dodge before resuming the held left button.
 
+### Auto Skill Dial
+
+- Cynthia II's skill shows a round dial with an `E` keycap while she bounces. Start the skill yourself; the task then presses `E` while the pointer is on the yellow arc, and right away when the whole circle is yellow.
+- The dial is recognized on 16:9 screens from 1280 × 720 and has no text, so the client language does not matter. If you rebind the skill in the game, set the same key under `Skill Key`.
+- If presses land late, raise `Input Delay (s)` a little; if they land early, lower it.
+- It does nothing while Auto Training controls the fight.
+
 !!! tip "Turn off what you do not use"
-    All three combat assistance tasks are on by default. If you only want Daily Tasks, Coffee Workshop, or Redvine Card Game, turn off the combat tasks you do not need on the Tasks page.
+    All four combat assistance tasks are on by default. If you only want Daily Tasks, Coffee Workshop, or Redvine Card Game, turn off the combat tasks you do not need on the Tasks page.
 
 ## Background trigger tasks
 

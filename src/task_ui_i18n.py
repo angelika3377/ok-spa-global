@@ -283,6 +283,10 @@ _rule(
     r"Dodge prompt icon detected; pressed (?P<key>.+) to dodge\.",
     _format("检测到闪避提示图标，已按下 {key} 闪避。"),
 )
+_rule(
+    r"Skill dial: pressed (?P<key>.+) on the yellow zone\.",
+    _format("技能表盘：已在黄色区域按下 {key}。"),
+)
 
 # One-click daily and the City Estate status report.  Lines are translated
 # independently because a report joins many status sentences with newlines.

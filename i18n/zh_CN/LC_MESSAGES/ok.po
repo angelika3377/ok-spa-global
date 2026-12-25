@@ -1518,3 +1518,35 @@ msgstr "救星的援手"
 
 msgid "Witness's Verdict"
 msgstr "证人的裁决"
+
+msgid "Auto Skill Dial"
+msgstr "自动技能表盘"
+
+msgid ""
+"Press the skill key at the right moment when Cynthia II's timing dial is "
+"shown. Start her skill yourself; the task then presses the key while the "
+"pointer is on the yellow part of the dial."
+msgstr "出现馨西亚二世的技能表盘时，在合适的时机按下技能键。请自行释放技能，之后任务会在指针经过表盘黄色区域时按键。"
+
+msgid "Skill Key"
+msgstr "技能按键"
+
+msgid "Input Delay (s)"
+msgstr "输入延迟（秒）"
+
+msgid "Key to press on the dial (default: e)."
+msgstr "表盘出现时按下的按键（默认 e）。"
+
+msgid ""
+"Time between the captured picture and the game receiving the key. Raise it "
+"when presses land late."
+msgstr "从截取画面到游戏收到按键的时间。按键总是偏晚时请调大。"
+
+msgid "Skill Key must be a non-empty key name."
+msgstr "技能按键必须是非空的按键名。"
+
+msgid "Skill Key must be a single character or a supported key name (e.g. e)."
+msgstr "技能按键必须是单个字符或受支持的按键名（例如 e）。"
+
+msgid "Input Delay must be between 0 and 0.2 seconds."
+msgstr "输入延迟必须在 0 到 0.2 秒之间。"

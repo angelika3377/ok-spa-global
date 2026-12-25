@@ -13,11 +13,12 @@ from src.task_diagnostics import describe_box, record_poll
 from src.tasks.GameTriggerTask import GameTriggerTask
 from src.task_icons import task_icon
 from src.tasks.foreground import ForegroundGuard
+from src.tasks.fresh_frame import FreshFrameMixin
 
 logger = Logger.get_logger(__name__)
 
 
-class AutoDodgeTask(ForegroundGuard, GameTriggerTask):
+class AutoDodgeTask(FreshFrameMixin, ForegroundGuard, GameTriggerTask):
     """Trigger task: press Shift when the central Shift + 闪避 icon is visible."""
 
     def __init__(self, *args, **kwargs):

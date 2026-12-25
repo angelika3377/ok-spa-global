@@ -1833,3 +1833,41 @@ msgstr "Saviour's Aid"
 
 msgid "Witness's Verdict"
 msgstr "Witness's Verdict"
+
+msgid "Auto Skill Dial"
+msgstr "Auto Skill Dial"
+
+msgid ""
+"Press the skill key at the right moment when Cynthia II's timing dial is "
+"shown. Start her skill yourself; the task then presses the key while the "
+"pointer is on the yellow part of the dial."
+msgstr ""
+"Press the skill key at the right moment when Cynthia II's timing dial is "
+"shown. Start her skill yourself; the task then presses the key while the "
+"pointer is on the yellow part of the dial."
+
+msgid "Skill Key"
+msgstr "Skill Key"
+
+msgid "Input Delay (s)"
+msgstr "Input Delay (s)"
+
+msgid "Key to press on the dial (default: e)."
+msgstr "Key to press on the dial (default: e)."
+
+msgid ""
+"Time between the captured picture and the game receiving the key. Raise it "
+"when presses land late."
+msgstr ""
+"Time between the captured picture and the game receiving the key. Raise it "
+"when presses land late."
+
+msgid "Skill Key must be a non-empty key name."
+msgstr "Skill Key must be a non-empty key name."
+
+msgid "Skill Key must be a single character or a supported key name (e.g. e)."
+msgstr ""
+"Skill Key must be a single character or a supported key name (e.g. e)."
+
+msgid "Input Delay must be between 0 and 0.2 seconds."
+msgstr "Input Delay must be between 0 and 0.2 seconds."
