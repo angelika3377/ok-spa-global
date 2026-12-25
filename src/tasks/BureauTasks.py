@@ -1,9 +1,11 @@
 """On-demand English activities using OK-SPA capture and input only."""
+import cv2
 from ok import Logger
 
 from src.coffee.adapter import CoffeeSession
 from src.coffee.engine import CoffeeExit
 from src.diagnostic_log import record_diagnostic
+from src.hotel.entry import DIFFICULTIES, LEVELS, MANUAL
 from src.hotel.session import HotelExit, HotelSession, ocr_rows
 from src.task_icons import task_icon
 from src.tasks.foreground import ForegroundGuard
@@ -88,16 +90,26 @@ class AutoHotelTask(BureauTask):
         self.name = "Hilbert's Hotel (EN)"
         self.icon = task_icon("estate")
         self.description = (
-            "Check in yourself, turn on Auto Battle and start inside a room. Fights, picks reward cards, "
+            "Turn on Auto Battle and start inside a room, or choose a level under Check In and start in the "
+            "world, the menu or the hotel lobby. Fights, picks reward cards, "
             "answers random events and walks to the next door, up to the last room. English 16:9. "
             "With the options off it never buys, spends Vitality or checks out.")
         self.default_config.update({
+            "Check In": MANUAL,
+            "Difficulty": "Current",
             "Avoid Elite Rooms": True,
             "Buy in Shops": False,
             "Claim Incentives with Vitality": False,
             "Check Out at the End": False,
         })
+        self.config_type.update({
+            "Check In": {"type": "drop_down", "options": [MANUAL, *LEVELS]},
+            "Difficulty": {"type": "drop_down", "options": list(DIFFICULTIES)},
+        })
         self.config_description.update({
+            "Check In": "Level to check in to through City Events. Stops when a stay is unfinished "
+                        "or the hotel has no team.",
+            "Difficulty": "Used when the task checks in. Current keeps the difficulty selected in the game.",
             "Avoid Elite Rooms": "Choose an elite door only when there is no other door.",
             "Buy in Shops": "Spend this stay's Hospitality Vouchers. Off: shops are only closed with Esc.",
             "Claim Incentives with Vitality": "Claim the Check-In Incentives in the last room (2x, else 1x). "
@@ -117,4 +129,21 @@ class AutoHotelTask(BureauTask):
             claim_with_vitality=self.config.get("Claim Incentives with Vitality") is True,
             check_out=self.config.get("Check Out at the End") is True,
         )
-        return HotelRunner(session, HotelVision(lambda crop: ocr_rows(self, crop)), options).run()
+        vision = HotelVision(lambda crop: ocr_rows(self, crop))
+        level = self.config.get("Check In", MANUAL)
+        if level != MANUAL:
+            self._check_in(session, vision, level, self.config.get("Difficulty", "Current"))
+        return HotelRunner(session, vision, options).run()
+
+    def _check_in(self, session, vision, level, difficulty):
+        from src.daily_rewards_reader import HEIGHT, WIDTH, RewardsReader, gray
+        from src.hotel.entry import EntryOptions, HotelEntry
+        if level not in LEVELS or difficulty not in DIFFICULTIES:
+            raise RuntimeError("Choose a level and a difficulty for the hotel from the lists.")
+        session.combat_tasks()  # Without Auto Battle the stay must not even start.
+        reader = RewardsReader(self)
+
+        def in_world(frame):
+            return reader.world(gray(cv2.resize(frame, (WIDTH, HEIGHT), interpolation=cv2.INTER_AREA)))
+
+        HotelEntry(session, vision, EntryOptions(level, difficulty), in_world).run()
