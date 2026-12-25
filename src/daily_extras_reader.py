@@ -25,15 +25,18 @@ SIGNIN_EVENT_TAB = "十四日推演"
 SIGNIN_STATES = ("待领取", "已领取", "待签到")
 SIGNIN_ACTIONS = ("领取", "立即领取")
 
-# English City Events pages: title word, its area and the footer of each day card.
+# English City Events pages: title word, its area, the label rows, and the label of
+# each day card for every week the page can show.
 ENGLISH_SIGNIN = {
     "opening": ("openingsignin", (1000, 105, 1260, 150),
                 ((340, 612, 1260, 650),),
-                tuple((411 + round(129.5 * i), 630) for i in range(7))),
+                (tuple((411 + round(129.5 * i), 630) for i in range(7)),)),
     "fortnight": ("fortnightofdeduction", (940, 140, 1230, 182),
                   ((655, 370, 1180, 400), (655, 551, 1180, 582)),
-                  ((718, 385), (851, 385), (1050, 385),
-                   (718, 566), (850, 566), (982, 566), (1114, 566))),
+                  (((718, 385), (851, 385), (1050, 385),
+                    (718, 566), (850, 566), (982, 566), (1114, 566)),
+                   ((718, 385), (850, 385), (982, 385), (1114, 385),
+                    (717, 567), (850, 567), (1049, 567)))),
 }
 ENGLISH_ENVELOPE = (943, 218)
 
@@ -211,22 +214,28 @@ class DailyExtrasReader(RewardsReader):
         return _letters("".join(s for s, _, _ in sorted(words, key=lambda w: w[1]))) == "cityevents"
 
     def _english_signin(self, image):
-        title, area, bands, cards = ENGLISH_SIGNIN[self.signin_page]
+        title, area, bands, layouts = ENGLISH_SIGNIN[self.signin_page]
         shown = self.words(image, *area, .7, 2)
         if title not in _letters("".join(s for s, _, _ in sorted(shown, key=lambda w: w[1]))):
             return None
         words = [word for band in bands for word in self.words(image, *band, .7, 2)]
-        states = []
-        for x, y in cards:
-            label = "".join(s for s, cx, cy in sorted(words, key=lambda w: w[1])
-                            if abs(cx - x) <= 55 and abs(cy - y) <= 12)
-            states.append((_letters(label), x))
-        names = [name for name, _ in states]
-        ready = [i for i, name in enumerate(names) if name not in ("claimed", "signin")]
-        key = tuple(states)
+
+        def read(cards):
+            return [_letters("".join(s for s, cx, cy in sorted(words, key=lambda w: w[1])
+                                     if abs(cx - x) <= 55 and abs(cy - y) <= 12))
+                    for x, y in cards]
+
+        # The two weeks of the fortnight place their seven cards differently.
+        readable = [(cards, names) for cards in layouts if all(names := read(cards))]
+        if len(readable) != 1:
+            return SignInSnapshot("unknown")
+        cards, names = readable[0]
+        later = ("signin", "tomorrow")
+        ready = [i for i, name in enumerate(names) if name != "claimed" and name not in later]
+        key = tuple(zip(names, (x for x, _ in cards)))
         if not ready:
-            # "Sign In" is the label of days that have not come yet.
-            return SignInSnapshot("waiting" if "signin" in names else "done", states=key)
+            # "Sign In" and "Tomorrow" are the labels of days that have not come yet.
+            return SignInSnapshot("waiting" if set(names) & set(later) else "done", states=key)
         day = ready[0]
         # Exactly one claimable card, with only claimed days before it.
         if (len(ready) != 1 or not names[day].startswith("claim")

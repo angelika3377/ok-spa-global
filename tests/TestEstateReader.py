@@ -23,7 +23,7 @@ class TestEstateReaderHelpers(unittest.TestCase):
                 [box(110, 50, "CityProperty"), box(180, 140, "88"), box(390, 140, "8")],
                 [], [box(370, 100, digits)],
                 [box(80, 254, "Milestone"), box(85, 365, "PossibleRewards:")],
-                [box(910, 140, "PlanningStage")], []])
+                [box(910, 140, "PlanningStage")], [], []])
             result = reader.read(frame)
             self.assertEqual((result.view.page, result.view.cooldown), (ESTATE, expected))
             self.assertIsNone(result.buttons.get(INCOME))
@@ -41,7 +41,7 @@ class TestEstateReaderHelpers(unittest.TestCase):
         panel = [box(110, 50, "CityProperty"), box(180, 140, "88"), box(390, 140, "8")]
         reader._scan = Mock(side_effect=[panel, [box(227, 100, "Claimrevenuein00:55", 180)],
                             [box(80, 254, "Milestone"), box(85, 365, "PossibleRewards:")],
-                            [box(910, 140, "PlanningStage")], []])
+                            [box(910, 140, "PlanningStage")], [], []])
         result = reader.read(frame)
         self.assertEqual((result.view.page, result.view.cooldown), (ESTATE, 55))
         self.assertIsNone(result.buttons[INCOME])
@@ -60,7 +60,7 @@ class TestEstateReaderHelpers(unittest.TestCase):
                  box(55, 184, "+22/m"), box(350, 184, "+2/m")]
         reader._scan = Mock(side_effect=[panel, [box(80, 254, "Milestone"),
                             box(85, 365, "PossibleRewards:")],
-                            [box(910, 140, "PlanningStage")], []])
+                            [box(910, 140, "PlanningStage")], [], []])
         result = reader.read(frame)
         self.assertEqual(result.view.page, ESTATE)
         self.assertEqual(result.view.cooldown, 236)
@@ -110,6 +110,55 @@ class TestEstateReaderHelpers(unittest.TestCase):
                          (448, 596))
         self.assertIsNone(english_city_point(neighbors + [box(428, 589, "Property")]))
         self.assertIsNone(english_city_point(neighbors[:1] + [box(428, 589, "CityAffairs")]))
+
+    def test_assist_prompt_needs_the_whole_message(self):
+        from src.estate_reader import assist_prompt_point
+        rows = [box(1574, 138, "Assistancecomplete.", 196, 25), box(1574, 162, "Youmayclaim", 140, 25),
+                box(1572, 188, "rewards.", 82, 24)]
+        self.assertEqual(assist_prompt_point(rows), (1838, 170))
+        self.assertEqual(assist_prompt_point(rows[::-1]), (1838, 170))
+        self.assertEqual(assist_prompt_point([box(1571, 155, "协助完成，可领取奖励", 200, 26)]),
+                         (1838, 170))
+        for words in ([], rows[:2], rows + rows[:1], [box(1571, 155, "协助完成", 90, 26)]):
+            self.assertIsNone(assist_prompt_point(words))
+
+    def test_assist_report_needs_its_title_and_one_quick_assist_button(self):
+        from unittest.mock import Mock
+        from src.estate_reader import EstateReader, ONE_KEY, REPORT, UNKNOWN
+        title, close = box(846, 226, "AssistanceReport", 228, 38), box(676, 974, "Close", 60, 32)
+        quick = box(1158, 976, "QuickAssist", 115, 32)
+        for words, page, point in (
+                ([title, close, quick], REPORT, (1216, 992)),
+                ([title, close], REPORT, None),
+                ([title, quick, quick], REPORT, None),
+                ([box(846, 226, "协助报告", 228, 38), box(1158, 976, "一键协助", 115, 32)],
+                 REPORT, (1216, 992)),
+                ([close, quick], UNKNOWN, None)):
+            reader = EstateReader(Mock())
+            reader._scan = lambda image, x, y, r, b, *a, **k: [
+                w for w in words if x <= w.x < r and y <= w.y < b]
+            result = reader.read(np.zeros((1080, 1920, 3), dtype=np.uint8))
+            self.assertEqual(result.view.page, page)
+            self.assertEqual(result.buttons.get(ONE_KEY), point)
+
+    def test_property_page_with_the_thin_english_title_offers_the_assist_prompt(self):
+        from unittest.mock import Mock
+        from src.estate_reader import ASSIST, ESTATE, EstateReader, INCOME
+        words = [box(102, 52, "CityProperty", 137), box(222, 102, "Claimrevenuein02:05", 196),
+                 box(170, 139, "141", 50), box(405, 139, "6", 14), box(71, 186, "+53/m", 62),
+                 box(363, 188, "+2/m", 58), box(897, 139, "PlanningStage", 120),
+                 box(70, 256, "Milestone", 80), box(63, 388, "PossibleRewards:", 150),
+                 box(1574, 138, "Assistancecomplete.", 196, 25), box(1574, 162, "Youmayclaim", 140, 25),
+                 box(1572, 188, "rewards.", 82, 24)]
+        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        frame[45:50, 110:121] = 255  # 55 bright pixels, as thin as the live English title
+        frame[142:160, 190:210] = 255
+        reader = EstateReader(Mock())
+        reader._scan = lambda image, x, y, r, b, *a, **k: [
+            w for w in words if x <= w.x < r and y <= w.y < b]
+        result = reader.read(frame)
+        self.assertEqual((result.view.page, result.view.cooldown), (ESTATE, 125))
+        self.assertEqual(result.buttons, {INCOME: None, ASSIST: (1838, 170)})
 
     def test_client_normalizes_16_9_and_refuses_other_aspects(self):
         self.assertEqual(client(np.zeros((720, 1280, 3), dtype=np.uint8)).shape[:2], (1080, 1920))

@@ -118,6 +118,7 @@ _OUTCOME_ZH = {
     "blocked": "已阻止",
     "timeout": "导航超时",
     "unconfirmed": "回执未确认",
+    "assist_unconfirmed": "协助奖励未确认",
     "state_conflict": "页面状态矛盾",
     "no_button": "未找到唯一按钮",
     "aborted": "已中止",
@@ -390,6 +391,16 @@ _rule(
     r"Receipt differs from the preview by one extra in one column \((?P<change>" + _PAIR
     + r")\)\. It was not accepted as verified; stopped and no retry was made\.",
     _format("回执与预览相比，其中一栏多出 1（{change}）。未将其视为已核验；已停止，未重试。"),
+)
+_rule(r"Assistance is complete; opening its report\.", _format("协助已完成；正在打开协助报告。"))
+_rule(
+    r"Assistance rewards collected and Quick Assist pressed\.",
+    _format("已领取协助奖励并点击「一键协助」。"),
+)
+_rule(
+    r"Assistance rewards were not confirmed \((?P<step>report not opened|Quick Assist)"
+    r"; page (?P<page>[A-Z_]+)\)\. Check them in the game\.",
+    _format("协助奖励未确认（{step}；页面 {page}）。请在游戏内核对。"),
 )
 _rule(r"Returned to the main screen\.", _format("已返回主界面。"))
 _rule(

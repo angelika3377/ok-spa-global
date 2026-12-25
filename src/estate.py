@@ -10,10 +10,16 @@ HOME = "HOME"
 MENU = "MENU"
 CITY = "CITY"
 ESTATE = "ESTATE"
+REPORT = "ASSIST_REPORT"
 UNKNOWN = "UNKNOWN"
 
 ESC = "Esc"
 INCOME = "当前可领取"
+ASSIST = "协助完成，可领取奖励"  # English client: "Assistance complete. You may claim rewards."
+ONE_KEY = "一键协助"  # English client: "Quick Assist"
+
+ASSIST_CLICK_ATTEMPTS = 3
+ASSIST_RETRY_DELAY = 1.5
 
 EMPTY = (None, None)
 
@@ -127,6 +133,11 @@ class EstateRun:
     There is no retry: after the income click the only accepted results are an
     exact receipt or an explicit stop. Every action invalidates the stability
     session so only frames captured after that action can drive the next step.
+
+    A finished assistance is collected on the way out of the estate page: open
+    its report, press Quick Assist and wait until the prompt is gone. Both
+    clicks are free, so a lost one is repeated a few times, but only while the
+    page it was made on still shows the same target.
     """
 
     def __init__(self, now, *, navigate_timeout=30.0, step_timeout=10.0,
@@ -156,6 +167,12 @@ class EstateRun:
         self.menu_retry = None
         self.income_rechecks = 0
         self.claimed_at = None
+        self.assist_ready = None
+        self.assist_pending = None
+        self.assist_done = False
+        self.assist_attempts = 0
+        self.assist_retry_at = 0.0
+        self.assist_escaped = False
 
     def _send(self, action):
         self.session.reset()
@@ -192,10 +209,79 @@ class EstateRun:
         return True
 
     def _leave(self, now):
+        if (self.assist_ready is not None and not self.read_only and not self.assist_done
+                and self.outcome != "unconfirmed"):
+            self.notes.append("Assistance is complete; opening its report.")
+            return self._assist_click(ASSIST, self.assist_ready, now)
         self.returning = True
         self.expected = CITY
         self.deadline = float(now) + self.step_timeout
         return self._send(EstateAction("key", ESC, source=ESTATE))
+
+    def _assist_click(self, label, point, now):
+        if self.assist_pending != label:
+            self.assist_pending = label
+            self.assist_attempts = 0
+        self.assist_attempts += 1
+        self.assist_retry_at = float(now) + ASSIST_RETRY_DELAY
+        self.expected = REPORT if label == ASSIST else ESTATE
+        self.deadline = float(now) + self.step_timeout
+        return self._send(EstateAction("click", label, point,
+                                       ESTATE if label == ASSIST else REPORT))
+
+    def _assist_tick(self, reading, stable, now):
+        """Drive the assistance report; its problems never touch the income claim."""
+        page, label = reading.view.page, self.assist_pending
+        self.loading_deadline = float(now) + self.loading_timeout
+        source = ESTATE if label == ASSIST else REPORT
+        if stable and page == self.expected:
+            if label == ASSIST:
+                point = reading.buttons.get(ONE_KEY)
+                if point is not None:
+                    return self._assist_click(ONE_KEY, point, now)
+            elif reading.buttons.get(ASSIST) is None:
+                self.assist_pending = None
+                self.assist_done = True
+                self.notes.append("Assistance rewards collected and Quick Assist pressed.")
+                return self._leave(now)
+        elif stable and page == source and now >= self.assist_retry_at:
+            point = reading.buttons.get(label)
+            if point is not None:
+                if self.assist_attempts >= ASSIST_CLICK_ATTEMPTS:
+                    return self._abandon_assist(page, now)
+                return self._assist_click(label, point, now)
+        # Give a page that has only just appeared time for its second frame.
+        grace = 2.0 if page == self.expected and not stable else 0.0
+        if now < self.deadline + grace:
+            return None
+        if label == ONE_KEY and page == UNKNOWN and not self.assist_escaped:
+            # Probably a reward popup: close it once and look at the estate page again.
+            self.assist_escaped = True
+            self.deadline = float(now) + self.step_timeout
+            return self._send(EstateAction("key", ESC, source=UNKNOWN))
+        return self._abandon_assist(page, now)
+
+    def _abandon_assist(self, page, now):
+        """Report the assistance as unconfirmed and go back to the main screen."""
+        self.assist_done = True
+        self.outcome = "assist_unconfirmed"
+        self.notes.append("Assistance rewards were not confirmed "
+                          f"({'report not opened' if self.assist_pending == ASSIST else 'Quick Assist'}"
+                          f"; page {page}). Check them in the game.")
+        self.assist_pending = None
+        self.returning = True
+        if page == ESTATE:
+            return self._leave(now)
+        self.deadline = float(now) + self.step_timeout
+        if page in (CITY, MENU, HOME):
+            self.expected = page
+            return None
+        if page == UNKNOWN and self.assist_escaped:
+            self.finished = True
+            return None
+        self.assist_escaped = True
+        self.expected = ESTATE
+        return self._send(EstateAction("key", ESC, source=page))
 
     def _finish(self, outcome, note=None):
         self.finished = True
@@ -257,6 +343,14 @@ class EstateRun:
         elapsed = 0.0 if self._last_tick is None else max(0.0, float(now) - self._last_tick)
         self._last_tick = float(now)
 
+        self.assist_ready = reading.buttons.get(ASSIST)
+        if self.assist_pending:
+            return self._assist_tick(reading, stable, now)
+
+        # Leaving the assistance report may close more than one page.
+        if stable and self.returning and self.expected == ESTATE and view.page in (CITY, MENU, HOME):
+            self.expected = view.page
+
         # A run may start while the main menu is already open.
         if stable and self.expected == HOME and not self.returning and view.page == MENU:
             self.expected = MENU
@@ -305,6 +399,8 @@ class EstateRun:
                 if self.outcome is None:
                     self.outcome = "returned"
                 return None
+            if view.page == ESTATE:
+                return self._leave(now)
             if view.page == CITY:
                 self.expected = MENU
                 self.deadline = float(now) + self.step_timeout
