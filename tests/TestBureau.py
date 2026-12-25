@@ -45,6 +45,23 @@ class BureauTest(unittest.TestCase):
             self.assertLessEqual(peak.chest_count(free,50,12)*2, max(0, free-50))
         self.assertEqual(12, peak.chest_count(300,0,12))
 
+    def test_free_time_reads_above_its_cap_but_chests_do_not(self):
+        runner = peak.Peak(Mock(), 10, 1)
+        frame = np.zeros((1440, 2560, 3), np.uint8)
+
+        def read(text, box):
+            shown = Mock()
+            shown.name = text
+            runner.s.task.ocr.return_value = [shown]
+            return runner.fraction(frame, box)
+
+        self.assertEqual((320, 300), read("320/300", peak.FT_BOX))  # after a refill item
+        self.assertEqual((0, 300), read("0/300", peak.FT_BOX))
+        self.assertIsNone(read("320/200", peak.FT_BOX))
+        self.assertEqual((8, 8), read("8/8", peak.CHEST_BOX))
+        self.assertIsNone(read("9/8", peak.CHEST_BOX))
+        self.assertIsNone(read("0/0", peak.CHEST_BOX))
+
     def test_no_repeat(self):
         s = Mock()
         runner = peak.Peak(s, 10, 1)

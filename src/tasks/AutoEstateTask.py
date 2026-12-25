@@ -4,6 +4,7 @@ from ok.task.exceptions import TaskDisabledException
 
 from src.estate import (ESTATE, INCOME, UNKNOWN, EstateAction, EstateRun)
 from src.estate_reader import REF_HEIGHT, REF_WIDTH, EstateReader
+from src.input_timing import KEY_HOLD_SECONDS
 from src.diagnostic_log import record_diagnostic
 from src.event_log import record_event
 from src.runtime_clock import active_monotonic
@@ -97,7 +98,7 @@ class AutoEstateTask(ForegroundGuard, MyBaseTask):
 
     def _send(self, action):
         if action.kind == "key":
-            self.send_key(action.target.lower(), after_sleep=0.35)
+            self.send_key(action.target.lower(), down_time=KEY_HOLD_SECONDS, after_sleep=0.35)
         else:
             x, y = action.point
             self.click_relative(x / REF_WIDTH, y / REF_HEIGHT, after_sleep=0.35)

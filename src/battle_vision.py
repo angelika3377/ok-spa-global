@@ -473,12 +473,19 @@ def _combat_hud_anchor_scores(high_pass, anchors):
 
 
 def _combat_hud_scores(high_pass, profile):
-    """Return the strongest compatible score for each required HUD anchor."""
+    """Return the strongest compatible score for each required HUD anchor.
+
+    The third value holds the scores that may prove combat on their own.  The
+    player strip's bright core is left out of it: it is little more than a
+    horizontal line, and the edge of a menu panel (the English sign-in page)
+    matched it at 0.55-0.65.  It still counts next to a matched legend.
+    """
     anchors = _COMBAT_HUD_ANCHORS.get(profile, ())
     if not anchors:
         return None
     alternatives = _COMBAT_HUD_FALLBACK_ANCHORS.get(profile, ())
     scores = []
+    solo_scores = []
     weakest = 1.0
     for anchor in anchors:
         name = anchor[0]
@@ -487,18 +494,22 @@ def _combat_hud_scores(high_pass, profile):
             if alternative[0] == name
         )
         scored_candidates = []
+        solo = 0.0
         for candidate in candidates:
             scored = _combat_hud_anchor_scores(high_pass, (candidate,))
             if scored is not None:
                 scored_candidates.append(scored)
+                if candidate is anchor or name != "status":
+                    solo = max(solo, scored[1])
         if not scored_candidates:
             return None
         best_scores, best_score = max(
             scored_candidates, key=lambda scored: scored[1]
         )
         scores.append(best_scores[0])
+        solo_scores.append((name, solo))
         weakest = min(weakest, best_score)
-    return tuple(scores), weakest
+    return tuple(scores), weakest, tuple(solo_scores)
 
 
 @lru_cache(maxsize=1)
@@ -553,8 +564,8 @@ def find_combat_hud(frame, threshold=_DEFAULT_HUD_THRESHOLD):
     normal = score_gray(gray)
     if normal is None:
         return None
-    passes.append((normal[0], "normal"))
-    scores, weakest = normal
+    scores, weakest, solo = normal
+    passes.append((scores, solo, "normal"))
     if weakest >= threshold:
         return build(scores, weakest, "normal")
     # Do not pay for a second pass when even the best unmodified anchor is
@@ -562,15 +573,15 @@ def find_combat_hud(frame, threshold=_DEFAULT_HUD_THRESHOLD):
     if max(score for _, score in scores) >= _HUD_NIGHT_RETRY_FLOOR:
         lifted = score_gray(cv2.LUT(gray, _night_lift_lut()))
         if lifted is not None:
-            passes.append((lifted[0], "night_gamma_lift"))
-            scores, weakest = lifted
+            scores, weakest, solo = lifted
+            passes.append((scores, solo, "night_gamma_lift"))
             if weakest >= threshold:
                 return build(scores, weakest, "night_gamma_lift")
     # Last resort: one clearly matched anchor on its own (the other may be
     # hidden by effects, or drawn differently in another client language).
     single = max(threshold, _HUD_SINGLE_ANCHOR_THRESHOLD)
-    for scores, preprocess in passes:
-        name, best = max(scores, key=lambda item: item[1])
+    for scores, solo, preprocess in passes:
+        name, best = max(solo, key=lambda item: item[1])
         if best >= single:
             return build(scores, best, f"{preprocess}+{name}_only")
     return None
