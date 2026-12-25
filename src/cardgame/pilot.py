@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 
 try:  # imported as ``src.cardgame.pilot``
-    from . import planner
+    from . import advise, planner
     from .errors import CardGameExit, _Stop
     from .runner import (
         DISC_BTN,
@@ -29,6 +29,7 @@ try:  # imported as ``src.cardgame.pilot``
         hand_size,
     )
 except ImportError:  # pragma: no cover - direct script-style import
+    import advise  # type: ignore
     import planner  # type: ignore
     from errors import CardGameExit, _Stop  # type: ignore
     from runner import (  # type: ignore
@@ -228,6 +229,9 @@ class CardGamePilot:
             check_me = r._read_num(ME_BOX, grab=True)
             if me is None or check_me != me:
                 raise CardGameExit("我方分数未确认")
+            if st.get("pred"):  # A card was scored differently: note it, to correct the rules later.
+                r._log("得分与计算不符", rnd, "预计", st["pred"], "实际", me, [k.get("name") for k in st.get("knowers", [])])
+                st["pred"] = me
         if me >= opp:
             st["won_wait"] = st.get("won_wait", 0) + 1
             if st["won_wait"] > 10:
@@ -259,13 +263,8 @@ class CardGamePilot:
         st.pop("selecting", None)
         if action == "play":
             r._click(*PLAY_BTN, 0.2)
-            for knower in st.get("knowers", []):
-                if knower.get("name") == "双射之冠" and best["牌型"] in ("成对", "双发", "三方", "三二互证", "四家族"):
-                    knower["red"] = knower.get("red", 0) + 8
-                if knower.get("name") == "饱和集" and len(best.get("计分牌", [])) == 5:
-                    knower["red"] = knower.get("red", 0) + 4
-                if knower.get("name") == "孤行之冠":
-                    knower["red"] = knower.get("red", 0) + 4 * (len(idx) - len(best.get("计分牌", [])))
+            held = st.get("knowers", [])
+            st["knowers"] = advise.with_growth(held, advise.gains(held, best, len(idx)))
             st["pred"] = me + best["分数"]
             st["plays"] -= 1
             st.setdefault("played", {})

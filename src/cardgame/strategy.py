@@ -17,22 +17,15 @@ def names(st):
 
 def two_play_finish(choices, st, need, preferred):
     """Find a finish with cards already in hand. Ignore all future draws."""
-    boosters = [k for k in st['knowers'] if k['name'] in ('双射之冠', '饱和集')]
     cache = {}
 
     def followups(first):
-        bonus = tuple(8 if k['name'] == '双射之冠' and first['牌型'] in PAIR else
-                      4 if k['name'] == '饱和集' and len(first['计分牌']) == 5 else 0
-                      for k in boosters)
+        bonus = advise.gains(st['knowers'], first, len(first['位置']))
         if bonus not in cache:
             if not any(bonus) and '最后一战' not in names(st):
                 cache[bonus] = [(x['分数'], set(x['位置'])) for x in choices]
             else:
-                ks = [dict(k) for k in st['knowers']]
-                active = [k for k in ks if k['name'] in ('双射之冠', '饱和集')]
-                for k, gain in zip(active, bonus):
-                    k['red'] = k.get('red', 0) + gain
-                final = dict(st, knowers=ks, plays=1, last_play=True)
+                final = dict(st, knowers=advise.with_growth(st['knowers'], bonus), plays=1, last_play=True)
                 scores = [(advise.evaluate(x['出牌'], final, discards=st['disc'])['分数'],
                            set(x['位置'])) for x in choices]
                 cache[bonus] = sorted(scores, key=lambda pair: -pair[0])
@@ -55,7 +48,7 @@ def plan(cards, st, need):
     best = choices[0]
     goal = need / max(plays, 1)
     if '双射之冠' in owned:
-        pair = next((b for b in choices if b['牌型'] in PAIR), None)
+        pair = next((b for b in choices if advise.has_pair(b['牌型'], b['计分牌'])), None)
         if pair and (pair['分数'] >= need or
                      (plays > 1 and best['分数'] < need and pair['分数'] >= best['分数'] * .86)):
             best = pair

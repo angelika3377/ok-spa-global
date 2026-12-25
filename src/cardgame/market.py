@@ -3,9 +3,10 @@
 import re
 
 try:
-    from . import english_shop, name_check
+    from . import advise, english_shop, name_check
     from .strategy import names
 except ImportError:  # pragma: no cover - direct script-style import
+    import advise  # type: ignore
     import english_shop  # type: ignore
     import name_check  # type: ignore
     from strategy import names  # type: ignore
@@ -22,6 +23,7 @@ ENGLISH_WEIGHTS = {
     **WEIGHTS,
     '孤行之冠': 12, '奇巧之冠': 10, '镜中之冠': 9, '弃子之冠': 9, '高等教育': 9, '挑剔': 9,
     '流淌之冠': 8, '同乐之冠': 8, '众者之冠': 8, '三位之冠': 7, '承继之冠': 7, '互斥集': 7,
+    '笼络': 11, '稳定结构': 10, '节律之冠': 6, '公信之冠': 6,
 }
 LAGER = {
     '孤独拉格': ('散证', 10, 2), '完美拉格': ('族中秘闻', 40, 5), '四彩拉格': ('四家族', 40, 4),
@@ -86,7 +88,7 @@ def _rated(st, n, desc, x, y, held, slots, rnd, weights=WEIGHTS):
     elif n in weights and n not in held and slots > 0 and not (st.get('no_face') and n in ('加冕', '上流阶层', '首秀', '安可')):  # these need J/Q/K in the deck
         if n == '二进之冠' and '辐射' in held:
             return None
-        if n in ('孤行之冠', '弃子之冠') and '辐射' in held:
+        if n in ('孤行之冠', '弃子之冠', '稳定结构') and '辐射' in held:
             return None  # Every card scores already.
         w = weights[n]
         rec = dict(id={'穷途之冠': 'qiongtu', '同盟': 'alliance', '辐射': 'radiate', '苦修': 'kuxiu'}.get(n, 'named'), name=n)
@@ -101,7 +103,11 @@ def _rated(st, n, desc, x, y, held, slots, rnd, weights=WEIGHTS):
             w += 6
         if n == '孤行之冠':
             rec['red'] = rec.get('red', 0) + 5  # It starts with this much.
-        if n in ('流淌之冠', '承继之冠') and held & {'跳跃', '顺与从'}:
+        if n == '笼络':
+            rec['blue'] = rec.get('blue', 0) + 50  # It starts with this much.
+        if n == '公信之冠':
+            w += min(6, 2 * sum(advise.level_ups(hand, st.get('levels', {})) for hand in advise.BASE))
+        if n in ('流淌之冠', '承继之冠', '节律之冠') and held & {'跳跃', '顺与从'}:
             w += 4
         if n == '同乐之冠' and held & {'同盟', '亲与爱', '血亲之冠'}:
             w += 4
