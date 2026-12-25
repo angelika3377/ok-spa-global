@@ -1,7 +1,8 @@
 import unittest
 from dataclasses import replace
 
-from src.estate import (CITY, ESC, ESTATE, HOME, INCOME, MENU, UNKNOWN, EstateAction,
+from src.estate import (ASSIST, CITY, ESC, ESTATE, HOME, INCOME, MENU, ONE_KEY, REPORT,
+                        UNKNOWN, EstateAction,
                         EstateReading, EstateRun, EstateSession, EstateView, delta)
 
 
@@ -50,6 +51,101 @@ class Driver:
         self.test.assertIsNotNone(action)
         self.test.assertEqual((action.kind, action.target, action.source), (kind, target, source))
         return action
+
+
+PROMPT = {ASSIST: (1838, 170)}
+COOLDOWN = read(ESTATE, amount=(5, 0), rate=(1, 0), balance=(90, 40), cooldown=125)
+COOLDOWN_PROMPT = read(ESTATE, PROMPT, amount=(5, 0), rate=(1, 0), balance=(90, 40), cooldown=125)
+ASSIST_REPORT = read(REPORT, {ONE_KEY: (1214, 991)})
+
+
+class TestEstateAssist(unittest.TestCase):
+    def open_report(self, driver):
+        driver.assert_action(driver.go_to_estate(COOLDOWN_PROMPT), "click", ASSIST, ESTATE)
+
+    def test_assist_is_claimed_while_income_is_on_cooldown(self):
+        driver = Driver(self, read_only=False)
+        self.open_report(driver)
+        driver.assert_action(driver.stable(ASSIST_REPORT), "click", ONE_KEY, REPORT)
+        driver.assert_action(driver.stable(COOLDOWN), "key", ESC, ESTATE)
+        driver.return_main()
+        self.assertEqual(driver.run.outcome, "skipped")
+        self.assertTrue(driver.run.assist_done)
+        self.assertFalse(any(a.target == INCOME for a in driver.actions))
+
+    def test_assist_follows_a_verified_income_claim(self):
+        driver = Driver(self, read_only=False)
+        prompting = EstateReading(READY.view, {**READY.buttons, **PROMPT})
+        driver.assert_action(driver.go_to_estate(prompting), "click", INCOME, ESTATE)
+        receipt = EstateReading(RECEIPT.view, PROMPT)
+        driver.assert_action(driver.stable(receipt), "click", ASSIST, ESTATE)
+        driver.assert_action(driver.stable(ASSIST_REPORT), "click", ONE_KEY, REPORT)
+        driver.assert_action(driver.stable(RECEIPT), "key", ESC, ESTATE)
+        driver.return_main()
+        self.assertEqual(driver.run.outcome, "verified")
+        self.assertTrue(driver.run.succeeded)
+
+    def test_read_only_never_opens_the_assist_report(self):
+        driver = Driver(self, read_only=True)
+        driver.assert_action(driver.go_to_estate(COOLDOWN_PROMPT), "key", ESC, ESTATE)
+
+    def test_unconfirmed_income_does_not_open_the_assist_report(self):
+        driver = Driver(self, read_only=False)
+        driver.go_to_estate()
+        odd = read(ESTATE, PROMPT, amount=(0, 0), rate=(1, 0), balance=(99, 40), cooldown=298)
+        driver.stable(odd)
+        driver.assert_action(driver.tick(odd, step=11), "key", ESC, ESTATE)
+        self.assertEqual(driver.run.outcome, "unconfirmed")
+
+    def test_lost_clicks_are_repeated_only_on_the_same_page_then_left(self):
+        driver = Driver(self, read_only=False)
+        self.open_report(driver)
+        self.assertIsNone(driver.stable(COOLDOWN_PROMPT))
+        for _ in range(2):
+            driver.assert_action(driver.tick(COOLDOWN_PROMPT, step=2), "click", ASSIST, ESTATE)
+            driver.tick(COOLDOWN_PROMPT)
+        driver.assert_action(driver.tick(COOLDOWN_PROMPT, step=2), "key", ESC, ESTATE)
+        driver.return_main()
+        self.assertEqual(driver.run.outcome, "assist_unconfirmed")
+        self.assertFalse(driver.run.succeeded)
+
+    def test_report_without_a_unique_button_is_closed_without_a_click(self):
+        driver = Driver(self, read_only=False)
+        self.open_report(driver)
+        blank = read(REPORT, {ONE_KEY: None})
+        self.assertIsNone(driver.stable(blank))
+        driver.assert_action(driver.tick(blank, step=11), "key", ESC, REPORT)
+        driver.assert_action(driver.stable(COOLDOWN), "key", ESC, ESTATE)
+        driver.return_main()
+        self.assertEqual(driver.run.outcome, "assist_unconfirmed")
+
+    def test_unknown_reward_screen_gets_one_escape_and_then_counts_as_claimed(self):
+        driver = Driver(self, read_only=False)
+        self.open_report(driver)
+        driver.stable(ASSIST_REPORT)
+        self.assertIsNone(driver.stable(read(UNKNOWN)))
+        driver.assert_action(driver.tick(read(UNKNOWN), step=11), "key", ESC, UNKNOWN)
+        driver.assert_action(driver.stable(COOLDOWN), "key", ESC, ESTATE)
+        driver.return_main()
+        self.assertEqual(driver.run.outcome, "skipped")
+
+    def test_screen_that_stays_unknown_stops_after_that_one_escape(self):
+        driver = Driver(self, read_only=False)
+        self.open_report(driver)
+        driver.stable(ASSIST_REPORT)
+        for _ in range(12):
+            driver.tick(read(UNKNOWN), step=6)
+        self.assertTrue(driver.run.finished)
+        self.assertEqual(driver.run.outcome, "assist_unconfirmed")
+        self.assertEqual(sum(a.source == UNKNOWN for a in driver.actions), 1)
+
+    def test_prompt_still_shown_after_quick_assist_is_not_a_success(self):
+        driver = Driver(self, read_only=False)
+        self.open_report(driver)
+        driver.stable(ASSIST_REPORT)
+        self.assertIsNone(driver.stable(COOLDOWN_PROMPT))
+        driver.assert_action(driver.tick(COOLDOWN_PROMPT, step=11), "key", ESC, ESTATE)
+        self.assertEqual(driver.run.outcome, "assist_unconfirmed")
 
 
 class TestEstateRun(unittest.TestCase):

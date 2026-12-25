@@ -3,7 +3,8 @@ from unittest.mock import Mock, patch
 
 from ok.core.translation import get_translations
 from ok.task.exceptions import TaskDisabledException
-from src.estate import ESC, ESTATE, INCOME, EstateAction, EstateReading, EstateRun, EstateView
+from src.estate import (ASSIST, CITY, ESC, ESTATE, INCOME, ONE_KEY, REPORT, EstateAction,
+                        EstateReading, EstateRun, EstateView)
 from src.input_timing import KEY_HOLD_SECONDS
 from src.tasks.AutoEstateTask import AutoEstateTask
 
@@ -34,6 +35,27 @@ class TestAutoEstateTask(unittest.TestCase):
         self.assertTrue(task._execute(run.tick(changed, 1.2), run))
         task.click_relative.assert_called_once()
         self.assertEqual(run.before.amount, (34, 0))
+
+    def test_assist_click_is_skipped_when_its_target_is_gone(self):
+        """The page moved on by itself: nothing is clicked and the run continues."""
+        for fresh in (reading(EstateView(REPORT)), reading(EstateView(ESTATE)), reading(EstateView(CITY))):
+            task = self.make_task()
+            task._now = lambda: 1
+            task._observe = lambda: fresh
+            run = EstateRun(0)
+            run.assist_pending, run.expected = ASSIST, REPORT
+            self.assertTrue(task._execute(EstateAction("click", ASSIST, (1838, 170), ESTATE), run))
+            self.assertFalse(run.finished)
+            task.click_relative.assert_not_called()
+
+    def test_blind_escape_is_dropped_once_the_property_page_is_back(self):
+        task = self.make_task()
+        task._now = lambda: 1
+        task._observe = lambda: reading(EstateView(ESTATE))
+        run = EstateRun(0)
+        run.assist_pending, run.expected = ONE_KEY, ESTATE
+        self.assertTrue(task._execute(EstateAction("key", ESC), run))
+        task.send_key.assert_not_called()
 
     def make_task(self):
         task = AutoEstateTask(Mock(), None)

@@ -23,8 +23,9 @@ def page(words, dot=None, lit=True):
     return reader, image
 
 
-def events(kind, labels):
-    title, area, _, cards = ENGLISH_SIGNIN[kind]
+def events(kind, labels, layout=0):
+    title, area, _, layouts = ENGLISH_SIGNIN[kind]
+    cards = layouts[layout]
     return ([("CityEvents", 110, 44), (title, area[0] + 90, area[1] + 22)]
             + [(label, x, y) for label, (x, y) in zip(labels, cards) if label])
 
@@ -45,11 +46,34 @@ class TestEnglishExtrasReader(unittest.TestCase):
                 snap = reader.signin(image)
                 self.assertEqual(snap.kind, expected, (kind, labels))
                 if expected == "ready":
-                    self.assertEqual(snap.point, ENGLISH_SIGNIN[kind][3][labels.index("Claim")])
+                    self.assertEqual(snap.point, ENGLISH_SIGNIN[kind][3][0][labels.index("Claim")])
                 else:
                     self.assertIsNone(snap.point)
                 reader.signin_page = "opening" if kind == "fortnight" else "fortnight"
                 self.assertIsNone(reader.signin(image))
+
+    def test_second_week_of_the_fortnight(self):
+        """Days 8-14 have four cards on top and three below (positions from the live page)."""
+        spots = [(717, 385), (850, 385), (982, 385), (1115, 385), (717, 567), (850, 567), (1049, 567)]
+        done, later = ["Claimed"], ["SignIn"]
+        for labels, expected in (
+                (done + ["Claim"] + later*5, "ready"),
+                (done*6 + ["Claim"], "ready"),
+                (done*4 + ["Tomorrow"] + later*2, "waiting"),
+                (done*7, "done"),
+                (done*2 + [""] + ["Claim"] + later*3, "unknown"),
+                (done + ["Claim"]*2 + later*4, "unknown")):
+            words = [("CityEvents", 110, 44), ("FortnightofDeduction", 1087, 161)]
+            words += [(label, x, y) for label, (x, y) in zip(labels, spots) if label]
+            reader, image = page(words)
+            reader.signin_page = "fortnight"
+            snap = reader.signin(image)
+            self.assertEqual(snap.kind, expected, labels)
+            if expected == "ready":
+                x, y = spots[labels.index("Claim")]
+                self.assertLessEqual(abs(snap.point[0] - x) + abs(snap.point[1] - y), 3)
+            else:
+                self.assertIsNone(snap.point)
 
     def test_signin_tabs(self):
         reader, image = page([("CityEvents", 110, 44), ("ortnightofDeduction", 126, 146),
