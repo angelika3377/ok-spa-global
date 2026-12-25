@@ -1871,3 +1871,30 @@ msgstr ""
 
 msgid "Input Delay must be between 0 and 0.2 seconds."
 msgstr "Input Delay must be between 0 and 0.2 seconds."
+
+msgid "Auto F Prompts"
+msgstr "Auto F Prompts"
+
+msgid ""
+"Press F when the red finisher ring appears on a broken enemy, and hold or "
+"tap F when a round quick-time disc with an F appears. Ordinary F prompts "
+"such as picking up items or talking are left alone."
+msgstr ""
+"Press F when the red finisher ring appears on a broken enemy, and hold or "
+"tap F when a round quick-time disc with an F appears. Ordinary F prompts "
+"such as picking up items or talking are left alone."
+
+msgid "Finisher"
+msgstr "Finisher"
+
+msgid "Quick-Time Disc"
+msgstr "Quick-Time Disc"
+
+msgid "Press F once when the red ring with an F appears on a broken enemy."
+msgstr "Press F once when the red ring with an F appears on a broken enemy."
+
+msgid "Hold F on the round disc, or tap it when the disc flashes yellow."
+msgstr "Hold F on the round disc, or tap it when the disc flashes yellow."
+
+msgid "Minimum seconds between two finisher presses."
+msgstr "Minimum seconds between two finisher presses."

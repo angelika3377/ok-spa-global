@@ -22,7 +22,7 @@ One-time tasks never start just because the app is open. Daily steps are started
 
 ## Combat Assistance {#combat-assistance}
 
-Combat assistance consists of four independent trigger tasks: **Auto Battle**, **Auto Resolve**, **Auto Dodge**, and **Auto Skill Dial**. They act when a matching combat screen or prompt is recognized while the game is in the foreground. With ChildSession, "foreground" means the game window is in front inside the child session, and tasks bring that window forward within its own session. Auto Resolve and Auto Dodge check for prompts every 0.04 seconds to shorten the wait after a brief prompt appears.
+Combat assistance consists of five independent trigger tasks: **Auto Battle**, **Auto Resolve**, **Auto Dodge**, **Auto Skill Dial**, and **Auto F Prompts**. They act when a matching combat screen or prompt is recognized while the game is in the foreground. With ChildSession, "foreground" means the game window is in front inside the child session, and tasks bring that window forward within its own session. Auto Resolve and Auto Dodge check for prompts every 0.04 seconds to shorten the wait after a brief prompt appears.
 
 Before using them, enable **Simplified Combat** and **Offensive Assist** in the game. ok-spa is not a complete combat AI: it does not move your character, find paths, turn the camera, select targets, or cast active skills. Bring your character to the fight yourself. Without Simplified Combat enabled in the game, Auto Battle sends no combo input.
 
@@ -53,8 +53,15 @@ Before using them, enable **Simplified Combat** and **Offensive Assist** in the 
 - If presses land late, raise `Input Delay (s)` a little; if they land early, lower it.
 - It does nothing while Auto Training controls the fight.
 
+### Auto F Prompts
+
+- `Finisher`: when the red ring with an `F` appears on a broken enemy, presses `F` once. It must see the ring twice during a fight, and resolve and dodge prompts come first.
+- `Quick-Time Disc`: when a round disc with an `F` appears, holds `F` until the disc is gone, and taps instead once the disc flashes yellow. If the disc has not ended after 12 seconds, it is left to you.
+- Works on 16:9 screens from 1280 × 720 and has no text to read, so the client language does not matter. Only prompts drawn with the `F` key are recognized, and ordinary ones such as picking up items are ignored.
+- It does nothing while Auto Training controls the fight.
+
 !!! tip "Turn off what you do not use"
-    All four combat assistance tasks are on by default. If you only want Daily Tasks, Coffee Workshop, or Redvine Card Game, turn off the combat tasks you do not need on the Tasks page.
+    All five combat assistance tasks are on by default. If you only want Daily Tasks, Coffee Workshop, or Redvine Card Game, turn off the combat tasks you do not need on the Tasks page.
 
 ## Background trigger tasks
 
