@@ -2,7 +2,7 @@
 from ok import Logger
 from ok.task.exceptions import TaskDisabledException
 
-from src.estate import (ESTATE, INCOME, UNKNOWN, EstateAction, EstateRun)
+from src.estate import (ASSIST, ESTATE, INCOME, ONE_KEY, UNKNOWN, EstateAction, EstateRun)
 from src.estate_reader import REF_HEIGHT, REF_WIDTH, EstateReader
 from src.input_timing import KEY_HOLD_SECONDS
 from src.diagnostic_log import record_diagnostic
@@ -28,7 +28,8 @@ class AutoEstateTask(ForegroundGuard, MyBaseTask):
         self.name = "City Estate Income"
         self.description = (
             "From the main screen, open City Trends > Estate, check ordinary income once, "
-            "optionally claim it, verify the receipt, and return to the main screen. "
+            "optionally claim it, verify the receipt, collect finished assistance "
+            "(Quick Assist), and return to the main screen. "
             "This task requires the foreground game window at 16:9."
         )
         self.default_config.update({
@@ -134,6 +135,13 @@ class AutoEstateTask(ForegroundGuard, MyBaseTask):
                 run.abort("reader_error", f"Could not recheck the click on a fresh frame ({fresh.reason}); "
                           "no input was sent.")
                 return False
+            if action.recovery and run.assist_pending and fresh.view.page != UNKNOWN:
+                return True  # the popup closed by itself; keep reading
+            if (action.target in (ASSIST, ONE_KEY)
+                    and (fresh.view.page != action.source or fresh.buttons.get(action.target) is None)):
+                # The page moved on or is still changing. The run decides from new frames
+                # whether to click again; nothing is clicked here.
+                return True
             if not action.recovery and fresh.view.page != action.source:
                 run.abort("confirmation_failed", "The page changed before the action was confirmed; "
                           "no input was sent.")

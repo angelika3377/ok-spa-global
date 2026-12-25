@@ -349,9 +349,10 @@ msgstr "城市地产收益"
 
 msgid ""
 "From the main screen, open City Trends > Estate, check ordinary income once,"
-" optionally claim it, verify the receipt, and return to the main screen. "
+" optionally claim it, verify the receipt, collect finished assistance "
+"(Quick Assist), and return to the main screen. "
 "This task requires the foreground game window at 16:9."
-msgstr "从主界面进入城市动向 > 地产，读取一次普通收益并可选领取，核对到账后返回主界面。此任务需要 16:9 的前台游戏窗口。"
+msgstr "从主界面进入城市动向 > 地产，读取一次普通收益并可选领取，核对到账并领取已完成的协助（一键协助）后返回主界面。此任务需要 16:9 的前台游戏窗口。"
 
 msgid "Read Only (No Claim)"
 msgstr "只读预览（不领取）"
