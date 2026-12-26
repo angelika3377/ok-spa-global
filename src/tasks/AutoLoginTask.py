@@ -29,9 +29,12 @@ class AutoLoginTask(ForegroundGuard, GameTriggerTask):
         # 点击冷却默认同样为 1 秒：如果登录画面短暂停留，下一次轮询即可补点。
         self.trigger_interval = 1.0
         self._last_click_at = 0.0
+        self._luna_until = 0
+        self._luna_seen = False
         self._missing_template_warned = False
         self.default_config.update({
             "_enabled": True,
+            "Luna Grace after login": True,
             "_cooldown_default_v2": False,
             "Match Threshold": 0.8,
             "Click Cooldown (s)": 1,
@@ -94,6 +97,19 @@ class AutoLoginTask(ForegroundGuard, GameTriggerTask):
             return False
         self._missing_template_warned = False
         if not box:
+            if now < getattr(self, "_luna_until", 0) and self.config.get("Luna Grace after login", True):
+                from src.global_activities import monthly_claim
+                frame = self.frame
+                if frame is not None:
+                    rows = self.ocr(frame=frame, threshold=.8, log=False, screenshot=False) or ()
+                    point = monthly_claim([(b.name, (b.x+b.width/2)/frame.shape[1],
+                                            (b.y+b.height/2)/frame.shape[0]) for b in rows])
+                    if (point and self._luna_seen and self._is_foreground()
+                            and all(abs(a-b) < .02 for a, b in zip(point, self._luna_seen))):
+                        self._luna_until = 0
+                        self.click_relative(*point, after_sleep=.2)
+                        return True
+                    self._luna_seen = point
             record_poll(self, "no_match", interval=1.0, threshold=threshold)
             return False
 
@@ -106,6 +122,8 @@ class AutoLoginTask(ForegroundGuard, GameTriggerTask):
         self.click_relative(*LOGIN_CLICK_POINT, after_sleep=0.1)
         clicked_at = time.monotonic()
         self._last_click_at = clicked_at
+        self._luna_until = clicked_at + 180
+        self._luna_seen = False
         record_diagnostic(
             self, "login_clicked",
             box=describe_box(box),

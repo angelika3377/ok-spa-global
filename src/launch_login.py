@@ -312,6 +312,10 @@ def _click_login(executor, method):
             logger.warning("launch login: no usable interaction to click the login screen")
             return False
         click(x, y, move=True, down_time=0.02)
+        for trigger in getattr(executor, "trigger_tasks", None) or []:
+            if type(trigger).__name__ == "AutoLoginTask":
+                trigger._luna_until = time.monotonic() + 180
+                trigger._luna_seen = False
         return True
     except Exception as exc:  # noqa: BLE001 - a failed click must not abort the start
         logger.error(f"launch login: click failed: {exc}")

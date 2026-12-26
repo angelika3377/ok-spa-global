@@ -131,4 +131,14 @@ def plan(cards, st, need, stats, tol=TOL):
 
 def choose(cards, st, need):
     """Live-game entry point: always uses the enhanced evaluator rules."""
-    return plan(cards, dict(st, enhanced=True), need, Counter())
+    live = dict(st, enhanced=True)
+    if live.get("plays") == 2 and need > 0:
+        choices = advise.solve(cards, live, discards=live["disc"])
+        if choices:
+            first = choices[0]
+            if first["分数"] >= need:
+                return "play", first["位置"], first
+            winning = strategy.two_play_finish(choices, live, need, first)
+            if winning:
+                return "play", winning["位置"], winning
+    return plan(cards, live, need, Counter())

@@ -186,6 +186,9 @@ def complete_order(value):
         return value
     order = list(value)
     for item in missing:   # right after the step that precedes it in the default order
+        if item == "gifts":
+            order.append(item)
+            continue
         place = DEFAULT_PLAN_ORDER.index(item)
         order.insert(order.index(DEFAULT_PLAN_ORDER[place - 1]) + 1 if place else 0, item)
     return order
@@ -219,7 +222,7 @@ def migrate_plan(config) -> bool:
         version = 0
     if version >= PLAN_VERSION:
         return changed
-    if not bool(config.get(LEGACY_MASTER_KEY, True)):
+    if version < 2 and not bool(config.get(LEGACY_MASTER_KEY, True)):
         for step in DAILY_STEPS:
             # The legacy master only governed the original six steps. Training
             # remains independently opt-in even when upgrading an old off plan.

@@ -86,12 +86,18 @@ class CardGameShop:
             st["slots"] = slots
             r._save_state()
 
+            if n == slots:
+                r._log("Informants full. Advancing without shopping.")
+                return True
             money = r._stable_money()
             if money is None:
                 r._sleep(0.8)
                 money = r._stable_money()  # label sometimes unreadable right after a purchase
             if money is None and turn > 0:
                 return True  # already shopped this round: move on
+            if money is None and r._english:
+                r._log("Insider Info could not be read. Advancing without shopping.")
+                return True
             if money is None:
                 r._log("停止，钱读不到", money)
                 return False

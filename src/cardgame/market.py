@@ -36,7 +36,8 @@ OFFER_BUTTONS = ((857, 476), (1397, 476), (857, 698), (1397, 698))
 
 def offers(st, ls):
     held = names(st)
-    slots = st.get('slots', 6) - len(held)
+    # Count every held card: unknown ones share one name, so ``held`` is too short.
+    slots = st.get('slots', 6) - len(st['knowers'])
     rnd = int((st.get('cur_round') or '1/1').split('/')[0])
     rows = []
     english = english_shop.is_shop(ls)
@@ -132,6 +133,21 @@ def _rated(st, n, desc, x, y, held, slots, rnd, weights=WEIGHTS):
     return None
 
 
+def next_goal(st):
+    """Use only previously verified targets for the same campaign length."""
+    try:
+        index, total = map(int, st["cur_round"].split("/"))
+        history = st["targets"]
+        goals = history.get(total, history.get(str(total), {}))
+        goal = int(goals.get(index+1, goals.get(str(index+1), 0)))
+        current = int(goals.get(index, goals.get(str(index), 0)))
+        if 0 < index < total and current > 0 and goal > 0:
+            return current, goal
+    except (ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return None
+
+
 def select_lagers(st, rows):
     """Prefer upgrades to the two most frequently played hand types.
 
@@ -144,4 +160,15 @@ def select_lagers(st, rows):
     main = {name for name in top if played[name] >= 2}
     if len(main) < 2:
         main.update(('成对', '双发'))
-    return [row for row in rows if row[1] not in LAGER or LAGER[row[1]][0] in main]
+    selected = [row for row in rows if row[1] not in LAGER or LAGER[row[1]][0] in main]
+    goal = next_goal(st)
+    if goal and goal[1] > goal[0]:
+        # Prioritize permanent upgrades on the player's frequent hands before a harder round.
+        pressure = min(8, round(6 * (goal[1] / goal[0] - 1)))
+        def priority(row):
+            if row[1] in LAGER:
+                hand = LAGER[row[1]][0]
+                return row[0] + pressure * min(1., played.get(hand, 0) / 2)
+            return row[0]
+        selected.sort(key=priority, reverse=True)
+    return selected

@@ -314,6 +314,11 @@ TASK_SETTINGS: dict[str, dict] = {
         "summary_en": "Automatically clicks the screen when the game login screen is detected.",
         "fields": (
             _field(
+                "Luna Grace after login", "登录后领取月卡奖励", "Luna’s Grace after login", kind="bool",
+                tip_zh="登录后自动领取已生效的月卡奖励。",
+                tip_en="Claim the active monthly pass reward after automatic login.",
+            ),
+            _field(
                 "Match Threshold", "登录界面识别阈值", "Login screen threshold", minimum=0, maximum=1,
                 tip_zh="识别登录界面的图像匹配阈值。",
                 tip_en="Image-match threshold for detecting the login screen.",
@@ -379,7 +384,7 @@ TASK_SETTINGS: dict[str, dict] = {
             _field(
                 "Pick Only Answer", "自动选择唯一选项", "Pick the only answer", kind="bool",
                 tip_zh="对话只有一个选项时按 F 选择；有多个选项时由你选择。",
-                tip_en="Press F when a dialogue offers exactly one answer. With more answers you choose.",
+                tip_en="Press F only when a dialogue offers exactly one answer.",
             ),
             _field(
                 "Match Threshold", "跳过按钮识别阈值", "Skip button threshold", minimum=0, maximum=1,
