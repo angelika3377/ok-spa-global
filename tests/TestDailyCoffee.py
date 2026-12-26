@@ -5,12 +5,16 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+import cv2
 import numpy as np
 
 from src.coffee import leave, peak
 from src.coffee.engine import CoffeeExit
 from src.daily_plan import DAILY_STEPS, ORDER_KEY, PLAN_VERSION, STEP_BY_ID, VERSION_KEY, execution_groups
+from src.daily_rewards_reader import RewardsReader, gray
 from src.tasks import AutoDailyTask as daily
+
+IMAGES = Path(__file__).parent / "images"
 
 
 class FakeSession:
@@ -93,6 +97,20 @@ class TestLeaveCoffeehouse(unittest.TestCase):
         blank = np.zeros((1440, 2560, 3), np.uint8)
         self.assertEqual(leave.read_page(blank, lambda _: True), "world")
         self.assertIsNone(leave.read_page(blank, lambda _: False))
+
+    def test_game_screenshots_are_told_apart(self):
+        """The Coffeehouse pictures are game screenshots with everything but the read areas blacked out."""
+        peak.load_templates()
+        reader = RewardsReader(None)
+
+        def world(frame):
+            return reader.world(gray(cv2.resize(frame, (1280, 720), interpolation=cv2.INTER_AREA)))
+
+        for name, page in (("coffeehouse_menu_16x9", "menu"), ("coffeehouse_result_16x9", "busy"),
+                           ("coffeehouse_shift_16x9", "busy"), ("exploration_hud_16x9", "world"),
+                           ("activity_hub_16x9", None), ("combat_16x9_locked_a", None)):
+            frame = cv2.resize(cv2.imread(str(IMAGES / f"{name}.png")), (2560, 1440))
+            self.assertEqual(leave.read_page(frame, world), page, name)
 
 
 class AutoPeakTask:
