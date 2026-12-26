@@ -18,12 +18,15 @@ import uuid
 from ok import Logger
 from ok.task.exceptions import TaskDisabledException
 
+from src.coffee.adapter import CoffeeSession
+from src.coffee.engine import CoffeeExit
+from src.coffee.leave import leave_coffeehouse
 from src.daily import ModuleResult, build_report, report_filename, write_report
 from src.daily_extras import DailyExtrasRunner
 from src.daily_plan import (
     DAILY_STEPS, DEFAULT_PLAN_ORDER, GROUP_BY_ID, LEGACY_MASTER_KEY, ORDER_KEY,
     PROGRESS_CURRENT_KEY, PROGRESS_DONE_KEY, PROGRESS_TOTAL_KEY,
-    STEP_BY_ID, STEP_CONFIG_KEYS, VERSION_KEY, enabled_steps, execution_groups,
+    STEP_BY_ID, STEP_CONFIG_KEYS, VERSION_KEY, complete_order, enabled_steps, execution_groups,
     migrate_plan, step_reason_key, step_state_key, validate_order,
 )
 from src.daily_rewards import DailyRewardsRunner, TaskRewardsSession, report_text
@@ -39,6 +42,8 @@ from src.daily_rewards_reader import VITALITY_TARGETS
 logger = Logger.get_logger(__name__)
 
 DAILY_REPORTS_DIR = Path("reports") / "daily"
+#: The manual task whose settings and game logic each coffee step uses.
+COFFEE_TASKS = {"standard": "AutoStandardTask", "peak": "AutoPeakTask"}
 
 
 class AutoDailyTask(AutoEstateTask):
@@ -46,6 +51,8 @@ class AutoDailyTask(AutoEstateTask):
 
     #: Set when the training left the character inside (or in front of) a gauntlet.
     _left_at_gauntlet = False
+    #: Set when a coffee step ended on a page that only the player may close.
+    _left_in_coffeehouse = False
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -169,7 +176,8 @@ class AutoDailyTask(AutoEstateTask):
         if key == "Vitality Destination":
             return None if value in ("Off", *VITALITY_TARGETS) else "Unknown Vitality destination."
         if key == ORDER_KEY:
-            return validate_order(value)
+            # An order saved before a step existed is completed later, never thrown away.
+            return validate_order(complete_order(value))
         if key in {*STEP_CONFIG_KEYS, LEGACY_MASTER_KEY}:
             if not isinstance(value, bool):
                 return f"{key} must be true or false."
@@ -410,6 +418,42 @@ class AutoDailyTask(AutoEstateTask):
             reasons=reasons,
         )
 
+    def _run_coffee(self, step_id):
+        """Play one Coffeehouse service with its manual task's settings, then return to the world."""
+        name = COFFEE_TASKS[step_id]
+        title = STEP_BY_ID[step_id].title_en
+        source = next((item for item in getattr(self.executor, "onetime_tasks", None) or ()
+                       if type(item).__name__ == name), None)
+        if source is None:
+            reason = f"{title}: its task is not available."
+            return ModuleResult(module="coffeehouse", status="failed", success=False, outcome="unavailable",
+                                report=reason, reasons={step_id: reason})
+        if self._uses_background_input():
+            reason = "Select foreground input for this activity."
+            return ModuleResult(module="coffeehouse", status="failed", success=False, outcome="background_input",
+                                report=f"{title}: {reason}", reasons={step_id: reason})
+        session = CoffeeSession(self)
+        failed = False
+        self._left_in_coffeehouse = True   # until the world is confirmed, also after an unexpected error
+        try:
+            try:
+                message = source.play(session) or "Finished"
+            except (RuntimeError, CoffeeExit) as error:
+                if is_task_cancel(error) or task_is_disabled(self):
+                    raise
+                failed, message = True, str(error)
+            home = leave_coffeehouse(session)
+            self._left_in_coffeehouse = not home
+        finally:
+            session.close()
+        if not home:
+            message += " The Coffeehouse is still open; close it yourself."
+        status = "failed" if failed else "completed" if home else "partial"
+        return ModuleResult(
+            module="coffeehouse", status=status, success=status == "completed", outcome=status,
+            returned_home=home, report=f"{title}: {message}",
+            reasons={} if status == "completed" else {step_id: message})
+
     def _run_plan_group(self, kind, members):
         """Run one adjacent group without retrying or swallowing its failure."""
         if kind == "estate":
@@ -435,6 +479,8 @@ class AutoDailyTask(AutoEstateTask):
                 reasons=({"training": str(report.reason)}
                          if report.reason else {}),
             )
+        if kind == "coffee":
+            return self._run_coffee(members[0])
         return self._run_extras(members)
 
     def _stopped_group_result(self, module, label, members):
@@ -462,7 +508,7 @@ class AutoDailyTask(AutoEstateTask):
         started_at = self._wall_now()
         started_clock = time.monotonic()
         self._last_estate_run = None
-        self._left_at_gauntlet = False
+        self._left_at_gauntlet = self._left_in_coffeehouse = False
         migrate_plan(self.config)
         steps = enabled_steps(self.config)
         groups = execution_groups(steps)
@@ -574,13 +620,14 @@ class AutoDailyTask(AutoEstateTask):
                 cancelled = True
                 break
             # A failed step is reported but never ends the run: every later
-            # independent step still gets its turn. The only exception is a
-            # gauntlet that is still open, because the city is not reachable.
-            if self._left_at_gauntlet:
+            # independent step still gets its turn. The only exceptions are a
+            # gauntlet or a Coffeehouse that is still open: the city is not reachable.
+            if self._left_at_gauntlet or self._left_in_coffeehouse:
                 halted = True
                 break
         if halted:
-            reason = "Not run because the gauntlet is still open. Leave it, then run the daily steps again."
+            place = "Coffeehouse" if self._left_in_coffeehouse else "gauntlet"
+            reason = f"Not run because the {place} is still open. Leave it, then run the daily steps again."
             for kind, members in groups:
                 for step_id in members:
                     if step_id not in step_results:

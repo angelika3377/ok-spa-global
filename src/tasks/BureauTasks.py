@@ -62,7 +62,11 @@ class AutoPeakTask(BureauTask):
         shifts = int(self.config.get("Maximum Shifts", 1))
         if not 0 <= reserve <= 300 or not 1 <= shifts <= 50:
             raise RuntimeError("Set reserve to 0-300 and maximum shifts to 1-50.")
-        Peak(session, reserve, shifts).run()
+        runner = Peak(session, reserve, shifts)
+        runner.run()
+        if not runner.claims:
+            return "Peak Service: not enough Free Time above the reserve, nothing was played."
+        return f"Peak Service: rewards of {runner.claims} shift(s) claimed."
 
 
 class AutoStandardTask(BureauTask):

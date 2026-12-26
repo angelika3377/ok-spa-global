@@ -201,6 +201,7 @@ class Peak:
         self.saved = False
         self.reader = None
         self.expect_ft = None
+        self.claims = 0
         self.in_run = False
         self.settle = .5
         self.last_order, self.same_orders = None, 0
@@ -452,6 +453,7 @@ class Peak:
         if not ft:
             raise RuntimeError("Verify claimed rewards before continuing.")
         self.runs -= 1
+        self.claims += 1
         self.expect_ft = None
         again = seen(f, "try_again")
         if self.runs and ft[0]-self.floor >= CHEST_COST and again:

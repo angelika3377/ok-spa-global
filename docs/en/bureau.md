@@ -23,6 +23,8 @@ The retry follows ok-spa and the weekly rewards follow [ok-sp](https://github.co
 
 If a screen makes no progress, the task stops, shows the reason and saves a screenshot.
 
+Both Coffeehouse tasks can also run as [Daily Tasks steps](daily.md#coffee-steps).
+
 ## Coffeehouse - Peak Service (EN)
 
 Start in the world or in the Coffeehouse menu. One shift is played by default. Each chest costs 2 Free Time; set **Free Time Reserve** to keep some. Nothing is claimed unless the chest count and the Free Time are read clearly.

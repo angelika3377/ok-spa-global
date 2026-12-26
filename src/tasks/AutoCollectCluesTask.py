@@ -27,10 +27,18 @@ CLUE_INTERFACE_SEARCH_X = 0.68
 CLUE_INTERFACE_SEARCH_Y = 0.07
 CLUE_INTERFACE_SEARCH_TO_X = 0.94
 CLUE_INTERFACE_SEARCH_TO_Y = 0.25
+# The English title "Press to collect evidence" has its own template.  It is
+# see-through, so real screens score 0.76-1.00; other screens stay below 0.35.
+CLUE_INTERFACE_ENGLISH_TEMPLATE = "线索收集界面英文"
+CLUE_INTERFACE_ENGLISH_THRESHOLD = 0.65
 CLUE_TEMPLATES = ("线索1", "线索2", "线索3")
 # 线索的光芒会随动画变化，但中心白色靶心较稳定；补充它以便识别新的光线外观。
 CLUE_CORE_TEMPLATE = "线索核心"
 CLUE_SEARCH_TEMPLATES = (*CLUE_TEMPLATES, CLUE_CORE_TEMPLATE)
+# The bullseye dims while a clue fades or sits on a bright background: markers
+# that can still be clicked score 0.72-0.79 (ok-spa c069f21), other places on
+# those screens below 0.55, so the default 0.8 would skip them.
+CLUE_CORE_THRESHOLD = 0.65
 # 最后一个线索消失后，画面会切换为「线索已集齐」并出现右下角的「结束观察」按钮。
 END_OBSERVATION_TEMPLATE = "结束观察"
 # 「线索已集齐」也可能同时显示「继续观察」和「结束观察」两个按钮，右侧按钮较窄、位置偏右。
@@ -64,6 +72,11 @@ SEARCH_PROMPT_SEARCH_Y = 0.80
 SEARCH_MOVE_KEY = "s"
 SEARCH_MOVE_HOLD_SECONDS = 0.8
 SEARCH_MOVE_SETTLE_SECONDS = 0.2
+# The markers are hidden while a clicked clue is being described.
+SEARCH_MOVE_AFTER_CLUE_SECONDS = 4.0
+# The title can stay on screen after the last clue, for example above a
+# finished item; stop turning the camera after this many moves without a clue.
+SEARCH_MOVE_LIMIT = 10
 
 # 同一线索会被多个外观模板命中；归一化中心相距很近或检测框高度重叠时视为同一个线索。
 SAME_CLUE_CENTER_DISTANCE = 0.025
@@ -153,6 +166,8 @@ class AutoCollectCluesTask(ForegroundGuard, GameTriggerTask):
         self._last_end_click_at = None
         # 近期点击过的线索中心（按画面宽高归一化）及点击时间；不限制画面上可见线索的总数。
         self._recent_clicks = []
+        # Camera moves since a clue was last seen on this screen.
+        self._search_moves = 0
         self.default_config.update({
             "_enabled": True,
             "Match Threshold": 0.8,
@@ -162,7 +177,8 @@ class AutoCollectCluesTask(ForegroundGuard, GameTriggerTask):
         self.config_description.update({
             "Match Threshold": (
                 "Minimum template-matching confidence (0-1) required to accept the clue-collection screen "
-                "or the bottom-right search prompt, clue markers, and the End Observation button."
+                "or the bottom-right search prompt, clue markers, and the End Observation button. "
+                "Faded clue markers and the English title use their own lower thresholds."
             ),
             "Click Cooldown (s)": "Minimum seconds between two automatic clue or End Observation clicks.",
             "Clue Click Interval (s)": (
@@ -201,7 +217,10 @@ class AutoCollectCluesTask(ForegroundGuard, GameTriggerTask):
             candidates.extend(
                 self.find_feature(
                     template,
-                    threshold=threshold,
+                    threshold=(
+                        min(threshold, CLUE_CORE_THRESHOLD)
+                        if template == CLUE_CORE_TEMPLATE else threshold
+                    ),
                     frame=frame,
                     x=0,
                     y=0,
@@ -283,6 +302,16 @@ class AutoCollectCluesTask(ForegroundGuard, GameTriggerTask):
             to_x=search_to_x,
             to_y=search_to_y,
         )
+        if not interface_box and _is_16x9_frame(frame):
+            interface_box = self.find_one(
+                CLUE_INTERFACE_ENGLISH_TEMPLATE,
+                threshold=min(threshold, CLUE_INTERFACE_ENGLISH_THRESHOLD),
+                frame=frame,
+                x=search_x,
+                y=search_y,
+                to_x=search_to_x,
+                to_y=search_to_y,
+            )
         search_prompt_box = None
         if not interface_box:
             search_prompt_box = self.find_one(
@@ -298,10 +327,12 @@ class AutoCollectCluesTask(ForegroundGuard, GameTriggerTask):
         if not searching_interface:
             # 已离开线索收集界面，清空记忆；下次进入时同一个位置的新线索仍可点击。
             self._recent_clicks.clear()
+            self._search_moves = 0
         else:
             frame_height, frame_width = frame.shape[:2]
             boxes = self._find_all_clues(frame, threshold)
             if boxes:
+                self._search_moves = 0
                 now = time.monotonic()
                 self._recent_clicks = [
                     clicked
@@ -424,6 +455,16 @@ class AutoCollectCluesTask(ForegroundGuard, GameTriggerTask):
                 if not self._is_foreground():
                     record_poll(self, "focus_lost_before_search_move")
                     return False
+                if (
+                    self._last_clue_click_at is not None
+                    and now - self._last_clue_click_at < SEARCH_MOVE_AFTER_CLUE_SECONDS
+                ):
+                    record_poll(self, "clue_being_described", interval=1.0)
+                    return False
+                if self._search_moves >= SEARCH_MOVE_LIMIT:
+                    record_poll(self, "search_move_limit", interval=1.0)
+                    return False
+                self._search_moves += 1
                 self.send_key(
                     SEARCH_MOVE_KEY,
                     down_time=SEARCH_MOVE_HOLD_SECONDS,
