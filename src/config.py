@@ -124,6 +124,7 @@ config = {
     'custom_tabs': [
         ['src.daily_tasks_page', 'DailyTasksPage'],
         ['src.gift_page', 'GiftPage'],
+        ['src.gacha_page', 'GachaPage'],
     ],
     'onetime_tasks': [
         ['src.tasks.AutoDailyTask', 'AutoDailyTask'],
