@@ -78,6 +78,11 @@ ENTRANCE_LOBBY = _words("finish & check out", "extend stay")
 # Esc pause menu ("Leave for Now" / "End and Tally") and its "Stay Summary ... Tally now?" popup: close both with Esc.
 PAUSE_KEYWORDS = _words("leave for now", "end and tally")
 TALLY_KEYWORDS = _words("stay summary", "tally now")
+LEAVE_FOR_NOW = _norm("leave for now")
+# After a lost fight (Chinese client: a "battle failed" page whose left button ends the stay). The English page has not
+# been seen yet, so it takes a failure text and a known button; the pause menu's "Leave for Now" is never on it.
+DEFEAT_RE = re.compile(r"failed|^defeat(ed)?$")
+END_STAY = _words("end and tally", "finish & check out")
 # Card picks (SMC_WP_WantedPosterBackground titles + tips); the screen's Confirm button is keyboard F, cards are 1/2/3.
 CARD_KEYWORDS = _words(
     "select privilege cards", "select memento", "select catalysts", "select silvercraft",
@@ -432,6 +437,11 @@ class HotelVision:
         return None
 
     @staticmethod
+    def _find_end_stay(boxes: list[OcrBox]) -> tuple[float, float] | None:
+        """The button that ends the stay. Only the runner decides whether it may be clicked."""
+        return next(((b.cx, b.cy) for b in boxes if _norm(b.text).strip(" .") in END_STAY), None)
+
+    @staticmethod
     def confirm_lit(frame_bgr: np.ndarray) -> bool:
         """The card pick's Confirm pill is lit (enabled), from its brightness."""
         h, w = frame_bgr.shape[:2]
@@ -501,10 +511,16 @@ class HotelVision:
             return obs("shop", f"Shop ({len(scan.cards)} cards, vouchers {scan.balance})", shop=scan)
         if settle:
             return obs("settlement", "Results screen", confirm_pos=self._find_button(boxes, ("exit",)))
+        if LEAVE_FOR_NOW not in joined and not has(ENTRANCE_LOBBY) and any(DEFEAT_RE.search(t) for t in texts):
+            button = self._find_end_stay(boxes) or (
+                self._find_button(boxes, ("exit",)) if "tryagain" in joined else None)
+            if button:
+                return obs("defeat", "Lost fight", confirm_pos=button)
         if has(ENTRANCE_KEYWORDS):
-            return obs("entrance", "Hotel lobby panel: Check In / Extend Stay yourself")
+            return obs("entrance", "Hotel lobby panel: Check In / Extend Stay yourself",
+                       confirm_pos=self._find_end_stay(boxes) if "extendstay" in joined else None)
         if has(TALLY_KEYWORDS):
-            return obs("tally_confirm", "Tally popup (cancelling)")
+            return obs("tally_confirm", "Tally popup", confirm_pos=self._find_button(boxes, ("confirm",)))
         if has(PAUSE_KEYWORDS):
             return obs("pause_menu", "Pause menu (closing)")
         if has(CARD_KEYWORDS):

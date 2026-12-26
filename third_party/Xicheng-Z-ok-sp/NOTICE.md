@@ -34,3 +34,9 @@ At these commits the repository has an AGPL-3.0 `LICENSE` for its own code.
 `assets/battle/f_keycap_1920x1080.png` is a copy of its template
 `assets/templates/sp_auto_ride_nav_key_1920x1080_927_546.png`. It is a game UI
 patch, and its rights remain with the respective rights holders.
+
+## Free hotel rewards
+
+`src/hotel/rewards.py` was adapted from `src/daily_flow/modules/hotel_free.py`
+at commit `79933a43d43a4dc3643b22079f555eed9e5b9a1d`, also under the repository's AGPL-3.0 `LICENSE`. No upstream
+asset was copied for it.
