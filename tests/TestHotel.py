@@ -52,6 +52,23 @@ class HotelVisionTest(unittest.TestCase):
                 self.assertEqual(seen.state, state, words)
                 self.assertTrue(seen.menu)
 
+    def test_defeat_page_needs_a_failure_text(self):
+        lost = read(("Battle Failed", .5, .22), ("End and Tally", .4, .9), ("Try Again", .6, .9), menu=True)
+        self.assertEqual((lost.state, lost.confirm_pos), ("defeat", (.4, .9)))
+        lost = read(("Battle Failed", .5, .22), ("Exit", .4, .9), ("Try Again", .6, .9), menu=True)
+        self.assertEqual((lost.state, lost.confirm_pos), ("defeat", (.4, .9)))
+        for words in ((("Leave for Now", .1, .8), ("End and Tally", .1, .9)),
+                      (("Battle Failed", .5, .2), ("Leave for Now", .1, .8), ("End and Tally", .1, .9))):
+            self.assertEqual(read(*words, menu=True).state, "pause_menu")
+
+    def test_buttons_that_end_a_lost_stay_are_read(self):
+        for label in ("Finish & Check Out", "End and Tally"):
+            page = read((label, .79, .91), ("Extend Stay", .91, .91), menu=True)
+            self.assertEqual((page.state, page.confirm_pos), ("entrance", (.79, .91)))
+        self.assertIsNone(read(("Check-In Incentives", .8, .4), ("Check In", .85, .91), menu=True).confirm_pos)
+        popup = read(("Stay Summary", .3, .27), ("Tally now?", .5, .5), ("Confirm", .6, .7), menu=True)
+        self.assertEqual((popup.state, popup.confirm_pos), ("tally_confirm", (.6, .7)))
+
     def test_event_never_offers_a_buying_button(self):
         seen = read(("Random Event", .1, .08), ("Give Up", .78, .3), ("Talk to him", .78, .5), menu=True)
         self.assertEqual(seen.click_pos, (.78, .5))
@@ -227,6 +244,76 @@ class HotelRunnerTest(unittest.TestCase):
         self.assertEqual(session.inputs, [("press", "f"), ("click", .4, .9)])
         self.assertIn("finished", result)
 
+    def lose(self, script, left=lambda frame: False, **options):
+        """Like play(), but returns the runner too and asks for the loss to be ended."""
+        session = FakeSession()
+        frames = [obs for obs, count in script for _ in range(count)]
+        vision = Mock()
+        vision.classify.side_effect = lambda *a, **kw: frames.pop(0) if len(frames) > 1 else frames[0]
+        runner = HotelRunner(session, vision, HotelOptions(end_lost_stay=True, **options), left)
+        try:
+            return session, runner, runner.run()
+        except HotelExit as exc:
+            return session, runner, exc
+
+    def test_lost_fight_is_not_counted_as_won_and_stops_without_input(self):
+        for page in (menu("defeat", confirm_pos=(.4, .9)), menu("settlement", confirm_pos=(.4, .9), ocr="cancelroom")):
+            for between in ((), ((Obs("unknown"), 20),)):
+                session, result = self.play([(Obs("battle"), 8), *between, (page, 1)])
+                self.assertIsInstance(result, HotelExit)
+                self.assertIn("Battles won: 0", str(result))
+                self.assertEqual(session.saved, ["failed"])
+                self.assertNotIn("click", self.kinds(session))
+
+    def test_lost_stay_is_ended_once_page_by_page(self):
+        session, runner, result = self.lose([
+            (Obs("battle"), 8), (menu("defeat", confirm_pos=(.4, .9)), 2),
+            (menu("tally_confirm", confirm_pos=(.6, .7)), 2),
+            (menu("settlement", ocr="cancelroom"), 3),
+            (menu("settlement", ocr="cancelroom", confirm_pos=(.41, .93)), 1)])
+        self.assertTrue(runner.lost)
+        self.assertIn("lost", result)
+        self.assertEqual([i for i in session.inputs if i[0] != "fight"],
+                         [("click", .4, .9), ("click", .6, .7), ("click", .41, .93)])
+
+    def test_unfinished_stay_page_right_after_a_fight_is_a_loss(self):
+        page = menu("entrance", confirm_pos=(.79, .91))
+        pages = [(Obs("battle", progress="3/8"), 8), (Obs("unknown"), 5), (page, 2), (menu("entrance"), 1)]
+        session, runner, _ = self.lose(pages, left=lambda frame: True)
+        self.assertTrue(runner.lost)
+        self.assertEqual([i for i in session.inputs if i[0] == "click"], [("click", .79, .91)])
+
+    def test_one_misread_picture_in_a_fight_is_not_a_loss(self):
+        for page in (menu("defeat", confirm_pos=(.4, .9)), menu("entrance", confirm_pos=(.4, .9))):
+            session, runner, _ = self.lose([(Obs("battle"), 8), (page, 1), (Obs("battle"), 3), (Obs("unknown"), 1)])
+            self.assertFalse(runner.lost)
+            self.assertNotIn("click", self.kinds(session))
+
+    def test_unfinished_stay_the_player_left_is_never_ended(self):
+        page = menu("entrance", confirm_pos=(.79, .91))
+        for before in ([], [(Obs("battle", progress="3/8"), 8), (menu("pause_menu"), 2)],
+                       [(Obs("find_target", progress="3/8"), 2)]):
+            session, runner, result = self.lose([*before, (page, 1)], left=lambda frame: True)
+            self.assertFalse(runner.lost)
+            self.assertIsInstance(result, HotelExit)
+            self.assertNotIn("click", self.kinds(session))
+
+    def test_tally_popup_is_only_confirmed_after_a_loss(self):
+        session, _, _ = self.lose([(menu("tally_confirm", confirm_pos=(.6, .7)), 1)])
+        self.assertEqual(set(session.inputs), {("press", "esc")})
+
+    def test_lost_stay_that_does_not_end_stops(self):
+        session, runner, result = self.lose([(Obs("battle"), 8), (menu("defeat", confirm_pos=(.4, .9)), 1)])
+        self.assertIsInstance(result, HotelExit)
+        self.assertFalse(runner.lost)
+        self.assertLessEqual(self.kinds(session).count("click"), 3)
+
+    def test_results_wait_for_the_exit_button_when_checking_out(self):
+        session, result = self.play([(menu("settlement", ocr="checkout"), 5),
+                                     (menu("settlement", ocr="checkout", confirm_pos=(.4, .9)), 1)], check_out=True)
+        self.assertEqual(session.inputs, [("click", .4, .9)])
+        self.assertIn("finished", result)
+
     def test_stops_when_nothing_happens_or_this_is_not_the_hotel(self):
         for script, tag in (([(Obs("unknown"), 1)], "not_hotel"),
                             ([(Obs("find_target", progress="2/12", objective="target"), 1)], "stuck_find_target"),
@@ -270,15 +357,16 @@ class HotelTaskTest(unittest.TestCase):
         self.assertEqual({k for k, v in task.default_config.items() if v is True and k != "_enabled"},
                          {"Avoid Elite Rooms"})
         task.config = dict(task.default_config, **{"Check Out at the End": True})
-        with patch("src.hotel.runner.HotelRunner") as runner:
-            runner.return_value.run.return_value = "done"
+        with patch("src.hotel.stay.HotelRunner") as runner:
+            runner.return_value.run.return_value, runner.return_value.lost = "done", False
             self.assertEqual(task.play(Mock()), "done")
         self.assertEqual(runner.call_args.args[2], HotelOptions(check_out=True))
 
     def test_checking_in_is_left_to_the_player_unless_a_level_is_chosen(self):
         from src.tasks.BureauTasks import AutoHotelTask
         task = AutoHotelTask(Mock(), None)
-        with patch("src.hotel.runner.HotelRunner") as runner, patch("src.hotel.entry.HotelEntry") as entry:
+        with patch("src.hotel.stay.HotelRunner") as runner, patch("src.hotel.stay.HotelEntry") as entry:
+            runner.return_value.lost = False
             for level, entered in ((None, 0), ("Check In Myself", 0), ("Tiers of Glory", 1)):
                 entry.reset_mock()
                 task.config = dict(task.default_config, **({"Check In": level} if level else {}))
@@ -290,6 +378,23 @@ class HotelTaskTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 task.play(Mock())
         self.assertEqual(runner.return_value.run.call_count, 3)
+
+    def test_retries_and_free_rewards_need_what_they_depend_on(self):
+        from src.tasks.BureauTasks import AutoHotelTask
+        task = AutoHotelTask(Mock(), None)
+        retry, free = "Retries After a Lost Fight", "Claim Free Weekly Rewards"
+        self.assertEqual((task.default_config[retry], task.default_config[free]), (0, False))
+        with patch("src.hotel.stay.play_stay", return_value="done") as play:
+            for config in ({retry: 2}, {free: True}, {retry: 9, "Check In": "Tiers of Glory"}):
+                task.config = dict(task.default_config, **config)
+                with self.assertRaises(RuntimeError):
+                    task.play(Mock())
+            play.assert_not_called()
+            task.config = dict(task.default_config, **{
+                retry: 2, free: True, "Check In": "Tiers of Glory", "Check Out at the End": True})
+            self.assertEqual(task.play(Mock()), "done")
+        self.assertTrue(play.call_args.args[2].end_lost_stay)
+        self.assertEqual((play.call_args.kwargs["retries"], play.call_args.kwargs["claim_free"]), (2, True))
 
     def test_stop_reason_is_shown(self):
         from src.tasks.BureauTasks import AutoHotelTask
