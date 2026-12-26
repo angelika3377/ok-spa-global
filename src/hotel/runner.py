@@ -53,11 +53,13 @@ SHOP_SCROLL_XY, SHOP_SCROLL_NOTCHES = (.35, .50), 10
 STATE_LIMITS = {
     "battle": 900, "select_door": 240, "find_target": 180, "approach_hourglass": 120,
     "start_prompt": 45, "card_select": 150, "event": 180, "shop": 240, "dismiss": 45,
-    "pause_menu": 30, "tally_confirm": 30, "stamina_topup": 30, "redeem_popup": 60,
+    "pause_menu": 30, "tally_confirm": 30, "defeat": 45, "stamina_topup": 30, "redeem_popup": 60,
     "entrance": 300, "unknown": 120,
 }
 START_LIMIT = 60        # Nothing of the hotel was recognised since the start.
 ROOM_LIMIT = 1200       # One room, its fight included.
+EXIT_WAIT = 15.0        # The results fade in, their buttons last.
+END_CLICKS, END_RETRY = 3, 5.0  # Clicks on one button that ends a lost stay.
 
 
 @dataclass(frozen=True)
@@ -66,6 +68,7 @@ class HotelOptions:
     buy_in_shops: bool = False
     claim_with_vitality: bool = False
     check_out: bool = False
+    end_lost_stay: bool = False  # After a lost fight, so that the stay can be repeated.
 
 
 def _view(frame):
@@ -92,8 +95,13 @@ def _door_tolerance(door):
 class HotelRunner:
     """Play one stay, from any room to the last one."""
 
-    def __init__(self, session, vision, options=HotelOptions()):
-        self.session, self.vision, self.options = session, vision, options
+    def __init__(self, session, vision, options=HotelOptions(), left=lambda frame: False):
+        """``left``: whether a picture shows the world, a menu or the check-in page outside a stay."""
+        self.session, self.vision, self.options, self._left = session, vision, options, left
+        self.lost = self.checked_out = False
+        self._ending, self._ended, self._outside = False, {}, 0
+        self._before = self._known = ""
+        self._unproven_win = False
         self.battles = self.cards = self.bought = 0
         self._tasks = None
         self._seen_hotel = False
@@ -195,6 +203,7 @@ class HotelRunner:
     def _watch(self, obs):
         """Note progress and stop a run that no longer gets anywhere."""
         now = self.session.now()
+        steady = obs.state == self._state
         if obs.state != self._state:
             self.session.log(f"{self._state or 'start'} -> {obs.state}: {obs.detail}")
             self._state, self._state_since, self._escs = obs.state, now, 0
@@ -205,6 +214,16 @@ class HotelRunner:
             self._progress, self._room_since, self._state_since = obs.progress, now, now
         if obs.state not in ("unknown", "battle"):
             self._seen_hotel = True
+        if obs.state not in ("unknown", self._known):
+            self._before, self._known = self._known, obs.state
+        if self._is_loss(obs, steady):
+            self._ending = True
+            if self._unproven_win:
+                self.battles -= 1
+            self.session.log("The fight was lost")
+            self._unproven_win = False
+        elif obs.state not in ("unknown", "defeat", "entrance"):
+            self._unproven_win = False
         turned, self._turn_from = self._turn_from, None
         if not obs.menu and _still(turned, self._view_now):
             self._turn_dead = True
@@ -231,8 +250,23 @@ class HotelRunner:
         self.session.end_fight(self._tasks)
         if self._battle_seen - self._battle_since >= MIN_BATTLE:
             self.battles += 1
+            self._unproven_win = True  # Until the next page shows how it ended.
             self.session.log(f"Battle finished, {self.battles} so far")
         return obs
+
+    def _is_loss(self, obs, steady):
+        """A page that ends a lost fight; all but the results must show twice in a row.
+
+        The game may also show the check-in page of the unfinished stay at
+        once.  That counts only right after a fight, never after the pause
+        menu: then the player left and wants to come back.
+        """
+        if self._ending:
+            return False
+        if obs.state == "settlement":
+            return "cancelroom" in obs.ocr or "challengefailed" in obs.ocr
+        return steady and (obs.state == "defeat" or (
+            obs.state == "entrance" and obs.confirm_pos is not None and self._before == "battle"))
 
     def _door_lock(self, obs):
         """Keep looking for a door until the room really changes.
@@ -267,6 +301,8 @@ class HotelRunner:
         self._leave_states(obs)
         self.session.status(obs.detail[:60] or state)
 
+        if self._ending and state in ("defeat", "tally_confirm", "entrance", "unknown"):
+            return self._end_stay(obs)
         if state == "settlement":
             return self._settle(obs)
         if state == "start_prompt":
@@ -346,11 +382,46 @@ class HotelRunner:
             self._shop_done, self._shop_prompts = False, 0
 
     def _settle(self, obs):
-        if self.options.check_out and obs.confirm_pos:
-            self.session.click(*obs.confirm_pos, delay=1)  # "Exit", never "Try Again".
-        if "cancelroom" in obs.ocr or "challengefailed" in obs.ocr:
-            self._stop("The stay ended with a failed room.", "failed")
+        if self.options.check_out or (self._ending and self.options.end_lost_stay):
+            if obs.confirm_pos:
+                self.session.click(*obs.confirm_pos, delay=1)  # "Exit", never "Try Again".
+                self.checked_out = not self._ending
+            elif self.session.now() - self._state_since < EXIT_WAIT:
+                self.session.sleep(.3)
+                return None
+            elif self._ending:
+                self._stop("The results of the lost stay have no readable Exit button.", "failed")
+        if self._ending:
+            return self._lost()
         return f"Hilbert's Hotel finished. Battles won: {self.battles}."
+
+    def _lost(self):
+        if not self.options.end_lost_stay:
+            self._stop("The stay ended with a lost fight.", "failed")
+        self.lost = True
+        return f"The stay was lost. Battles won: {self.battles}."
+
+    def _end_stay(self, obs):
+        """Leave a lost stay page by page until the hotel or the world is back."""
+        if not self.options.end_lost_stay:
+            return self._lost()
+        if obs.confirm_pos:
+            self._outside = 0
+            count, at = self._ended.get(obs.state, (0, float("-inf")))
+            if count < END_CLICKS and self.session.now() - at >= END_RETRY:
+                self._ended[obs.state] = count + 1, self.session.now()
+                self.session.save(self._frame, f"lost_{obs.state}")
+                self.session.log(f"Ending the lost stay: {obs.state}")
+                self.session.click(*obs.confirm_pos, delay=1)
+                return None
+        elif self._ended and self._left(self._frame):
+            self._outside += 1
+            if self._outside >= 2:
+                return self._lost()
+        else:
+            self._outside = 0
+        self.session.sleep(.3)
+        return None
 
     def _last_room(self):
         self.session.save(self._frame, "last_room")

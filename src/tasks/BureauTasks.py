@@ -1,9 +1,11 @@
 """On-demand English activities using OK-SPA capture and input only."""
+import cv2
 from ok import Logger
 
 from src.coffee.adapter import CoffeeSession
 from src.coffee.engine import CoffeeExit
 from src.diagnostic_log import record_diagnostic
+from src.hotel.entry import DIFFICULTIES, LEVELS, MANUAL
 from src.hotel.session import HotelExit, HotelSession, ocr_rows
 from src.task_icons import task_icon
 from src.tasks.foreground import ForegroundGuard
@@ -88,33 +90,75 @@ class AutoHotelTask(BureauTask):
         self.name = "Hilbert's Hotel (EN)"
         self.icon = task_icon("estate")
         self.description = (
-            "Check in yourself, turn on Auto Battle and start inside a room. Fights, picks reward cards, "
+            "Turn on Auto Battle and start inside a room, or choose a level under Check In and start in the "
+            "world, the menu or the hotel lobby. Fights, picks reward cards, "
             "answers random events and walks to the next door, up to the last room. English 16:9. "
-            "With the options off it never buys, spends Vitality or checks out.")
+            "With the options off it never buys, spends Vitality, checks out or ends a lost stay.")
         self.default_config.update({
+            "Check In": MANUAL,
+            "Difficulty": "Current",
             "Avoid Elite Rooms": True,
             "Buy in Shops": False,
             "Claim Incentives with Vitality": False,
             "Check Out at the End": False,
+            "Retries After a Lost Fight": 0,
+            "Claim Free Weekly Rewards": False,
+        })
+        self.config_type.update({
+            "Check In": {"type": "drop_down", "options": [MANUAL, *LEVELS]},
+            "Difficulty": {"type": "drop_down", "options": list(DIFFICULTIES)},
         })
         self.config_description.update({
+            "Check In": "Level to check in to through City Events. Stops when a stay is unfinished "
+                        "or the hotel has no team.",
+            "Difficulty": "Used when the task checks in. Current keeps the difficulty selected in the game.",
             "Avoid Elite Rooms": "Choose an elite door only when there is no other door.",
             "Buy in Shops": "Spend this stay's Hospitality Vouchers. Off: shops are only closed with Esc.",
             "Claim Incentives with Vitality": "Claim the Check-In Incentives in the last room (2x, else 1x). "
                                               "Vitality is never refilled.",
             "Check Out at the End": "Finish the stay. Off: the task stops in the last room.",
+            "Retries After a Lost Fight": "0-3. Ends the lost stay and checks in again. Needs a level under Check In.",
+            "Claim Free Weekly Rewards": "Weekly Earnings and Points Exchange, in the lobby after checking out. "
+                                         "Needs Check Out at the End.",
         })
 
     def open_session(self):
         return HotelSession(self)
 
     def play(self, session):
-        from src.hotel.runner import HotelOptions, HotelRunner
+        from src.daily_rewards_reader import HEIGHT, WIDTH, RewardsReader, gray
+        from src.hotel.entry import EntryOptions
+        from src.hotel.runner import HotelOptions
+        from src.hotel.stay import MAX_RETRIES, play_stay
         from src.hotel.vision import HotelVision
+        level = self.config.get("Check In", MANUAL)
+        difficulty = self.config.get("Difficulty", "Current")
+        if level != MANUAL and (level not in LEVELS or difficulty not in DIFFICULTIES):
+            raise RuntimeError("Choose a level and a difficulty for the hotel from the lists.")
+        retries = int(self.config.get("Retries After a Lost Fight", 0))
+        if not 0 <= retries <= MAX_RETRIES:
+            raise RuntimeError(f"Set Retries After a Lost Fight to 0-{MAX_RETRIES}.")
+        if retries and level == MANUAL:
+            raise RuntimeError("Retries After a Lost Fight needs a level under Check In.")
+        claim_free = self.config.get("Claim Free Weekly Rewards") is True
+        check_out = self.config.get("Check Out at the End") is True
+        if claim_free and not check_out:
+            raise RuntimeError("Claim Free Weekly Rewards needs Check Out at the End.")
         options = HotelOptions(
             avoid_elite=bool(self.config.get("Avoid Elite Rooms", True)),
             buy_in_shops=self.config.get("Buy in Shops") is True,
             claim_with_vitality=self.config.get("Claim Incentives with Vitality") is True,
-            check_out=self.config.get("Check Out at the End") is True,
+            check_out=check_out,
+            end_lost_stay=retries > 0,
         )
-        return HotelRunner(session, HotelVision(lambda crop: ocr_rows(self, crop)), options).run()
+        entry = None
+        if level != MANUAL:
+            session.combat_tasks()  # Without Auto Battle the stay must not even start.
+            entry = EntryOptions(level, difficulty)
+        reader = RewardsReader(self)
+
+        def in_world(frame):
+            return reader.world(gray(cv2.resize(frame, (WIDTH, HEIGHT), interpolation=cv2.INTER_AREA)))
+
+        return play_stay(session, HotelVision(lambda crop: ocr_rows(self, crop)), options, in_world,
+                         entry, retries=retries, claim_free=claim_free)
