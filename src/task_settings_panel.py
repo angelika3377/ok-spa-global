@@ -377,6 +377,11 @@ TASK_SETTINGS: dict[str, dict] = {
                 tip_en="Skip story scenes encountered.",
             ),
             _field(
+                "Pick Only Answer", "自动选择唯一选项", "Pick the only answer", kind="bool",
+                tip_zh="对话只有一个选项时按 F 选择；有多个选项时由你选择。",
+                tip_en="Press F when a dialogue offers exactly one answer. With more answers you choose.",
+            ),
+            _field(
                 "Match Threshold", "跳过按钮识别阈值", "Skip button threshold", minimum=0, maximum=1,
                 tip_zh="识别跳过剧情按钮的图像匹配阈值。",
                 tip_en="Image-match threshold for detecting the skip-story button.",

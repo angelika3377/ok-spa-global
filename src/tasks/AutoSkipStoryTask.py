@@ -7,6 +7,8 @@ from ok.feature.Box import Box
 from src.combat_input import combat_input
 from src.diagnostic_log import record_diagnostic
 from src.input_guard import is_child_session_interaction
+from src.input_timing import KEY_HOLD_SECONDS
+from src.story_choice_vision import choice_is_safe, read_choice_menu
 from src.story_vision import (
     DIALOGUE_STATUS_TEXTS,
     STORY_CANVAS_HEIGHT,
@@ -47,6 +49,14 @@ STORY_OCR_MIN_INTERVAL = 0.6
 CURSOR_WAKE_DISTANCE_PX = 2
 CURSOR_WAKE_SETTLE_SECONDS = 0.03
 
+ONLY_CHOICE_CONFIG_KEY = "Pick Only Answer"
+CHOICE_KEY = "f"
+# The answer must be seen twice in the same place within this time.
+CHOICE_CONFIRM_SECONDS = 1.0
+CHOICE_ROW_TOLERANCE = 6
+# An answer that stays on screen after this many presses is left to the player.
+CHOICE_MAX_PRESSES = 3
+
 
 class AutoSkipStoryTask(ForegroundGuard, GameTriggerTask):
     """Trigger task: advance story dialogue, optionally using story Skip controls."""
@@ -67,11 +77,15 @@ class AutoSkipStoryTask(ForegroundGuard, GameTriggerTask):
         self._skip_pending_until = 0.0
         self._skip_pending_polls = 0
         self._story_vision = StoryVision()
+        self._choice_seen = None  # (time, row) of the last only answer
+        self._choice_text = None
+        self._choice_presses = 0
         self.default_config.update({
             "_enabled": True,
             "Match Threshold": 0.8,
             "Click Cooldown (s)": 1.0,
             "Skip Story": False,
+            ONLY_CHOICE_CONFIG_KEY: True,
         })
         self.config_description.update({
             "Match Threshold": "Minimum template-matching confidence (0-1) required to accept the story Skip button.",
@@ -79,6 +93,10 @@ class AutoSkipStoryTask(ForegroundGuard, GameTriggerTask):
             "Skip Story": (
                 "When enabled, click story Skip controls and confirmation buttons instead of only advancing dialogue. "
                 "When disabled, only dialogue advancement is performed."
+            ),
+            ONLY_CHOICE_CONFIG_KEY: (
+                "When a dialogue offers exactly one answer, press F to choose it. "
+                "Two or more answers, and answers that mention spending, are always left to you."
             ),
         })
 
@@ -98,6 +116,10 @@ class AutoSkipStoryTask(ForegroundGuard, GameTriggerTask):
         if key == "Skip Story":
             if not isinstance(value, bool):
                 return "Skip Story must be true or false."
+            return None
+        if key == ONLY_CHOICE_CONFIG_KEY:
+            if not isinstance(value, bool):
+                return "Pick Only Answer must be true or false."
             return None
         return None
 
@@ -350,6 +372,70 @@ class AutoSkipStoryTask(ForegroundGuard, GameTriggerTask):
         self.log_info(message)
         return True
 
+    def _read_choice_text(self, menu):
+        words = self.ocr(frame=menu.text_image, threshold=STORY_OCR_TEXT_THRESHOLD) or []
+        words = sorted(words, key=lambda word: word.x)
+        return " ".join(str(word.name or "") for word in words).strip()
+
+    def _forget_choice(self):
+        self._choice_seen = self._choice_text = None
+        self._choice_presses = 0
+
+    def _pick_only_choice(self):
+        """Press F when the dialogue offers exactly one answer.
+
+        Returns None when no answers are on screen, otherwise whether F was
+        pressed; nothing else may advance the story while answers are shown.
+        """
+        if self.config.get(ONLY_CHOICE_CONFIG_KEY, True) is not True:
+            return None
+        try:
+            frame = self.frame
+        except Exception as error:  # frame source may be unavailable while loading.
+            record_poll(self, "no_frame", error=str(error))
+            return None
+        menu = read_choice_menu(frame) if isinstance(frame, np.ndarray) else None
+        if menu is None:
+            self._forget_choice()
+            return None
+        if not menu.only:
+            self._choice_seen = None
+            record_poll(self, "choice_left_to_player", interval=1.0, rows=menu.rows)
+            return False
+        now = time.monotonic()
+        previous, self._choice_seen = self._choice_seen, (now, menu.y)
+        if (
+            previous is None
+            or now - previous[0] > CHOICE_CONFIRM_SECONDS
+            or abs(menu.y - previous[1]) > CHOICE_ROW_TOLERANCE
+        ):
+            return False
+        # Reading the answer takes a while, so it shares the pace of the story OCR.
+        if now - self._last_ocr_at < STORY_OCR_MIN_INTERVAL:
+            return False
+        self._last_ocr_at = now
+        text = self._read_choice_text(menu)
+        if not choice_is_safe(text):
+            record_poll(self, "choice_not_safe", interval=1.0, text=text)
+            return False
+        if text != self._choice_text:
+            self._choice_text, self._choice_presses = text, 0
+        if self._choice_presses >= CHOICE_MAX_PRESSES:
+            record_poll(self, "choice_not_taken", interval=1.0, text=text)
+            return False
+        if not self._is_foreground():
+            record_poll(self, "focus_lost_after_match", stage="only answer")
+            return False
+        self.send_key(CHOICE_KEY, down_time=KEY_HOLD_SECONDS, after_sleep=0.1)
+        self._last_click_at = time.monotonic()
+        self._choice_seen = None
+        self._choice_presses += 1
+        record_diagnostic(
+            self, "only_answer_chosen", key=CHOICE_KEY, text=text, attempt=self._choice_presses,
+        )
+        self.log_info(f"The dialogue offers one answer ({text}); pressed F to choose it.")
+        return True
+
     def _click_target(self, target, frame_shape):
         # target 使用标准化剧情画布坐标，点击必须按原始帧尺寸换算回截图坐标。
         box = self._box_from_target(target, frame_shape)
@@ -430,6 +516,10 @@ class AutoSkipStoryTask(ForegroundGuard, GameTriggerTask):
                 )
         else:
             pending = False
+
+        answered = self._pick_only_choice()
+        if answered is not None:
+            return answered
 
         story_frame = self._normalized_frame()
         if story_frame is None:

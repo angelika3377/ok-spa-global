@@ -986,8 +986,10 @@ msgstr ""
 msgid ""
 "Minimum template-matching confidence (0-1) required to accept the clue-"
 "collection screen or the bottom-right search prompt, clue markers, and the "
-"End Observation button."
-msgstr "判定为线索收集界面或右下角寻找线索提示、线索标记及结束观察按钮所需的最低模板匹配置信度（0-1）。"
+"End Observation button. Faded clue markers and the English title use their "
+"own lower thresholds."
+msgstr ""
+"判定为线索收集界面或右下角寻找线索提示、线索标记及结束观察按钮所需的最低模板匹配置信度（0-1）。变暗的线索标记和英文标题使用各自更低的阈值。"
 
 msgid ""
 "Master switch for the free daily rewards on 城中漫游, 侦探行令 and 阶段计划. Also "
@@ -1599,3 +1601,14 @@ msgstr "圆盘出现时按住 F，圆盘闪黄时改为连按。"
 
 msgid "Minimum seconds between two finisher presses."
 msgstr "两次自动追击之间的最短间隔（秒）。"
+
+msgid "Pick Only Answer"
+msgstr "自动选择唯一选项"
+
+msgid ""
+"When a dialogue offers exactly one answer, press F to choose it. Two or more"
+" answers, and answers that mention spending, are always left to you."
+msgstr "对话只有一个选项时按 F 选择。有两个或更多选项，或选项提到消费时，始终由你自己选择。"
+
+msgid "Pick Only Answer must be true or false."
+msgstr "「自动选择唯一选项」必须为开或关。"
