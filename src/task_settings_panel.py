@@ -379,7 +379,7 @@ TASK_SETTINGS: dict[str, dict] = {
             _field(
                 "Pick Only Answer", "自动选择唯一选项", "Pick the only answer", kind="bool",
                 tip_zh="对话只有一个选项时按 F 选择；有多个选项时由你选择。",
-                tip_en="Press F when a dialogue offers exactly one answer. With more answers you choose.",
+                tip_en="Press F only when a dialogue offers exactly one answer.",
             ),
             _field(
                 "Match Threshold", "跳过按钮识别阈值", "Skip button threshold", minimum=0, maximum=1,
