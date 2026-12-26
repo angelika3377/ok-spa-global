@@ -220,6 +220,54 @@ TASK_SETTINGS: dict[str, dict] = {
         "note_zh": "识别到闪避提示后自动按键；这是默认开启的常驻任务，不需要时请在任务列表关闭。",
         "note_en": "Presses the dodge key when the prompt appears. This is an always-on trigger enabled by default; switch it off in the task list when you do not need it.",
     },
+    "AutoSkillDialTask": {
+        "summary_zh": "出现馨西亚二世的技能表盘时，在指针经过黄色区域时按下技能键。",
+        "summary_en": "Presses the skill key while the pointer of Cynthia II's timing dial is on the yellow zone.",
+        "fields": (
+            _field(
+                "Skill Key", "技能按键", "Skill key", kind="text",
+                tip_zh="表盘出现时按下的按键。",
+                tip_en="Key pressed on the dial.",
+            ),
+            _field(
+                "Input Delay (s)", "输入延迟（秒）", "Input delay (s)", minimum=0, maximum=0.2, step=0.01,
+                tip_zh="从截取画面到游戏收到按键的时长。",
+                tip_en="Time between the captured picture and the game receiving the key.",
+            ),
+            _field(
+                "Press Cooldown (s)", "按键冷却（秒）", "Press cooldown (s)",
+                minimum=0, maximum=10, step=0.1, decimals=1,
+                tip_zh="两次自动按下技能键之间的最短间隔时长。",
+                tip_en="Minimum interval between automatic skill-key presses.",
+            ),
+        ),
+        "note_zh": "请自行释放技能；任务只负责表盘上的按键时机。",
+        "note_en": "Start the skill yourself; the task only times the presses on the dial.",
+    },
+    "AutoFPromptTask": {
+        "summary_zh": "敌人身上出现红圈 F 时按下 F，并自动完成圆盘中带 F 的 QTE。",
+        "summary_en": "Presses F on the red finisher ring of a broken enemy and answers round QTE discs with an F.",
+        "fields": (
+            _field(
+                "Finisher", "红圈 F 追击", "Finisher ring", kind="bool",
+                tip_zh="敌人被打崩后出现红圈 F 时按一次 F，让位于化解和闪避。",
+                tip_en="Presses F once on the red ring of a broken enemy; resolve and dodge come first.",
+            ),
+            _field(
+                "Quick-Time Disc", "F 圆盘 QTE", "Quick-time disc", kind="bool",
+                tip_zh="先按住 F；圆盘闪黄时改为连按。",
+                tip_en="Holds F first and taps it when the disc flashes yellow.",
+            ),
+            _field(
+                "Press Cooldown (s)", "追击冷却（秒）", "Finisher cooldown (s)",
+                minimum=0, maximum=10, step=0.1, decimals=1,
+                tip_zh="两次自动追击之间的最短间隔时长。",
+                tip_en="Minimum interval between automatic finisher presses.",
+            ),
+        ),
+        "note_zh": "只识别按键为 F 的提示；拾取、对话等普通 F 提示不会触发。",
+        "note_en": "Only prompts that show F are recognised; ordinary F prompts such as pick up or talk are ignored.",
+    },
     "AutoEstateTask": {
         "summary_zh": "从主界面进入城市地产收益，核对并领取收益后返回主界面。",
         "summary_en": "Opens City Trends > Estate from the main screen, checks and claims the income, then returns to the main screen.",

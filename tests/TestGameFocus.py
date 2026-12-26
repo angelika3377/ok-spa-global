@@ -5,7 +5,9 @@ from unittest.mock import Mock, patch
 from src import game_focus
 from src.tasks.AutoBattleTask import AutoBattleTask
 from src.tasks.AutoDodgeTask import AutoDodgeTask
+from src.tasks.AutoFPromptTask import AutoFPromptTask
 from src.tasks.AutoLoginTask import AutoLoginTask
+from src.tasks.AutoSkillDialTask import AutoSkillDialTask
 from src.tasks.AutoSkipStoryTask import AutoSkipStoryTask
 from src.tasks.AutoResolveTask import AutoResolveTask
 from src.tasks.GameTriggerTask import GameTriggerTask
@@ -174,6 +176,8 @@ class TestTriggerSwitchFocus(unittest.TestCase):
             AutoLoginTask,
             AutoSkipStoryTask,
             AutoResolveTask,
+            AutoSkillDialTask,
+            AutoFPromptTask,
         ):
             with self.subTest(task=task_class.__name__):
                 self.assertTrue(issubclass(task_class, GameTriggerTask))

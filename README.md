@@ -27,7 +27,7 @@ This fork of [yiboTvT/ok-spa](https://github.com/yiboTvT/ok-spa) adds English lo
 
 ### Background assistance
 
-- **Combat Assistance**: Auto Battle, Auto Resolve, and Auto Dodge. Enable Simplified Combat and Offensive Assist in the game first. By default, Auto Battle presses middle click once to lock a target in each new fight, then holds left click for combos. The task settings let you change the lock button or turn automatic locking off. ok-spa does not move your character, find paths, or cast active skills.
+- **Combat Assistance**: Auto Battle, Auto Resolve, Auto Dodge, Auto Skill Dial (times `E` on Cynthia II's dial), and Auto F Prompts (finisher ring and quick-time discs). Enable Simplified Combat and Offensive Assist in the game first. By default, Auto Battle presses middle click once to lock a target in each new fight, then holds left click for combos. The task settings let you change the lock button or turn automatic locking off. ok-spa does not move your character, find paths, or cast active skills.
 - **Auto Login**: clicks `CLICK TO START` on the login title screen.
 - **Auto Advance Story**: by default clicks advance prompts, or sends Space to advance dialogue when no clickable prompt is available. Turn on "Skip Story" in the task settings to use Skip buttons and confirmations; it is off by default.
 - **Auto Collect Clues**: clicks each currently visible clue icon on the collection screen and handles the multiple appearances of a clue according to how many are actually shown. While searching is still active but no clue is visible, it briefly holds `S` to move the camera, waits for the view to settle, and scans again; the lower-right search prompt also serves as a screen check. Once all clues are gone, it clicks "End Observation" automatically, supporting both single-button and "Continue Observing / End Observation" layouts. The interval between consecutive clicks is adjustable in the task settings.
@@ -57,6 +57,7 @@ The separate **Auto Training** task on the Tasks page uses the same English gaun
 - The app follows the selected interface language. With Simplified Chinese selected, task names, setting labels and options, validation errors, task results, and run notifications are shown in Chinese. Internal config values, logs, and saved reports remain in English to stay compatible with existing configurations and make troubleshooting easier.
 - Screenshot templates are matched with the original template and threshold first. Only when that direct match fails does recognition retry with grayscale contour matching that tolerates darker, brighter, or slightly scaled renders. Templates, click positions, and task trigger conditions are unchanged.
 
+- If the captured picture stays black for at least 5 seconds, the app switches to the next capture method by itself. The choice is saved and stays after a restart; you can change it back in the connection settings. See [Screen capture problems](docs/en/configuration.md#screen-capture-problems).
 - Saved automatic, click, manual, and MCP screenshots, and images sent by notifications, have the top bar (nickname/currency), UID, and chat areas painted black by default. Template captures, logs, and reports are not masked; check them before sharing.
 
 Task icons, settings search, notification credential masking, and template groups are described under [Settings and Configuration](https://yibotvt.github.io/en/docs/configuration/) on the official website.
@@ -175,8 +176,8 @@ Thanks to the projects and contributors that made this possible:
 - [OnnxOCR](https://github.com/ok-oldking/OnnxOCR): text recognition support.
 - [PyQt-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets): interface controls and themes.
 - [silverpalace-auto](https://github.com/Gloaming02/silverpalace-auto): reference logic, strategies, and assets for Coffee Workshop and Redvine Card Game, MIT licensed.
-- [Xicheng-Z/ok-sp](https://github.com/Xicheng-Z/ok-sp): reference open-world/main-menu activity navigation rules and 51 navigation templates at 1920×1080 for Coffee Workshop and Redvine Card Game.
+- [Xicheng-Z/ok-sp](https://github.com/Xicheng-Z/ok-sp): reference open-world/main-menu activity navigation rules and 51 navigation templates at 1920×1080 for Coffee Workshop and Redvine Card Game; recognition of the finisher ring and the F quick-time disc.
 - [Silver Palace Bureau](https://github.com/MurasakiYou/silver-palace-bureau): Hilbert's Hotel and Peak Service logic, coffee templates and gift data for the English client, MIT licensed.
-- [SilverCityGambler](https://github.com/1606835963aa/SilverCityGambler): bilingual Scarlet Gambit card list used to check the English effect texts, AGPL-3.0.
+- [SilverCityGambler](https://github.com/1606835963aa/SilverCityGambler): bilingual Scarlet Gambit card list and scoring rules used to check the English effect texts and scores, AGPL-3.0.
 
 Third-party sources, original licenses, and rights information for game artwork are under [`third_party/`](third_party/) and [`icons/README.md`](icons/README.md). App icons and game artwork are not covered by this project's AGPL license.

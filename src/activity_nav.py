@@ -15,6 +15,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from src.input_timing import KEY_HOLD_SECONDS
+
 
 class NavigationError(RuntimeError):
     """The navigation cannot continue safely."""
@@ -426,7 +428,7 @@ def navigate(mode, first, session, guard=None, clock=None, observe_fn=None):
             moved += 1
             walk_streak += 1
         elif key in ("interact", "talk", "join") and target == "f":
-            _hold_key(session, guard, clock, "f", 0.06)
+            _hold_key(session, guard, clock, "f", KEY_HOLD_SECONDS)
         else:
             areas = {**AREAS, mode: CARD_ART[mode], **ROUTE_AREAS[mode]}
             if key not in areas:

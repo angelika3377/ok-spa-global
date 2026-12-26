@@ -21,3 +21,16 @@ The navigation implementation was adapted to ok-spa's foreground guard,
 1920×1080 reference frames, existing Coffee Workshop / Redvine Card Game
 drivers, and resume behavior. The upstream rules are not presented as being
 covered by ok-spa's AGPL-3.0-or-later license.
+
+## Finisher ring and F quick-time disc
+
+`src/f_prompt_vision.py` and the hold/tap sequence in
+`src/tasks/AutoFPromptTask.py` were adapted from two later commits:
+
+- `9e6f17df9b99158a7a9d6c162bc014afd78583ed`: `src/daily_flow/modules/qte.py`
+- `e841c7d31f393cabf1d2637061982bb4138bd7da`: `src/daily_flow/modules/finisher.py`
+
+At these commits the repository has an AGPL-3.0 `LICENSE` for its own code.
+`assets/battle/f_keycap_1920x1080.png` is a copy of its template
+`assets/templates/sp_auto_ride_nav_key_1920x1080_927_546.png`. It is a game UI
+patch, and its rights remain with the respective rights holders.

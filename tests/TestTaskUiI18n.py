@@ -15,9 +15,11 @@ from src.tasks.AutoCollectCluesTask import AutoCollectCluesTask
 from src.tasks.AutoDailyTask import AutoDailyTask
 from src.tasks.AutoDodgeTask import AutoDodgeTask
 from src.tasks.AutoEstateTask import AutoEstateTask
+from src.tasks.AutoFPromptTask import AutoFPromptTask
 from src.tasks.AutoLoginTask import AutoLoginTask
 from src.tasks.AutoRedeemCodeTask import AutoRedeemCodeTask
 from src.tasks.AutoResolveTask import AutoResolveTask
+from src.tasks.AutoSkillDialTask import AutoSkillDialTask
 from src.tasks.AutoSkipStoryTask import AutoSkipStoryTask
 from src.tasks.AutoTrainingTask import AutoTrainingTask
 
@@ -31,9 +33,11 @@ TASKS = (
     AutoDailyTask,
     AutoDodgeTask,
     AutoEstateTask,
+    AutoFPromptTask,
     AutoLoginTask,
     AutoRedeemCodeTask,
     AutoResolveTask,
+    AutoSkillDialTask,
     AutoSkipStoryTask,
     AutoTrainingTask,
 )
