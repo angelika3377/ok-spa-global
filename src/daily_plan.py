@@ -24,6 +24,7 @@ DAILY_GROUPS = (
     DailyGroup("rewards", "daily_rewards", "Daily rewards"),
     DailyGroup("extras", "daily_extras", "Daily extras"),
     DailyGroup("training", "auto_training", "Auto Training"),
+    DailyGroup("coffee", "coffeehouse", "Coffeehouse"),
 )
 GROUP_BY_ID = {group.id: group for group in DAILY_GROUPS}
 
@@ -34,7 +35,7 @@ class DailyStep:
 
     id: str
     config_key: str
-    group: str                 # estate | rewards | extras | training
+    group: str                 # estate | rewards | extras | training | coffee
     default_enabled: bool
     title_zh: str
     help_zh: str
@@ -92,11 +93,28 @@ DAILY_STEPS = (
         "Auto Training",
         "Travel to the gauntlet chosen below, fight and claim its rewards with Vitality. Skipped in read-only preview.",
     ),
+    DailyStep(
+        "standard", "Run Coffeehouse Standard Service", "coffee", False,
+        "咖啡工坊 · 日常营业（英文客户端）",
+        "游玩尚无咖啡豆的已开放关卡并领取奖励，会消耗空闲行程，从不补充。使用手动任务“Coffeehouse - Standard Service (EN)”的设置；只读预览开启时跳过。",
+        "Coffeehouse: Standard Service",
+        "Play the open stages without coffee beans and claim their rewards with Free Time. Never refills it. "
+        "Uses the settings of the task Coffeehouse - Standard Service (EN). Skipped in read-only preview.",
+    ),
+    DailyStep(
+        "peak", "Run Coffeehouse Peak Service", "coffee", False,
+        "咖啡工坊 · 峰值营业（英文客户端）",
+        "游玩峰值营业并领取宝箱，会消耗空闲行程，从不补充。使用手动任务“Coffeehouse - Peak Service (EN)”的设置；只读预览开启时跳过。",
+        "Coffeehouse: Peak Service",
+        "Play Peak Service and claim its chests with Free Time. Never refills it. "
+        "Uses the settings of the task Coffeehouse - Peak Service (EN). Skipped in read-only preview.",
+    ),
 )
 STEP_BY_ID = {step.id: step for step in DAILY_STEPS}
 # Keep the opt-in training step ahead of the daily claims, as it was when it
 # ran as an embedded option.  It can still be moved anywhere on the page.
-DEFAULT_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "signin", "mail")
+# Coffee comes before the Roam rewards: spending Free Time is one of their daily tasks.
+DEFAULT_PLAN_ORDER = ("training", "standard", "peak", "estate", "roam", "pass", "plan", "signin", "mail")
 STEP_CONFIG_KEYS = tuple(step.config_key for step in DAILY_STEPS)
 
 
@@ -110,9 +128,11 @@ ORDER_KEY = "Daily Plan Order"
 VERSION_KEY = "Daily Plan Version"
 PLAN_VERSION = 2
 _LEGACY_PLAN_ORDER = ("estate", "roam", "pass", "plan", "signin", "mail")
+# Steps a saved order may lack because it is older than they are.
+_ADDED_STEPS = ("training", "standard", "peak")
 # Compatibility key from the original single-master implementation. It is read
-# once during migration and is deliberately ignored after that: the six
-# daily switches and the training switch are the only runtime authority.
+# once during migration and is deliberately ignored after that: the
+# individual step switches are the only runtime authority.
 LEGACY_MASTER_KEY = "Claim Daily Rewards"
 PROGRESS_CURRENT_KEY = "Daily Plan Current"
 PROGRESS_DONE_KEY = "Daily Plan Done"
@@ -149,15 +169,30 @@ def validate_order(value) -> str | None:
     return None
 
 
+def complete_order(value):
+    """Add steps that are newer than a saved order; every saved step keeps its place."""
+    if not isinstance(value, (list, tuple)) or any(not isinstance(item, str) for item in value):
+        return value
+    missing = [item for item in DEFAULT_PLAN_ORDER if item not in value]
+    if not missing or not set(missing) <= set(_ADDED_STEPS):
+        return value
+    order = list(value)
+    for item in missing:   # right after the step that precedes it in the default order
+        place = DEFAULT_PLAN_ORDER.index(item)
+        order.insert(order.index(DEFAULT_PLAN_ORDER[place - 1]) + 1 if place else 0, item)
+    return order
+
+
 def normalize_order(value) -> list[str]:
     """Use a valid saved order, otherwise fall back to the known default."""
+    value = complete_order(value)
     if validate_order(value) is None:
         return list(value)
     return list(DEFAULT_PLAN_ORDER)
 
 
 def migrate_plan(config) -> bool:
-    """Upgrade legacy switches and insert the new training step into old plans.
+    """Upgrade legacy switches and insert steps that are newer than a saved plan.
 
     Keeping this explicit avoids a surprising upgrade: a user who had turned
     the old master off should not silently start claiming rewards again.
@@ -165,24 +200,23 @@ def migrate_plan(config) -> bool:
     embedded position at the front.  The compatibility flag is re-armed
     afterwards and ignored, so visible switch changes never get overridden.
     """
+    saved_order = config.get(ORDER_KEY)
+    completed = complete_order(saved_order)
+    changed = completed != saved_order
+    if changed:
+        config[ORDER_KEY] = completed
     try:
         version = int(config.get(VERSION_KEY, 0))
     except (TypeError, ValueError):
         version = 0
     if version >= PLAN_VERSION:
-        return False
+        return changed
     if not bool(config.get(LEGACY_MASTER_KEY, True)):
         for step in DAILY_STEPS:
             # The legacy master only governed the original six steps. Training
             # remains independently opt-in even when upgrading an old off plan.
             if step.id in _LEGACY_PLAN_ORDER and step.group != "estate":
                 config[step.config_key] = False
-    saved_order = config.get(ORDER_KEY)
-    if (isinstance(saved_order, (list, tuple))
-            and len(saved_order) == len(_LEGACY_PLAN_ORDER)
-            and all(isinstance(item, str) for item in saved_order)
-            and set(saved_order) == set(_LEGACY_PLAN_ORDER)):
-        config[ORDER_KEY] = ["training", *saved_order]
     config[LEGACY_MASTER_KEY] = True
     config[VERSION_KEY] = PLAN_VERSION
     return True
@@ -210,7 +244,7 @@ def execution_groups(steps: list[DailyStep]) -> list[tuple[str, tuple[str, ...]]
     """Coalesce adjacent reward/extra steps while preserving the exact order."""
     groups: list[tuple[str, tuple[str, ...]]] = []
     for step in steps:
-        if groups and step.group != "estate" and groups[-1][0] == step.group:
+        if groups and step.group not in ("estate", "coffee") and groups[-1][0] == step.group:
             kind, members = groups[-1]
             groups[-1] = (kind, (*members, step.id))
         else:
