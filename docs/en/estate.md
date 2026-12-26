@@ -1,6 +1,6 @@
 # City Estate Income
 
-City Estate Income recognizes and handles one **ordinary income** payout. It does not handle other estate activities or daily features.
+City Estate Income recognizes and handles one **ordinary income** payout and collects finished assistance. It does not handle other estate activities or daily features.
 
 The task starts from the game's main screen, opens **City Trends → Estate → City Estate**, and reads the forecast, current balance, and cooldown of ordinary income. **It only previews by default and does not claim.**
 
@@ -26,7 +26,7 @@ The task starts from the game's main screen, opens **City Trends → Estate → 
 1. It enters the City Estate income screen from the main screen and reads the ordinary income status.
 2. In read-only mode it does not click the claim button. It records the result and returns to the main screen.
 3. In claim mode, it confirms across two consecutive frames that the forecast is claimable and that the claim state, rate, and digit completeness agree. Ordinary ticking of the amount and balance does not count as a screen change. Immediately before clicking, it rechecks a new frame and uses that frame's amount, balance, and button position.
-4. It checks the balance change and cooldown state after claiming, then presses `Esc` to return to the main screen.
+4. It checks the balance change and cooldown state after claiming, then presses `Esc` to return to the main screen. Before leaving, it also collects finished assistance: it opens the report and presses Quick Assist, which sends the same characters out again. This also happens while ordinary income is on cooldown. If the prompt does not disappear, the step ends as unconfirmed.
 
 If the screen is not the expected one, a required number cannot be read, the income is no longer claimable, the claim result cannot be confirmed, the game window becomes invalid, or the picture stops updating, the task stops instead of continuing to click. Brief recognition noise before the click triggers another fresh-frame check; once the reward is already shown cooling down, no claim click is sent. Always rely on what the game actually shows as the final state.
 

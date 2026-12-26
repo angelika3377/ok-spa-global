@@ -11,8 +11,8 @@ from unicodedata import normalize
 import cv2
 from ok import Box
 
-from src.estate import (CITY, EMPTY, ESTATE, HOME, INCOME, MENU, UNKNOWN,
-                        EstateReading, EstateView)
+from src.estate import (ASSIST, CITY, EMPTY, ESTATE, HOME, INCOME, MENU, ONE_KEY,
+                        REPORT, UNKNOWN, EstateReading, EstateView)
 from src.frame_geometry import (
     FrameGeometryError,
     REF_HEIGHT,
@@ -24,6 +24,11 @@ from src.frame_geometry import (
 INCOME_BUTTON = (317, 96, 428, 129)
 CITY_BUTTON = (318, 552, 507, 623)
 ESTATE_BUTTON = (414, 556, 631, 619)
+ASSIST_PROMPT_REGION = (1520, 130, 1790, 215)
+ASSIST_BUTTON = (1838, 170)  # round icon beside the prompt, same place in both languages
+ASSIST_PROMPTS = {"assistancecompleteyoumayclaimrewards", "协助完成可领取奖励"}
+REPORT_TITLE_REGION = (780, 170, 1130, 300)
+ONE_KEY_REGION = (1080, 940, 1330, 1040)
 
 
 def client(frame):
@@ -100,6 +105,16 @@ def english_income_point(panel):
     return button_point(candidates, candidates[0].name, INCOME_BUTTON)
 
 
+def _letters(text):
+    return re.sub("[^a-z\u4e00-\u9fff]", "", text.casefold())
+
+
+def assist_prompt_point(words):
+    """The icon beside the finished-assistance message, only when all of it was read."""
+    rows = sorted(words, key=lambda box: (round((_center(box)[1] - 150) / 25), box.x))
+    return ASSIST_BUTTON if _letters("".join(box.name for box in rows)) in ASSIST_PROMPTS else None
+
+
 def milestone_layout_unknown(words):
     """The milestone panel is mid-rearrange: neither its claim label nor its lower rows exist."""
     return not any(box.name == "可获得奖励" for box in words) and not any(box.y > 286 for box in words)
@@ -145,6 +160,20 @@ class EstateReader:
             return self._read_client(image)
         except (cv2.error, IndexError, ValueError) as error:
             return EstateReading(EstateView(), reason=f"reader_error:{type(error).__name__}")
+
+    def _read_assist_report(self, image):
+        title = _letters("".join(box.name for box in sorted(
+            self._scan(image, *REPORT_TITLE_REGION), key=lambda box: box.x)))
+        if title not in ("assistancereport", "协助报告"):
+            return None
+        labels = [box for box in self._scan(image, *ONE_KEY_REGION, zoom=1.4)
+                  if _letters(box.name) in ("quickassist", ONE_KEY)]
+        point = button_point(labels, labels[0].name, ONE_KEY_REGION) if len(labels) == 1 else None
+        return EstateReading(EstateView(REPORT), {ONE_KEY: point})
+
+    def _assist_button(self, image):
+        point = assist_prompt_point(self._scan(image, *ASSIST_PROMPT_REGION))
+        return {ASSIST: point} if point else {}
 
     def _read_client(self, image):
         panel = self._scan(image, 16, 32, 490, 251)
@@ -203,7 +232,8 @@ class EstateReader:
             if len(controls & {"grab", "inspect", "summon", "mount", "jump", "dash",
                                "walk", "function", "wheel"}) >= 3:
                 return EstateReading(EstateView(HOME))
-            return EstateReading(EstateView(), reason="page_unrecognized")
+            return (self._read_assist_report(image)
+                    or EstateReading(EstateView(), reason="page_unrecognized"))
 
         if "城中动向" in title:
             return EstateReading(EstateView(), reason="page_transition")
@@ -213,7 +243,8 @@ class EstateReader:
 
         # Dark frames still OCR their underlying labels; income-flight animation
         # covers the normally dark progress bars.
-        if bright(107, 42, 227, 88) < 60 or bright(145, 139, 221, 167) < 20:
+        # The thin English title has about 60 bright pixels, the Chinese one far more.
+        if bright(107, 42, 227, 88) < (40 if english else 60) or bright(145, 139, 221, 167) < 20:
             return EstateReading(EstateView(), reason="panel_loading")
         bright_bars = bright(267, 165, 424, 190) > 210 or bright(48, 165, 210, 187) > 340
 
@@ -260,7 +291,8 @@ class EstateReader:
 
         if unreadable:
             # Confirm navigation only. No button or values that could verify a receipt.
-            return EstateReading(EstateView(ESTATE), reason="claim_labels_unreadable")
+            return EstateReading(EstateView(ESTATE), self._assist_button(image),
+                                 reason="claim_labels_unreadable")
 
         wallet = self._scan(image, 1420, 25, 1740, 110, 2.5)
         balance = tuple(numbers(wallet, x, 39, right, 82)
@@ -291,7 +323,7 @@ class EstateReader:
                             button_point(panel, INCOME, INCOME_BUTTON))
         view = EstateView(ESTATE, tuple(amounts), tuple(rates), balance,
                           ready, cooldown, conflict)
-        return EstateReading(view, {INCOME: income_point})
+        return EstateReading(view, {INCOME: income_point, **self._assist_button(image)})
 
     def _read_zero(self, image, x, right):
         """Single-zero fallback: one high-confidence '0' row, never an inferred zero."""
