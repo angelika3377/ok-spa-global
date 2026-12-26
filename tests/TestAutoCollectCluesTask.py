@@ -11,11 +11,14 @@ from ok.feature.FeatureSet import FeatureSet
 from src.combat_input import COMBAT_ACTIVE_SECONDS, combat_input
 from src.tasks.AutoCollectCluesTask import (
     CLUE_CORE_TEMPLATE,
+    CLUE_CORE_THRESHOLD,
     CLUE_INTERFACE_SEARCH_TO_X,
     CLUE_INTERFACE_SEARCH_TO_Y,
     CLUE_INTERFACE_SEARCH_X,
     CLUE_INTERFACE_SEARCH_Y,
     CLUE_INTERFACE_TEMPLATE,
+    CLUE_INTERFACE_ENGLISH_TEMPLATE,
+    CLUE_INTERFACE_ENGLISH_THRESHOLD,
     CLUE_SEARCH_TEMPLATES,
     CLUE_TEMPLATES,
     END_OBSERVATION_REARM_SECONDS,
@@ -30,6 +33,7 @@ from src.tasks.AutoCollectCluesTask import (
     SAME_CLUE_REARM_SECONDS,
     SEARCH_MOVE_HOLD_SECONDS,
     SEARCH_MOVE_KEY,
+    SEARCH_MOVE_LIMIT,
     SEARCH_MOVE_SETTLE_SECONDS,
     SEARCH_PROMPT_SEARCH_X,
     SEARCH_PROMPT_SEARCH_Y,
@@ -96,6 +100,74 @@ class TestAutoCollectCluesTask(unittest.TestCase):
         self.assertLess(y * 1080, top - 100)
         self.assertGreater(to_x * 1920, left + width + 200)
         self.assertGreater(to_y * 1080, top + height + 100)
+
+    def test_faded_bullseyes_below_the_default_threshold_are_found(self):
+        task = self.make_task()
+        faded = [
+            Box(739, 177, 60, 32, 0.719, CLUE_CORE_TEMPLATE),
+            Box(916, 590, 60, 32, 0.788, CLUE_CORE_TEMPLATE),
+        ]
+        task.find_feature = Mock(side_effect=lambda name, **kwargs: [
+            box for box in faded if name == CLUE_CORE_TEMPLATE and box.confidence >= kwargs["threshold"]
+        ])
+        boxes = task._find_all_clues(task.executor.frame, 0.8)
+        self.assertEqual([(box.x, box.y) for box in boxes], [(916, 590), (739, 177)])
+        for item in task.find_feature.call_args_list:
+            expected = CLUE_CORE_THRESHOLD if item.args[0] == CLUE_CORE_TEMPLATE else 0.8
+            self.assertEqual(item.kwargs["threshold"], expected)
+
+    def test_core_threshold_follows_a_lower_setting(self):
+        task = self.make_task()
+        task.find_feature = Mock(return_value=[])
+        task._find_all_clues(task.executor.frame, 0.5)
+        self.assertEqual({item.kwargs["threshold"] for item in task.find_feature.call_args_list}, {0.5})
+
+    def test_english_title_opens_the_clue_search(self):
+        task = self.make_task()
+        clue = Box(500, 300, 60, 32, 0.9, CLUE_CORE_TEMPLATE)
+        task.find_feature = Mock(side_effect=lambda name, **kwargs: [clue] if name == CLUE_CORE_TEMPLATE else [])
+        task.find_one = Mock(side_effect=lambda name, **kwargs: (
+            Mock(confidence=0.76) if name == CLUE_INTERFACE_ENGLISH_TEMPLATE else None))
+        with patch("src.tasks.AutoCollectCluesTask.time.monotonic", return_value=100.0):
+            self.assertTrue(task.run())
+        task.click_box.assert_called_once_with(clue, after_sleep=0.1)
+        used = self.find_one_calls(task, CLUE_INTERFACE_ENGLISH_TEMPLATE)[0]
+        self.assertEqual(used.kwargs["threshold"], CLUE_INTERFACE_ENGLISH_THRESHOLD)
+
+    def test_english_title_template_is_exported(self):
+        _root, feature_set = self.make_feature_set()
+        name = CLUE_INTERFACE_ENGLISH_TEMPLATE
+        feature_set.ensure_feature(name)
+        icon = feature_set.feature_dict[name].mat
+        frame = np.full((1080, 1920, 3), 40, np.uint8)
+        frame[158:158 + icon.shape[0], 1456:1456 + icon.shape[1]] = icon
+        found = feature_set.find_feature(
+            frame, name, threshold=CLUE_INTERFACE_ENGLISH_THRESHOLD,
+            x=0.68, y=0.07, to_x=0.94, to_y=0.25, limit=1)
+        self.assertEqual([(box.x, box.y) for box in found], [(1456, 158)])
+
+    def test_camera_rests_while_the_clicked_clue_is_described(self):
+        task = self.make_task()
+        task.find_feature = Mock(return_value=[])
+        task._last_clue_click_at = 100.0
+        with patch("src.tasks.AutoCollectCluesTask.time.monotonic", return_value=102.0):
+            self.assertFalse(task.run())
+        task.send_key.assert_not_called()
+        with patch("src.tasks.AutoCollectCluesTask.time.monotonic", return_value=106.0):
+            self.assertTrue(task.run())
+        task.send_key.assert_called_once()
+
+    def test_camera_search_gives_up_until_the_screen_changes(self):
+        task = self.make_task()
+        task.find_feature = Mock(return_value=[])
+        for _ in range(SEARCH_MOVE_LIMIT + 5):
+            task.run()
+        self.assertEqual(task.send_key.call_count, SEARCH_MOVE_LIMIT)
+        title, task._test_interface_box = task._test_interface_box, None
+        task.run()
+        task._test_interface_box = title
+        self.assertTrue(task.run())
+        self.assertEqual(task.send_key.call_count, SEARCH_MOVE_LIMIT + 1)
 
     def make_task(self):
         task = AutoCollectCluesTask(Mock(), None)
@@ -177,7 +249,7 @@ class TestAutoCollectCluesTask(unittest.TestCase):
         return [
             call(
                 name,
-                threshold=threshold,
+                threshold=min(threshold, CLUE_CORE_THRESHOLD) if name == CLUE_CORE_TEMPLATE else threshold,
                 frame=frame,
                 x=0,
                 y=0,
@@ -190,6 +262,10 @@ class TestAutoCollectCluesTask(unittest.TestCase):
 
     def find_one_calls(self, task, name):
         return [item for item in task.find_one.call_args_list if item.args[0] == name]
+
+    def english_interface_call(self, frame):
+        expected = self.interface_call(frame, CLUE_INTERFACE_ENGLISH_THRESHOLD)
+        return call(CLUE_INTERFACE_ENGLISH_TEMPLATE, **expected.kwargs)
 
     def interface_call(self, frame, threshold=0.8, *, use_roi=True):
         return call(
@@ -290,6 +366,7 @@ class TestAutoCollectCluesTask(unittest.TestCase):
             task.find_one.call_args_list,
             [
                 self.interface_call(frame),
+                self.english_interface_call(frame),
                 self.search_prompt_call(frame),
                 *self.end_observation_calls(frame),
             ],
@@ -344,6 +421,7 @@ class TestAutoCollectCluesTask(unittest.TestCase):
             task.find_one.call_args_list,
             [
                 self.interface_call(frame),
+                self.english_interface_call(frame),
                 self.search_prompt_call(frame),
                 *self.end_observation_calls(frame),
             ],
