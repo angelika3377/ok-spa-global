@@ -49,7 +49,7 @@ from src.gacha_visuals import (
 )
 from src.gacha_store import GachaStore, GachaStoreError
 from src.gacha_text import localize
-
+from src.silver_gacha_api import SilverGachaError, sync_all
 from src.ui_text import tr as _tr
 
 UNKNOWN = "—"
@@ -309,14 +309,6 @@ def filter_five_star_events(
         event for event in (events or [])
         if event_matches(event, query=query, pool_id=pool_id, result=result)
     ]
-
-
-class SilverGachaError(RuntimeError):
-    """No login access is used by this local importer."""
-
-
-def sync_all(**kwargs):
-    raise SilverGachaError("Use Display settings > Import JSON to load pull history.")
 
 
 class _SyncWorker(QThread):
@@ -1115,8 +1107,11 @@ class GachaPage(CustomTab):
         self.refresh_button = QToolButton(controls)
         self.refresh_button.setObjectName("gachaRefresh")
         self.refresh_button.setText(_tr("刷新数据", "Refresh"))
-        self.refresh_button.setToolTip(_tr("同步官方记录并重新读取本机记录", "Reload local records. Use Display settings to import JSON."))
-        self.refresh_button.clicked.connect(self.refresh)
+        self.refresh_button.setToolTip(_tr("同步官方记录并重新读取本机记录", "Sync official records and reload local data"))
+        # Upstream's refresh control fetches fresh official records; keeping
+        # the local reload in refresh() is only the rendering path used after
+        # sync/import/removal and by tests.
+        self.refresh_button.clicked.connect(self.start_sync)
         bar.addWidget(self.refresh_button)
         self.settings_button = QToolButton(controls)
         self.settings_button.setObjectName("gachaSettings")
@@ -1160,7 +1155,7 @@ class GachaPage(CustomTab):
         self.status = Label(
             _tr(
                 "尚未读取本机记录。可同步官方记录，或导入 NekoGame / UIGF 风格的 JSON。",
-                "No local records loaded yet. Import NekoGame / UIGF-style JSON.",
+                "No local records loaded yet. Sync official records or import NekoGame / UIGF-style JSON.",
             ),
             "secondary", self.content, word_wrap=True,
         )
@@ -1176,7 +1171,7 @@ class GachaPage(CustomTab):
                 "也可以先备份原文件，再删除该账号的本机记录并重新同步。",
                 "The local file is untouched. Check the status above for the cause, file "
                 "permissions, or try again later. You can also back up the original file, "
-                "delete this account's local records, and import again.",
+                "delete this account's local records, and sync again.",
             ),
             self.content,
         )
@@ -2214,12 +2209,12 @@ class GachaPage(CustomTab):
         if not uid:
             self.status.setText(_tr(
                 "暂无本机记录。点击「同步官方记录」或「导入 JSON」开始。",
-                "No local records yet. Use Import JSON.",
+                "No local records yet. Use Sync official records or Import JSON.",
             ))
         elif not records:
             self.status.setText(_tr(
                 "这个账号还没有本机记录。同步官方记录或导入 JSON 后会在此分析。",
-                "No local records for this account yet. Import JSON to analyse them here.",
+                "No local records for this account yet. Sync or import JSON to analyse them here.",
             ))
         else:
             self.status.setText(_tr("已读取 {n} 条本机记录。", "{n} local record(s) loaded.").format(n=len(records)))
@@ -2314,7 +2309,7 @@ class GachaPage(CustomTab):
         self._sync_worker = worker
         self._sync_cancelled = False
         self._set_sync_controls(True)
-        self.status.setText(_tr("正在读取本机登录态…", "Loading records…"))
+        self.status.setText(_tr("正在读取本机登录态…", "Reading local login session…"))
         worker.start()
         return worker
 
@@ -2423,7 +2418,7 @@ class GachaPage(CustomTab):
     def export_records(self):
         uid = self.current_uid()
         if not uid:
-            self.status.setText(_tr("请先同步或导入一个账号。", "Import an account first."))
+            self.status.setText(_tr("请先同步或导入一个账号。", "Sync or import an account first."))
             return None
         documents = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)
         export_dir = Path(documents) if documents else Path.home()

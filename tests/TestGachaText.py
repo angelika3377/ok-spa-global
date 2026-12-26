@@ -13,7 +13,7 @@ from src import gacha_analysis as ga
 from src import gacha_insights as gi
 from src import gacha_odds as go
 from src import gacha_text as gt
-
+from src import silver_gacha_api as api
 
 ROOT = Path(__file__).resolve().parents[1]
 CJK = re.compile("[\u3400-\u9fff]")
@@ -39,7 +39,7 @@ class GachaEnglishTextTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_every_error_and_progress_message_has_english_copy(self):
-        for name in ("gacha_analysis", "gacha_store"):
+        for name in ("silver_gacha_api", "gacha_analysis", "gacha_store"):
             texts = [text for text in _error_texts(ROOT / "src" / f"{name}.py") if CJK.search(text)]
             self.assertTrue(texts, name)
             for text in texts:
@@ -74,6 +74,36 @@ class GachaSinceAnyTest(unittest.TestCase):
         card = gi.build_silver_cards(ga.normalise_records("1", rows))[0]
         self.assertEqual(card.full_view.current_pity, 4)
         self.assertEqual(card.full_view.since_any, 4)
+
+
+class GachaTokenDestinationTest(unittest.TestCase):
+    """The login only ever goes to the official hosts."""
+
+    def _redirect(self, target):
+        request = urllib.request.Request("https://pd-release-eu-gacha.silverpalacegame.com/a",
+                                         headers={"Authorization": "Bearer secret"})
+        return api._SameHostRedirect().redirect_request(request, None, 302, "Found", {}, target)
+
+    def test_redirects_stay_on_the_same_https_host(self):
+        followed = self._redirect("https://pd-release-eu-gacha.silverpalacegame.com/b")
+        self.assertEqual(followed.full_url, "https://pd-release-eu-gacha.silverpalacegame.com/b")
+        for target in ("https://example.com/b", "http://pd-release-eu-gacha.silverpalacegame.com/b",
+                       "https://pd-release-eu-gacha.silverpalacegame.com.example.com/b"):
+            with self.subTest(target=target), self.assertRaises(api.SilverGachaError) as caught:
+                self._redirect(target)
+            self.assertEqual(caught.exception.code, "redirect")
+
+    def test_requests_use_the_guarded_opener(self):
+        with mock.patch.object(api.urllib.request, "build_opener") as build:
+            build.return_value.open.side_effect = OSError
+            self.assertEqual(api._http_request("https://example.invalid"), (0, {}, b""))
+        self.assertIsInstance(build.call_args.args[0], api._SameHostRedirect)
+
+    def test_global_client_asks_for_english_item_names(self):
+        for edition, lang in (("global", "c_en"), ("cn", "c_zh")):
+            session = api.LoginSession("1", "2", "3", "email", "1", "", "udid", Path("."), Path("."), "a", "b",
+                                       client_edition=edition)
+            self.assertIn(f"&lang={lang}&", api.build_redirect_url(session, "ticket", "2001", 1))
 
 
 class GachaEnglishPageTest(unittest.TestCase):

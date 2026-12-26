@@ -26,8 +26,7 @@ COMMON = textwrap.dedent(
     cfg.language = Language.CHINESE_SIMPLIFIED
     import src.gacha_page as page_module
     from src.gacha_store import GachaStore
-    from src.gacha_page import SilverGachaError
-    from types import SimpleNamespace as SyncResult
+    from src.silver_gacha_api import SilverGachaError, SyncResult
 
     def pump():
         for _ in range(50):
