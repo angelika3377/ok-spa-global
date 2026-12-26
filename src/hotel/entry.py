@@ -17,6 +17,7 @@ from src.hotel.session import HotelExit
 from src.hotel.vision import PROGRESS_RE, is_inworld_hud
 
 MANUAL = "Check In Myself"
+LOBBY_ONLY = ""        # As the level: only go to the hotel lobby.
 LEVELS = ("Tiers of Glory", "Tiers of Hardship", "Tiers of Modernity")
 TIERS = ("I", "II", "III", "IV", "V")
 DIFFICULTIES = ("Current", "Lowest", "Highest Unlocked", *TIERS)
@@ -93,9 +94,19 @@ def _button_lit(frame):
     return True
 
 
+UNFINISHED = Step("stop", "There is an unfinished stay. Choose Extend Stay or Finish & Check Out yourself, "
+                          "then start again.")
+
+
+def _unfinished(words):
+    return any(cue in _letters(b.text) for b in words for cue in ("extendstay", "finishcheckout"))
+
+
 def _registration(frame, read, level, title, options):
     if level != options.level:
         return Step("click", "Back to the lobby", BACK_POINT)
+    if _unfinished(read(BUTTONS)):
+        return UNFINISHED
     if options.difficulty != "Current":
         available, selected = _available(frame), _selected(frame, title)
         if not available or selected is None:
@@ -117,10 +128,10 @@ def _registration(frame, read, level, title, options):
 
 
 def _lobby(read, options):
-    words = read((0, 0, 1, 1))
-    if any(cue in _letters(b.text) for b in words for cue in ("extendstay", "finishcheckout")):
-        return Step("stop", "There is an unfinished stay. Choose Extend Stay or Finish & Check Out yourself, "
-                            "then start again.")
+    if options.level == LOBBY_ONLY:
+        return Step("inside", "Hotel lobby")
+    if _unfinished(read((0, 0, 1, 1))):
+        return UNFINISHED
     wanted = _letters(options.level)
     for b in read(LEVEL_LIST):
         if _letters(b.text) == wanted:
@@ -173,10 +184,14 @@ def _same(step, other):
 
 
 class HotelEntry:
-    """Walk through the menus until the stay has started; the room runner takes over."""
+    """Walk through the menus until the stay has started; the room runner takes over.
 
-    def __init__(self, session, vision, options, in_world):
+    ``hand_over``: an unknown start may be a room, so leave it to the room runner.
+    """
+
+    def __init__(self, session, vision, options, in_world, hand_over=True):
         self.session, self.vision, self.options, self.in_world = session, vision, options, in_world
+        self.hand_over = hand_over
         self._frame = None
         self._sent = {}
 
@@ -224,7 +239,7 @@ class HotelEntry:
                     else:
                         self.session.sleep(.3)
                     continue
-                elif not self._sent and now - since >= HAND_OVER:
+                elif self.hand_over and not self._sent and now - since >= HAND_OVER:
                     return
             else:
                 gone = 0

@@ -14,8 +14,12 @@ Turn on **Auto Battle** (and Auto Dodge / Auto Resolve). Either check in yoursel
 | Buy in Shops | off | Spend this stay's Hospitality Vouchers. When off, a shop is only closed with `Esc`; nothing is clicked in it. |
 | Claim Incentives with Vitality | off | Claim the Check-In Incentives in the last room: 2x, or 1x when Vitality is too low. Vitality is never refilled. |
 | Check Out at the End | off | Finish the stay. When off, the task stops in the last room. |
+| Retries After a Lost Fight | 0 | 0 to 3. After a lost fight, end that stay (**End and Tally** or **Finish & Check Out**, then **Exit**) and check in again. Needs a level under **Check In**. With 0 the task stops on the page of the lost fight and clicks nothing that ends the stay. |
+| Claim Free Weekly Rewards | off | After checking out, go to the hotel lobby and claim what is ready in **Weekly Earnings** and **Points Exchange**. Both are free. Needs **Check Out at the End**. |
 
-Checking in uses the team saved in the hotel. The task never changes the team and never ends an unfinished stay: with no team, a locked difficulty or an unfinished stay it stops and says so. The way into the hotel is adapted from the Chinese-client hotel task of [ok-spa](https://github.com/yiboTvT/ok-spa) and has not been tested in the live English game yet.
+Checking in uses the team saved in the hotel. The task never changes the team and never ends an unfinished stay that you left yourself: with no team, a locked difficulty or an unfinished stay it stops and says so. The way into the hotel is adapted from the Chinese-client hotel task of [ok-spa](https://github.com/yiboTvT/ok-spa) and has not been tested in the live English game yet.
+
+The retry follows ok-spa and the weekly rewards follow [ok-sp](https://github.com/Xicheng-Z/ok-sp). Neither has been tested in the live English game. The English pages after a lost fight and of Points Exchange have not been seen yet, so the task may stop there; it then saves a screenshot. A claim is clicked once and counts only after the game shows **Obtained** and the reward is ticked.
 
 If a screen makes no progress, the task stops, shows the reason and saves a screenshot.
 

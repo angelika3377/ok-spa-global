@@ -1,10 +1,9 @@
 """Hilbert's Hotel: the way from the world to the first room, without a game or an OCR engine."""
 import unittest
-from unittest.mock import Mock
 
 import numpy as np
 
-from src.hotel.entry import EntryOptions, HotelEntry, read_entry
+from src.hotel.entry import LOBBY_ONLY, EntryOptions, HotelEntry, read_entry
 from src.hotel.session import HotelExit
 from tests.TestHotel import FakeSession, ScreenVision
 
@@ -66,6 +65,13 @@ class ReadEntryTest(unittest.TestCase):
             self.assertEqual(step.kind, "stop")
             self.assertIn("unfinished stay", step.label)
 
+        step = see(*registration(GLORY, ("Extend Stay", .91, .915), button="Finish & Check Out"))
+        self.assertEqual(step.kind, "stop")
+
+    def test_lobby_can_be_the_goal(self):
+        self.assertEqual(see(*LOBBY, level=LOBBY_ONLY).kind, "inside")
+        self.assertEqual(see(*registration(), level=LOBBY_ONLY).label, "Back to the lobby")
+
     def test_difficulty_is_selected_before_checking_in(self):
         self.assertEqual(see(*registration()).label, "Check In")
         for wanted, index in (("Highest Unlocked", 2), ("II", 1)):
@@ -113,7 +119,7 @@ class ReadEntryTest(unittest.TestCase):
 
 
 class HotelEntryTest(unittest.TestCase):
-    def enter(self, script, in_world=lambda frame: False):
+    def enter(self, script, in_world=lambda frame: False, **kw):
         """Show each (page, count); the last one stays. Return (session, None or HotelExit)."""
         session = FakeSession()
         pages = [page for page, count in script for _ in range(count)]
@@ -126,7 +132,7 @@ class HotelEntryTest(unittest.TestCase):
 
         session.screen = screen
         try:
-            HotelEntry(session, vision, EntryOptions(GLORY, "Lowest"), in_world).run()
+            HotelEntry(session, vision, EntryOptions(GLORY, "Lowest"), in_world, **kw).run()
         except HotelExit as exc:
             return session, exc
         return session, None
@@ -152,6 +158,11 @@ class HotelEntryTest(unittest.TestCase):
         self.assertIsNone(stopped)
         self.assertEqual(session.inputs, [])
         self.assertLess(session.time, 15)
+
+    def test_after_a_stay_a_long_loading_screen_is_waited_for(self):
+        session, stopped = self.enter([(NOTHING, 60), (LOBBY, 2), (NOTHING, 1)], hand_over=False)
+        self.assertIsInstance(stopped, HotelExit)
+        self.assertEqual(session.inputs, [("click", .64, .908)])
 
     def test_running_fight_is_handed_over_at_once(self):
         session, stopped = self.enter([((DARK, (("Defeat all enemies: 0/6", .10, .285),)), 1)])
