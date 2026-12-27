@@ -79,11 +79,11 @@ _CARDS = {
     "混沌召唤": (set(), (r"\badd 1 chaos\b", r"\bdeck\b"), r"selected"),
     "幸运之冠": (set(), (r"\b25% chance\b", r"\blevel"), r"insignia"),
 }
-# Seals change or destroy cards and are never bought.
+# Seals are no Informants: ``seals`` decides which of them are bought.
 _NEVER = re.compile(r"\binsignia\b|\bselected\b|of your choice|\bdestroy\b|\btransform up to\b")
 # The game writes "2x Integrity", the card list "x2 Integrity".
 _AMOUNT = re.compile(r"(?:([+x])\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*x)\s*(chips|integrity)")
-_EDITION = re.compile(r"\b(fear|cunning|delight|joy|fated|ecstatic)\s*[:：]")
+_EDITION = re.compile(r"\b(fear|cunning|delight|joy|fated?|ecstatic)\s*[:：]")
 
 
 def is_shop(lines):
@@ -103,6 +103,10 @@ def offer(lines, x, y):
 
 def _amounts(text):
     return {f"{sign or 'x'}{value or factor} {unit}" for sign, value, factor, unit in _AMOUNT.findall(text)}
+
+
+def is_fated(text):
+    return re.search(r"\bfated?\s*[:：]", text, re.I) is not None
 
 
 def is_seal(text):

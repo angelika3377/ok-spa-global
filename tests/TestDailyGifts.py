@@ -88,7 +88,7 @@ class Replay:
 
 class TestDailyGifts(TestCase):
     def test_upgrade_and_defaults(self):
-        order = list(reversed(DEFAULT_PLAN_ORDER[:-1]))
+        order = [step for step in reversed(DEFAULT_PLAN_ORDER) if step != "gifts"]
         saved = {VERSION_KEY: 2, ORDER_KEY: order}
         migrate_plan(saved)
         self.assertEqual(saved[ORDER_KEY], [*order, "gifts"])

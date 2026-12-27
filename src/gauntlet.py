@@ -106,6 +106,31 @@ def dialog(reader, img):
     return (balance, selected[0]) if len(selected)==1 else None
 
 
+def weekly_dialog(reader, img):
+    """(balance, claim point) of the Weekly Boss dialog with its single 60 Vitality claim."""
+    if not text(reader, img, (305,164,730,277)).startswith("claimrewards"):
+        return None
+    buttons = {s.casefold(): (x, y) for s, x, y in reader.words(img, 407,475,887,540,.83,3)}
+    x, y = buttons.get("claimrewards", (0, 0))
+    if "forfeitrewards" not in buttons or abs(x-752) >= 25 or abs(y-505) >= 16:
+        return None
+    if not re.search(r"spend\D{0,3}60toobtain", text(reader, img, (389,290,757,342))):
+        return None
+    if text(reader, img, (389,380,757,436)):  # A second choice is another dialog.
+        return None
+    balance = wallet(reader, img, (1145,15,1230,65))
+    return None if balance is None else (balance, (x, y))
+
+
+def weekly_receipt(reader, img):
+    """The Confirm button below the obtained Weekly Boss rewards."""
+    heading = {s.casefold() for s, _, _ in reader.words(img,510,130,770,220,.78,3)}
+    if not {"gauntletcomplete","obtained"} <= heading:
+        return None
+    found = [(x, y) for s, x, y in reader.words(img,540,625,740,680,.78,3) if s.casefold()=="confirm"]
+    return found[0] if len(found) == 1 else None
+
+
 def receipt(reader, img):
     heading = reader.words(img,510,130,770,220,.78,3)
     if not {"gauntletcomplete","obtained"} <= {s.casefold() for s,_,_ in heading}:

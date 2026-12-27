@@ -368,6 +368,8 @@ class DailyRewardsRunner:
         self.minimum_wait = 0
         #: The character is inside a gauntlet: Esc and city navigation make no sense there.
         self.in_gauntlet = False
+        #: Fighting the Weekly Boss, whose reward pages look different.
+        self.weekly = False
         self._training_entered = False
         # A multi-pass daily plan can call the same runner more than once.  In
         # that case a section outside this call is not "disabled"; the caller
@@ -851,6 +853,10 @@ class DailyRewardsRunner:
         raise RewardsError("Timed out waiting for combat or F Claim Rewards.")
 
     def _opened_by_player(self, img):
+        if self.weekly:
+            if gauntlet.weekly_dialog(self.reader, img) is not None:
+                return "dialog"
+            return "receipt" if gauntlet.weekly_receipt(self.reader, img) is not None else None
         if gauntlet.dialog(self.reader, img) is not None:
             return "dialog"
         return "receipt" if gauntlet.receipt(self.reader, img) is not None else None

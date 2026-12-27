@@ -3,7 +3,8 @@ from src.tasks.BureauTasks import BureauTask
 from src.task_icons import task_icon
 from src.daily_rewards import DailyRewardsRunner, TaskRewardsSession, RewardsError
 from src.daily_rewards_reader import VITALITY_TARGETS
-from src.global_activities import missing_target, weekly_card, button
+from src.global_activities import missing_target, weekly_card, weekly_chances, button
+from src import gauntlet
 
 
 class AgendaTask(BureauTask):
@@ -51,8 +52,14 @@ class WeeklyBossTask(AgendaTask):
         self.name = "Weekly Boss - Case Review (EN)"
         self.icon = task_icon("battle")
         self.description = ("Open Detective's Gauntlets. Verify the course, travel and approach. "
-                            "Choose your party manually. Claim the weekly reward manually.")
-        self.default_config.update({"Boss": "The Eternal and the Ephemeral", "Auto Battle": False})
+                            "Starting with your current party and claiming the reward are off by default.")
+        self.default_config.update({"Boss": "The Eternal and the Ephemeral", "Auto Battle": False,
+                                    "Start with Current Party": False,
+                                    "Claim Weekly Reward for 60 Vitality": False})
+        self.config_description.update({
+            "Start with Current Party": "Press Start Battle on the Partners page.",
+            "Claim Weekly Reward for 60 Vitality": "Claims once per run. Never refills.",
+        })
 
     def play(self, session):
         r = DailyRewardsRunner(session)
@@ -87,8 +94,49 @@ class WeeklyBossTask(AgendaTask):
                           "Check boss entry and cost manually.")
         if not self.config.get("Auto Battle", False):
             return "Boss ready. Start manually."
+        claim = bool(self.config.get("Claim Weekly Reward for 60 Vitality", False))
+        if claim:
+            chances = self.read(r, lambda rows: (n,) if (n := weekly_chances(rows)) is not None else None,
+                                "Weekly Reward Chances Left could not be read.")[0]
+            if not chances:
+                return "No weekly rewards left. Nothing started."
+            balance = r._stable(lambda img: gauntlet.wallet(r.reader, img, (1060, 15, 1180, 64)),
+                                "Vitality could not be read.")
+            if balance < 60:
+                return f"Not enough Vitality ({balance}). Nothing started, no refill."
         tasks = session.combat_tasks()
         r._click(*entry)
-        r._note("Choose your party and start the fight within three minutes.")
-        r._fight(tasks)
-        return "Check weekly rewards manually. No automatic claim."
+        if self.config.get("Start with Current Party", False):
+            r._click(*self.read(r, lambda rows: button(rows, "Partners", 40, 20, 220, 70)
+                                and button(rows, "Start Battle", 1000, 620, 1260, 680),
+                                "The Partners page was not confirmed.", 60))
+        else:
+            r._note("Choose your party and start the fight within three minutes.")
+        r.in_gauntlet = r.weekly = True
+        opened = r._fight(tasks)
+        if not claim:
+            return "Check weekly rewards manually. No automatic claim."
+        return self.claim(r, name, opened)
+
+    def claim(self, r, name, opened):
+        """Spend 60 Vitality once, on the dialog that shows this price."""
+        if opened != "receipt":
+            if opened is None:
+                r._press("f")
+            balance, point = r._stable(lambda img: gauntlet.weekly_dialog(r.reader, img),
+                                       "The 60 Vitality claim was not confirmed. Nothing spent.", timeout=20)
+            if balance < 60:
+                raise RewardsError("Not enough Vitality. Nothing spent, no refill.")
+            r._claim("weekly", f"{name} (60 Vitality)", *point)
+        confirm = r._stable(lambda img: gauntlet.weekly_receipt(r.reader, img),
+                            "The weekly reward receipt was not confirmed. Not claiming again.", timeout=60)
+        r._verified("gauntlet_complete")
+        r._click(*confirm)
+        try:
+            r._stable(lambda img: True if r._is_world(img) else None, "", timeout=60)
+        except RewardsError as exc:
+            if exc.code in ("stopped", "foreground"):
+                raise
+            r._save_frame("weekly-after-confirm")
+            return "Weekly reward claimed. Leave the gauntlet yourself."
+        return "Weekly reward claimed."

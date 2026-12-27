@@ -113,11 +113,15 @@ py -3.12 -m venv .venv
 
 感谢以下项目与贡献者：
 
+- [yiboTvT/ok-spa](https://github.com/yiboTvT/ok-spa)：本国际服版本所基于的原项目及其贡献者，AGPL-3.0 许可。
 - [ok-script](https://github.com/ok-oldking/ok-script)：自动化框架与任务运行时。
 - [ok-script-app](https://github.com/ok-oldking/ok-script-app)：项目模板与桌面应用基础。
 - [OnnxOCR](https://github.com/ok-oldking/OnnxOCR)：文字识别支持。
 - [PyQt-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets)：界面控件与主题。
 - [silverpalace-auto](https://github.com/Gloaming02/silverpalace-auto)：咖啡工坊与红藤卡牌的逻辑、策略及素材参考，MIT 许可。
-- [Xicheng-Z/ok-sp](https://github.com/Xicheng-Z/ok-sp)：咖啡工坊与红藤卡牌的大世界/主菜单活动导航规则及 51 张 1920×1080 导航识别模板参考；红圈 F 追击与 F 圆盘 QTE 的识别方法。
+- [Xicheng-Z/ok-sp](https://github.com/Xicheng-Z/ok-sp)：咖啡工坊与红藤卡牌的活动导航规则及 51 张 1920×1080 导航识别模板参考；历练与每日奖励流程、旅馆免费奖励、菜单奖励、对话与线索；赛马的转向与界面识别；红圈 F 追击与 F 圆盘 QTE 的识别方法；红藤两倍速出牌与弃牌后移开鼠标的思路。
+- [Els00Qan/ok-sp](https://github.com/Els00Qan/ok-sp)：跳过剧情对话所用的识别方法。
+- [Silver Palace Bureau](https://github.com/MurasakiYou/silver-palace-bureau)：英文客户端的希尔伯特旅馆与咖啡高峰逻辑、火漆印章与出售知情者的规则、咖啡模板和礼物数据，MIT 许可。
+- [SilverCityGambler](https://github.com/1606835963aa/SilverCityGambler)：用于核对英文效果文本与计分的红藤秘弈双语卡牌表和计分规则，AGPL-3.0 许可。
 
 第三方来源、原始许可和游戏美术素材的权利说明见 [`third_party/`](third_party/) 与 [`icons/README.md`](icons/README.md)。应用图标与游戏素材不适用本项目的 AGPL 许可。

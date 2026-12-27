@@ -32,6 +32,9 @@ class AutoCardGameTask(ForegroundGuard, MyBaseTask):
         )
         self.default_config.update({
             "Claim Rewards": False,
+            "Sell Weaker Informants": True,
+            "Use Wax Seals": True,
+            "Play at 2x Speed": True,
         })
         self.config_description.update({
             "Claim Rewards": (
@@ -40,11 +43,23 @@ class AutoCardGameTask(ForegroundGuard, MyBaseTask):
                 "passes are spent. Any stamina or travel-pass refill/supplement prompt, or "
                 "purchase prompt, is always cancelled."
             ),
+            "Sell Weaker Informants": (
+                "English client: with full slots, sell a held Informant when an offer is clearly "
+                "stronger. Fated and unknown Informants are never sold."
+            ),
+            "Use Wax Seals": (
+                "English client: buy Wax Seals whose effect is known, with Insider Info only, and use "
+                "them on cards in your hand. Seals that destroy cards or change their suit are not bought."
+            ),
+            "Play at 2x Speed": (
+                "Click the speed button of the table once when it shows 1.0x. The game keeps the "
+                "speed; turning this off does not switch it back."
+            ),
         })
 
     def validate_config(self, key, value):
-        if key == "Claim Rewards" and not isinstance(value, bool):
-            return "Claim Rewards must be true or false."
+        if key in ("Claim Rewards", "Sell Weaker Informants", "Use Wax Seals", "Play at 2x Speed") and not isinstance(value, bool):
+            return f"{key} must be true or false."
         return None
 
     def run(self):
@@ -52,7 +67,12 @@ class AutoCardGameTask(ForegroundGuard, MyBaseTask):
         session = CardSession(self)
         try:
             ensure_ready("vine", session)
-            status = CardGameRunner(session, rewards=rewards, mode="campaign").run()
+            status = CardGameRunner(
+                session, rewards=rewards, mode="campaign",
+                use_seals=bool(self.config.get("Use Wax Seals", True)),
+                sell_informants=bool(self.config.get("Sell Weaker Informants", True)),
+                double_speed=bool(self.config.get("Play at 2x Speed", True)),
+            ).run()
         except NavigationError as exc:
             message = str(exc)
             self.info_set("Task Result", message)

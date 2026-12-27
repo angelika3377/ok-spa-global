@@ -48,7 +48,7 @@ The main capabilities are listed below. See [Tasks at a Glance](https://yibotvt.
 
 ### Daily activities and resources
 
-- **Daily Tasks**: run ten independently switchable steps in your chosen order from a dedicated page: ordinary City Estate income; free rewards from 城中漫游, 侦探行令, and 阶段计划; Auto Training; the Coffeehouse services and gifts; plus off-by-default opening sign-in and mail claim-all. The page previews read-only by default, and training, sign-in, and mail are off by default. To include training, enable that step, choose a dungeon, and turn Read Only off. One failed step does not end the run: later independent steps still run. A compact marker beside each step row keeps whether it succeeded, failed, or was skipped, and the final message still starts with a "Step results" line; hover over a marker or its row to read why a step failed, was blocked, or only partly completed.
+- **Daily Tasks**: run twelve independently switchable steps in your chosen order from a dedicated page: ordinary City Estate income; free rewards from 城中漫游, 侦探行令, and 阶段计划; Auto Training; the Coffeehouse services and gifts; plus off-by-default opening sign-in and mail claim-all. The page previews read-only by default, and training, sign-in, and mail are off by default. To include training, enable that step, choose a dungeon, and turn Read Only off. One failed step does not end the run: later independent steps still run. A compact marker beside each step row keeps whether it succeeded, failed, or was skipped, and the final message still starts with a "Step results" line; hover over a marker or its row to read why a step failed, was blocked, or only partly completed.
 - **Auto Training**: after you choose a dungeon, it navigates there automatically, takes the highest unlocked difficulty, and can run until stamina runs out, for a fixed number of completed battles, or according to the configured claim multiplier. The standalone entry has no read-only mode: it actually spends stamina and claims rewards. It does not choose a party, buy stamina, or offer the weekly party flow.
 - **City Estate Income**: reads the forecast, balance, and cooldown of ordinary income; it previews only and does not claim by default. With claiming on, it also collects finished assistance: it opens the report and presses Quick Assist, which sends the same characters out again.
 - **Coffee Workshop**: navigates to the entrance and handles drink preparation, minigames, settlement, and reward claiming in Daily, Fast, and Peak modes. It never buys or refills stamina.
@@ -119,11 +119,16 @@ ok-spa is licensed under the **GNU Affero General Public License v3.0 or later**
 
 Thanks to the projects and contributors that made this possible:
 
+- [yiboTvT/ok-spa](https://github.com/yiboTvT/ok-spa): the original project this Global edition is built on, and its contributors; AGPL-3.0.
 - [ok-script](https://github.com/ok-oldking/ok-script): automation framework and task runtime.
 - [ok-script-app](https://github.com/ok-oldking/ok-script-app): project template and desktop app foundation.
 - [OnnxOCR](https://github.com/ok-oldking/OnnxOCR): text recognition support.
 - [PyQt-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets): interface controls and themes.
 - [silverpalace-auto](https://github.com/Gloaming02/silverpalace-auto): reference logic, strategies, and assets for Coffee Workshop and Redvine Card Game, MIT licensed.
+- [Xicheng-Z/ok-sp](https://github.com/Xicheng-Z/ok-sp): activity navigation rules and 51 navigation templates at 1920×1080 for Coffee Workshop and Redvine Card Game; training and daily reward flows, free hotel rewards, menu rewards, dialogue and clue work; steering and HUD recognition for the Royal Equestrian Tournament; recognition of the finisher ring and the F quick-time disc; the ideas of playing cards at 2.0x speed and of moving the pointer off the Discard button.
+- [Els00Qan/ok-sp](https://github.com/Els00Qan/ok-sp): recognition used for skipping story dialogue.
+- [Silver Palace Bureau](https://github.com/MurasakiYou/silver-palace-bureau): Hilbert's Hotel and Peak Service logic, the rules for Wax Seals and selling Informants, coffee templates and gift data for the English client, MIT licensed.
+- [SilverCityGambler](https://github.com/1606835963aa/SilverCityGambler): bilingual Scarlet Gambit card list and scoring rules used to check the English effect texts and scores, AGPL-3.0.
 
 Third-party sources, original licenses, and rights information for game artwork are under [`third_party/`](third_party/) and [`icons/README.md`](icons/README.md). App icons and game artwork are not covered by this project's AGPL license.
 

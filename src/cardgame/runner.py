@@ -337,6 +337,9 @@ class CardGameRunner:
         max_errors=6,
         max_transient=120,
         max_character_hops=8,
+        use_seals=False,
+        sell_informants=False,
+        double_speed=False,
     ):
         if mode not in ("campaign", "single", "pilot"):
             raise ValueError("mode must be 'campaign', 'single' or 'pilot'")
@@ -356,6 +359,9 @@ class CardGameRunner:
 
         self.session = session
         self.rewards = bool(rewards)
+        self.use_seals = bool(use_seals)  # English client only.
+        self.sell_informants = bool(sell_informants)  # English client only.
+        self.double_speed = bool(double_speed)
         self.mode = mode
         self.pilot_idle_timeout = float(pilot_idle_timeout)
         self.idle_timeout = float(idle_timeout)

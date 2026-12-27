@@ -1620,3 +1620,39 @@ msgstr "运行咖啡馆标准营业"
 
 msgid "Luna Grace after login"
 msgstr "登录后领取月卡奖励"
+
+msgid "Claim Reputation Rewards"
+msgstr "领取声望奖励"
+
+msgid "Claim Achievement Rewards"
+msgstr "领取成就奖励"
+
+msgid "Start with Current Party"
+msgstr "使用当前队伍开始"
+
+msgid "Sell Weaker Informants"
+msgstr "出售较弱的知情者"
+
+msgid "Use Wax Seals"
+msgstr "使用火漆印章"
+
+msgid "English client: with full slots, sell a held Informant when an offer is clearly stronger. Fated and unknown Informants are never sold."
+msgstr "仅英文客户端：槽位已满且商店中有明显更强的知情者时，出售一名较弱的。宿命和未知的知情者不会出售。"
+
+msgid "English client: buy Wax Seals whose effect is known, with Insider Info only, and use them on cards in your hand. Seals that destroy cards or change their suit are not bought."
+msgstr "仅英文客户端：只用秘密线索购买效果已知的火漆印章，并用在手牌上。不购买会摧毁传闻或改变花色的印章。"
+
+msgid "Play at 2x Speed"
+msgstr "两倍速出牌"
+
+msgid "Click the speed button of the table once when it shows 1.0x. The game keeps the speed; turning this off does not switch it back."
+msgstr "牌桌显示 1.0x 时点击一次倍速按钮。游戏会记住倍速，关闭此项不会切回。"
+
+msgid "Claim Weekly Reward for 60 Vitality"
+msgstr "消耗 60 体力领取周本奖励"
+
+msgid "Press Start Battle on the Partners page."
+msgstr "在队伍页面点击开始战斗。"
+
+msgid "Claims once per run. Never refills."
+msgstr "每次运行只领取一次，从不补充体力。"

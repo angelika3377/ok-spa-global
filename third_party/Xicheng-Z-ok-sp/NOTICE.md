@@ -49,3 +49,6 @@ patch, and its rights remain with the respective rights holders.
 `src/hotel/rewards.py` was adapted from `src/daily_flow/modules/hotel_free.py`
 at commit `79933a43d43a4dc3643b22079f555eed9e5b9a1d`, also under the repository's AGPL-3.0 `LICENSE`. No upstream
 asset was copied for it.
+
+The step order of `src/daily_menu_rewards.py` (Reputation and achievement rewards) follows
+`src/daily_flow/modules/menu_rewards.py` of ok-sp, also AGPL-3.0. No templates were copied.

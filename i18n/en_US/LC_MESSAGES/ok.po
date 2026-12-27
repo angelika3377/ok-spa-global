@@ -1946,3 +1946,39 @@ msgstr "Run Coffeehouse Standard Service"
 
 msgid "Luna Grace after login"
 msgstr "Luna Grace after login"
+
+msgid "Claim Reputation Rewards"
+msgstr "Claim Reputation Rewards"
+
+msgid "Claim Achievement Rewards"
+msgstr "Claim Achievement Rewards"
+
+msgid "Start with Current Party"
+msgstr "Start with Current Party"
+
+msgid "Sell Weaker Informants"
+msgstr "Sell Weaker Informants"
+
+msgid "Use Wax Seals"
+msgstr "Use Wax Seals"
+
+msgid "English client: with full slots, sell a held Informant when an offer is clearly stronger. Fated and unknown Informants are never sold."
+msgstr "English client: with full slots, sell a held Informant when an offer is clearly stronger. Fated and unknown Informants are never sold."
+
+msgid "English client: buy Wax Seals whose effect is known, with Insider Info only, and use them on cards in your hand. Seals that destroy cards or change their suit are not bought."
+msgstr "English client: buy Wax Seals whose effect is known, with Insider Info only, and use them on cards in your hand. Seals that destroy cards or change their suit are not bought."
+
+msgid "Play at 2x Speed"
+msgstr "Play at 2x Speed"
+
+msgid "Click the speed button of the table once when it shows 1.0x. The game keeps the speed; turning this off does not switch it back."
+msgstr "Click the speed button of the table once when it shows 1.0x. The game keeps the speed; turning this off does not switch it back."
+
+msgid "Claim Weekly Reward for 60 Vitality"
+msgstr "Claim Weekly Reward for 60 Vitality"
+
+msgid "Press Start Battle on the Partners page."
+msgstr "Press Start Battle on the Partners page."
+
+msgid "Claims once per run. Never refills."
+msgstr "Claims once per run. Never refills."

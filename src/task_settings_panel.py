@@ -147,6 +147,21 @@ TASK_SETTINGS: dict[str, dict] = {
                 tip_zh="开启后每次领取奖励消耗 5 行程；默认关闭。",
                 tip_en="Claims the chests after a won match for 5 Free Time each.",
             ),
+            _field(
+                "Sell Weaker Informants", "出售较弱的知情者", "Sell weaker Informants", kind="bool",
+                tip_zh="仅英文客户端：槽位已满且商店中有明显更强的知情者时，出售一名较弱的。",
+                tip_en="English client: with full slots, sells one for a clearly stronger offer.",
+            ),
+            _field(
+                "Use Wax Seals", "使用火漆印章", "Buy and use Wax Seals", kind="bool",
+                tip_zh="仅英文客户端：用秘密线索购买效果已知的火漆印章，并用在手牌上。",
+                tip_en="English client: buys Wax Seals it knows with Insider Info and uses them on your cards.",
+            ),
+            _field(
+                "Play at 2x Speed", "两倍速出牌", "Play cards at 2x speed", kind="bool",
+                tip_zh="牌桌左上角显示 1.0x 时，点击一次切换到 2.0x。",
+                tip_en="Switches the card table to double speed with its own button.",
+            ),
         ),
         "note_zh": "每领取一次奖励消耗 5 行程。",
         "note_en": "Each chest costs 5 Free Time.",

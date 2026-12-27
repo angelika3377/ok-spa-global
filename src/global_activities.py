@@ -43,3 +43,11 @@ def weekly_card(rows, boss):
         go = button(rows, "Go", x-15, y+20, x+145, min(585, y+180))
         if go and button(rows, "60", go[0]-165, go[1]-22, go[0]-10, go[1]+22):
             return go
+
+
+def weekly_chances(rows):
+    """Weekly rewards still to be claimed, read from the boss entry page."""
+    found = [re.fullmatch(r"weeklyrewardchancesleft\W*(\d)/(\d)", s.replace(" ", "").lower())
+             for s, x, y in rows if x < 330 and y < 110]
+    found = [int(m[1]) for m in found if m and int(m[1]) <= int(m[2])]
+    return found[0] if len(found) == 1 else None

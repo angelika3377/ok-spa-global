@@ -4,9 +4,18 @@ Redvine Card Game recognizes the cards in your hand and the current board, then 
 
 Start the task from the open world or main menu and it navigates to the Redvine Card Game entrance; if you are already on the play screen, it starts directly and resumes existing match progress. It does not unlock the activity or buy extra attempts for you.
 
+## Selling Informants and Wax Seals (English client)
+
+Both options are on by default and use only Insider Info, the currency of the match. They follow the rules of [Silver Palace Bureau](https://github.com/MurasakiYou/silver-palace-bureau) (MIT) and are **not yet tried in the live game**, so watch the first match.
+
+- **Sell Weaker Informants:** with all slots full, the task scores the same sampled hands with and without each offered card. Only when the offer is clearly stronger, and its price can be paid before the sale, it opens the weakest card, checks its name in the tooltip, clicks Sell and buys the offer. At most two swaps per shop. Informants with Fate, unknown ones, and those whose effect the task cannot calculate are never sold.
+- **Use Wax Seals:** buys Data Leak (and uses it at once in the shop), Ascension, Empowerment, Offering, Deterrence, Affectation and Ingratiation when they are worth the price. At the table the seal goes on cards of the best play, and the bonus is counted from then on. Decay, Alchemy, Transformation, Chains, Disappearance, Opportunity and the seals that change a suit are not bought.
+- If the seal, the chosen cards, or the button cannot be read, the task presses Cancel, keeps the seal, and tries again next round; after three failures it leaves seals alone for the rest of the match.
+- With both options off, the task advances without shopping when all slots are full, as before. Lagers are not bought with full slots.
+
 ## Before starting
 
-- On the English client, start the task on the character page (it clicks Challenge, then Begin for the difficulty the game has selected) or at the table with your cards in view. In the shop between rounds it buys Lagers and Informants whose English effect text it knows (in-match currency only, never seals), clicks Next Round, and follows "Press anywhere to continue". A card that needs Straights or hand upgrades is bought only when they fit the current build. Crown of Credibility is scored as 2 x the levels of all nine hands together, level 1 included, so it is worth +18 Integrity before any upgrade; it is still bought only after one. If the score on screen differs from the calculated one, the log notes `得分与计算不符` with the cards held. At the end it clicks Exit, never Try Again, and goes on with the next level. With `Claim Rewards` on it first claims all chests the game offers (5 Free Time each; 30 to 40 in total so far, depending on the level). Click through other pages yourself; the task clicks nothing there and continues at the next table.
+- On the English client, start the task on the character page (it clicks Challenge, then Begin for the difficulty the game has selected) or at the table with your cards in view. In the shop between rounds it buys Lagers and Informants whose English effect text it knows (in-match currency only), clicks Next Round, and follows "Press anywhere to continue". A card that needs Straights or hand upgrades is bought only when they fit the current build. Crown of Credibility is scored as 2 x the levels of all nine hands together, level 1 included, so it is worth +18 Integrity before any upgrade; it is still bought only after one. If the score on screen differs from the calculated one, the log notes `得分与计算不符` with the cards held. After such a difference, or when the match was started by hand, the task clicks each held Informant in the next shop and reads its effect and counter from the tooltip; if one cannot be read twice alike, the old list stays. This was built from guide data and a shop screenshot and is not yet tried live. At the end it clicks Exit, never Try Again, and goes on with the next level. With `Claim Rewards` on it first claims all chests the game offers (5 Free Time each; 30 to 40 in total so far, depending on the level). Click through other pages yourself; the task clicks nothing there and continues at the next table.
 - For the full run, the game uses Simplified Chinese UI, a resolution of at least 1280×720, and a 16:9 picture. Its window must be displayed normally, not minimized or fully covered.
 - You have finished the tutorial; you can start from the open world or main menu, or already be on the Redvine Card Game hand screen with cards, target score, shop, and reward buttons displaying normally.
 - Do not use the mouse or keyboard while the task runs, and do not run another one-time task at the same time.
@@ -38,6 +47,9 @@ The task interacts with the game only through ordinary mouse and keyboard input.
 | Option | Default | Description |
 | --- | --- | --- |
 | `Claim Rewards` | Off | When off, reward settlement is skipped and no travel passes are spent. When on, each claim costs 5 travel passes, and the task stops if passes or stamina run out |
+| `Sell Weaker Informants` | On | English client. Swaps a weaker Informant for a clearly stronger offer when all slots are full |
+| `Use Wax Seals` | On | English client. Buys and uses the Wax Seals listed above |
+| `Play at 2x Speed` | On | Clicks the speed button at the top left of the table when it shows 1.0x. The game keeps the speed, and turning the option off does not switch it back. If the button cannot be read, play goes on at the current speed. Not yet tried live |
 
 For your first run, leave `Claim Rewards` off and watch whether the task reads your hand correctly and completes a round. Enable it only after you are sure you accept the travel-pass cost.
 

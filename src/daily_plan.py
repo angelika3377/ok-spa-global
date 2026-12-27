@@ -23,6 +23,7 @@ DAILY_GROUPS = (
     DailyGroup("estate", "city_estate", "City Estate"),
     DailyGroup("rewards", "daily_rewards", "Daily rewards"),
     DailyGroup("extras", "daily_extras", "Daily extras"),
+    DailyGroup("menu", "menu_rewards", "Menu rewards"),
     DailyGroup("gifts", "partner_gifts", "Partner gifts"),
     DailyGroup("training", "auto_training", "Auto Training"),
     DailyGroup("coffee", "coffeehouse", "Coffeehouse"),
@@ -117,12 +118,29 @@ DAILY_STEPS = (
         "Play Peak Service and claim its chests with Free Time. Never refills it. "
         "Uses the settings of the task Coffeehouse - Peak Service (EN). Skipped in read-only preview.",
     ),
+    DailyStep(
+        "reputation", "Claim Reputation Rewards", "menu", False,
+        "声望奖励（英文客户端）",
+        "实验性：在主菜单的 Vestigia 页面领取已达到声望等级的免费奖励。尚未实机测试。",
+        "Reputation rewards (Vestigia)",
+        "Claim the free rewards of the Reputation levels you reached. English client. "
+        "Built from guide screenshots, not yet tried live.",
+    ),
+    DailyStep(
+        "achievements", "Claim Achievement Rewards", "menu", False,
+        "成就奖励（英文客户端）",
+        "实验性：打开成就页面，仅点击一次“Claim All”。尚未实机测试。",
+        "Achievement rewards",
+        "Open Achievements and press Claim All once. English client. "
+        "Built from guide screenshots, not yet tried live.",
+    ),
 )
 STEP_BY_ID = {step.id: step for step in DAILY_STEPS}
 # Keep the opt-in training step ahead of the daily claims, as it was when it
 # ran as an embedded option.  It can still be moved anywhere on the page.
 # Coffee comes before the Roam rewards: spending Free Time is one of their daily tasks.
-DEFAULT_PLAN_ORDER = ("training", "standard", "peak", "estate", "roam", "pass", "plan", "signin", "mail", "gifts")
+DEFAULT_PLAN_ORDER = ("training", "standard", "peak", "estate", "roam", "pass", "plan", "signin", "mail", "gifts",
+                      "reputation", "achievements")
 STEP_CONFIG_KEYS = tuple(step.config_key for step in DAILY_STEPS)
 
 
@@ -137,7 +155,7 @@ VERSION_KEY = "Daily Plan Version"
 PLAN_VERSION = 3
 _LEGACY_PLAN_ORDER = ("estate", "roam", "pass", "plan", "signin", "mail")
 # Steps a saved order may lack because it is older than they are.
-_ADDED_STEPS = ("training", "standard", "peak", "gifts")
+_ADDED_STEPS = ("training", "standard", "peak", "gifts", "reputation", "achievements")
 # Compatibility key from the original single-master implementation. It is read
 # once during migration and is deliberately ignored after that: the
 # individual step switches are the only runtime authority.
@@ -186,7 +204,7 @@ def complete_order(value):
         return value
     order = list(value)
     for item in missing:   # right after the step that precedes it in the default order
-        if item == "gifts":
+        if item in ("gifts", "reputation", "achievements"):
             order.append(item)
             continue
         place = DEFAULT_PLAN_ORDER.index(item)

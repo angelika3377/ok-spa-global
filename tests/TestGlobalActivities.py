@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from src.global_activities import monthly_claim, missing_target, weekly_card
 from src.cardgame.market import next_goal, offers
@@ -29,7 +29,7 @@ class GlobalActivities(unittest.TestCase):
         self.assertIsNone(weekly_card(rows+[("60", 815, 310)], name))
 
     def test_next(self):
-        r = Mock(st={})
+        r = Mock(st={}, _english=False)
         r._look.return_value = [{"t": english_label(s)} for s in ("Table Service", "Informants (5/5)", "Next")]
         self.assertTrue(CardGameShop(r).run([]))
         r._stable_money.assert_not_called()
@@ -42,7 +42,8 @@ class GlobalActivities(unittest.TestCase):
             r = Mock(st={}, _english=english)
             r._look.return_value = lines
             r._stable_money.return_value = None
-            self.assertIs(CardGameShop(r).run([]), expected)
+            with patch("src.cardgame.shop.owned.due", return_value=False):
+                self.assertIs(CardGameShop(r).run([]), expected)
             r._click.assert_not_called()
 
     def test_unknown_informants_each_take_a_slot(self):

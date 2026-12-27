@@ -65,6 +65,17 @@ class TestCardSession(unittest.TestCase):
             reference_frame(np.zeros((1440, 2304, 3), dtype=np.uint8))
         self.assertIn("16:9", str(caught.exception))
 
+    def test_move_only_moves_and_honours_stop(self):
+        task = make_task()
+        session = CardSession(task)
+        session.move(960, 540)
+        task.move_relative.assert_called_once_with(0.5, 0.5)
+        task.click_relative.assert_not_called()
+        task.exit_is_set.return_value = True
+        with self.assertRaises(CardGameExit):
+            session.move(960, 540)
+        task.move_relative.assert_called_once()
+
     def test_ocr_text_cleanup_matches_reference(self):
         self.assertEqual(clean_ocr_text("开 始 竞 秘 \n"), "开始竞秘")
         self.assertEqual(clean_ocr_text("A B 挑战"), "A B 挑战")
@@ -186,7 +197,9 @@ class TestAutoCardGameTask(unittest.TestCase):
             self.assertTrue(task.run())
         session_cls.assert_called_once_with(task)
         nav_cls.assert_called_once_with("vine", session)
-        runner_cls.assert_called_once_with(session, rewards=False, mode="campaign")
+        runner_cls.assert_called_once_with(
+            session, rewards=False, mode="campaign", use_seals=True, sell_informants=True,
+            double_speed=True)
         runner_cls.return_value.run.assert_called_once_with()
         message = task.info_set.call_args.args[1]
         self.assertIn("finished", message)

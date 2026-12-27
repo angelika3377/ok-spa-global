@@ -1,4 +1,4 @@
-"""Shop allowlist. Never buy seals or click an unrecognised offer."""
+"""Shop allowlist. Never click an unrecognised offer; seals are bought by ``seals``."""
 
 import re
 
@@ -34,20 +34,25 @@ KNOWN = set(WEIGHTS) | set(LAGER)
 OFFER_BUTTONS = ((857, 476), (1397, 476), (857, 698), (1397, 698))
 
 
-def offers(st, ls):
+def offers(st, ls, slots=None):
+    """Wanted offers, best first. ``slots`` replaces the number of free slots."""
     held = names(st)
     # Count every held card: unknown ones share one name, so ``held`` is too short.
-    slots = st.get('slots', 6) - len(st['knowers'])
+    if slots is None:
+        slots = st.get('slots', 6) - len(st['knowers'])
     rnd = int((st.get('cur_round') or '1/1').split('/')[0])
     rows = []
     english = english_shop.is_shop(ls)
     for x, y in OFFER_BUTTONS:
         if english:
-            n, edition = english_shop.card(*english_shop.offer(ls, x, y), LAGER)
+            title, text = english_shop.offer(ls, x, y)
+            n, edition = english_shop.card(title, text, LAGER)
             if n in LAGER:
                 desc = '提升' + LAGER[n][0]  # The effect text was checked already.
             else:
                 desc = {'fear': '恐惧:', 'cunning': '狡猾:', 'delight': '愉悦:', 'joy': '愉悦:', 'fated': '宿命:'}.get(edition, '')
+                if english_shop.is_fated(text) and '宿命' not in desc:
+                    desc += '宿命:'
             row = _rated(st, n, desc, x, y, held, slots, rnd, ENGLISH_WEIGHTS)
             if row:
                 rows.append(row)
@@ -124,8 +129,10 @@ def _rated(st, n, desc, x, y, held, slots, rnd, weights=WEIGHTS):
             w -= 3
         if slots <= 2 and w < 11:
             w -= 4
-        if '宿命' in desc and w < 10:
-            w -= 3
+        if '宿命' in desc:
+            rec['fate'] = True  # It can never be sold again.
+            if w < 10:
+                w -= 3
     else:
         return None
     if w >= 8:
