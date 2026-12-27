@@ -8,7 +8,7 @@
 <p align="center">
   <a href="README_en.md">Upstream README (English)</a> · <a href="README_zh.md">简体中文</a> ·
   <a href="https://yibotvt.github.io/en/">Official website</a> ·
-  <a href="https://github.com/yiboTvT/ok-spa/releases/latest">Upstream release</a>
+  <a href="https://github.com/angelika3377/ok-spa-global/releases/latest"><strong>Download ok-spa-global</strong></a>
 </p>
 
 This fork of [yiboTvT/ok-spa](https://github.com/yiboTvT/ok-spa) adds English localization for global users and adapts the parts that can already work with the **English in-game interface**. Everything else follows upstream: most tasks still recognize Simplified Chinese game text, so see the next section for what works on an English client.
@@ -75,17 +75,26 @@ Task icons, settings search, notification credential masking, and template group
 
 ## Download and get started
 
-### With the installer
+**Just download the latest release and run the installer.** You do not need the official ok-spa, Python, or Git.
 
-You do not need the official ok-spa for this.
-
-1. Open [Releases](https://github.com/angelika3377/ok-spa-global/releases) and download `ok-spa-global-win32-Global-setup-*-http-update.exe`. If the page has no release yet, use the manual way below.
+1. Open the [latest release](https://github.com/angelika3377/ok-spa-global/releases/latest) and, under **Assets**, download the file ending in **`-http-update.exe`**.
 2. Run it and choose a folder of its own, not the folder of the official ok-spa. The installer is not signed, so Windows may show "Windows protected your PC"; choose **More info** → **Run anyway** only if you downloaded it from this page.
-3. Log in to the game, start ok-spa Global, and follow [Quick Start](https://yibotvt.github.io/en/docs/getting-started/).
+3. Log in to the game, then start ok-spa Global.
+4. Follow [Quick Start](docs/en/getting-started.md#first-run) to check your settings and run your first task.
 
-Updates come from this repository through the built-in updater. Settings of an existing official ok-spa are not taken over; to keep them, copy its `data\apps\ok-spa\working\configs` folder to `data\apps\ok-spa-global\working\configs` while both programs are closed.
+| File in the release | What it is for |
+| --- | --- |
+| `*-setup-*-http-update.exe` | **Recommended installer.** Python and all libraries are included |
+| `*-setup-*.exe` (without `http-update`) | The same program, but updates use Git and pip |
+| `*-full-*.zip` | Portable version: extract it completely to its own folder and start it from there |
+| `*-update.json`, `*-patch-*.zip`, Source code | Not needed for installing |
 
-### Manual way: replace the code of the official ok-spa
+**Updating:** use **About → App update** in the app. Updates come from this repository.
+
+**Coming from the official ok-spa or a manual installation?** Your settings are not taken over. To keep them, close both programs and copy the old `data\apps\ok-spa\working\configs` folder to `data\apps\ok-spa-global\working\configs` in the new install folder.
+
+<details>
+<summary><strong>Advanced: replace the code of the official ok-spa by hand</strong> (not needed if you use the installer)</summary>
 
 You install the official ok-spa, then replace its code with the code from this repository. The official package keeps providing Python and all dependencies.
 
@@ -128,6 +137,8 @@ You install the official ok-spa, then replace its code with the code from this r
 9. Follow [Quick Start](https://yibotvt.github.io/en/docs/getting-started/) to check your settings and run your first task.
 
 **Updating:** download the ZIP again and repeat steps 3–7. **Do not use the in-app updater after this manual installation**: it replaces the `working` folder with official code, and you then have to repeat steps 6 and 7.
+
+</details>
 
 **Privacy:** your settings and screenshots stay on your PC. Put screenshots for local calibration in `tests/fixtures/local/`, which git ignores, and blur your UID before sharing any screenshot.
 

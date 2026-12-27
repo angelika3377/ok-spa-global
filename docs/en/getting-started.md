@@ -4,6 +4,8 @@ This page shows you how to install ok-spa on Windows and run your first task saf
 
 ## Download and install
 
+> **Using ok-spa-global (English client)?** Download the installer ending in `-http-update.exe` from the [ok-spa-global latest release](https://github.com/angelika3377/ok-spa-global/releases/latest) and run it; the official ok-spa is not needed. Updates come from GitHub only, so the MirrorChyan steps do not apply, and the game can stay in English. The download steps below are for the official ok-spa.
+
 1. Download the latest Windows release from [GitHub Releases](https://github.com/yiboTvT/ok-spa/releases/latest), choosing the package that suits you:
     - **Recommended installer** (filename includes `-http-update`): fetches runtime dependencies and future updates over HTTP; no Git or local Python setup is required.
     - **Original installer**: uses a Git source and requires Git and pip on your machine.

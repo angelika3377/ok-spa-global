@@ -26,6 +26,8 @@ ok-spa 将游戏中的重复操作整理成可以随时暂停和停止的任务�
 
 ## 下载与开始
 
+> **要安装本分支（ok-spa-global，国际服）？** 直接从本仓库的[最新发布页](https://github.com/angelika3377/ok-spa-global/releases/latest)下载文件名以 `-http-update.exe` 结尾的安装程序并运行即可，无需先安装官方 ok-spa。详见 [README.md](README.md#download-and-get-started)。以下步骤适用于官方 ok-spa。
+
 1. 从 [Releases](https://github.com/yiboTvT/ok-spa/releases/latest) 下载最新版 Windows 发布包，按需选择：
     - **推荐安装版**（文件名带 `-http-update`）：通过 HTTP 获取运行依赖和后续更新，无需安装 Git 或配置 Python 环境。
     - **原有安装版**：使用 Git 源，依赖本机 Git 与 pip。
