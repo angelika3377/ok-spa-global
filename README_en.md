@@ -28,7 +28,7 @@ ok-spa turns repetitive in-game actions into tasks you can pause and stop at any
 
 ## Download and get started
 
-> **Installing this fork (ok-spa-global)?** Follow the step-by-step guide in [README.md](README.md#download-and-get-started) instead: install the official ok-spa, then copy this repository over its code folder.
+> **Installing this fork (ok-spa-global)?** Download the installer ending in `-http-update.exe` from its own [latest release](https://github.com/angelika3377/ok-spa-global/releases/latest) and run it; the official ok-spa is not needed. See [README.md](README.md#download-and-get-started) for details. The steps below are for the official ok-spa.
 
 1. Download the latest Windows release from [Releases](https://github.com/yiboTvT/ok-spa/releases/latest), choosing the package that suits you:
     - **Recommended installer** (filename includes `-http-update`): fetches runtime dependencies and future updates over HTTP; no Git or local Python setup is required.

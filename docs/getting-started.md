@@ -4,6 +4,8 @@
 
 ## 下载与安装
 
+> **使用 ok-spa-global（国际服英文客户端）？** 从 [ok-spa-global 最新发布页](https://github.com/angelika3377/ok-spa-global/releases/latest)下载文件名以 `-http-update.exe` 结尾的安装程序并运行即可，无需先安装官方 ok-spa。更新仅来自 GitHub，Mirror 酱相关步骤不适用，游戏可保持英文界面。以下下载步骤适用于官方 ok-spa。
+
 1. 从 [GitHub Releases](https://github.com/yiboTvT/ok-spa/releases/latest) 下载最新版 Windows 发布包，按需选择：
     - **推荐安装版**（文件名带 `-http-update`）：通过 HTTP 获取运行依赖和后续更新，无需安装 Git 或配置 Python 环境。
     - **原有安装版**：使用 Git 源，依赖本机 Git 与 pip。

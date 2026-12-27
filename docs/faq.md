@@ -2,6 +2,8 @@
 
 ## 第一次使用应该从哪里开始？
 
+> **使用 ok-spa-global（国际服英文客户端）？** 从 [ok-spa-global 最新发布页](https://github.com/angelika3377/ok-spa-global/releases/latest)下载文件名以 `-http-update.exe` 结尾的安装程序并运行即可，无需先安装官方 ok-spa。更新仅来自 GitHub，Mirror 酱相关步骤不适用，游戏可保持英文界面。以下下载链接适用于官方 ok-spa。
+
 先阅读[快速开始](getting-started.md)。简要步骤是：从 [GitHub Releases](https://github.com/yiboTvT/ok-spa/releases/latest) 下载最新版安装包或全量压缩包（已有 Mirror酱 CDK 也可使用 [Mirror 酱高速下载](https://mirrorchyan.com/zh/projects?rid=yiboTvT_ok-spa&source=ok-spa-release)）；启动游戏并登录到主界面；打开 ok-spa，检查游戏路径与分辨率设置；在任务页关闭暂时不需要的常驻任务，再到侧栏的[日常任务](daily.md)页选择要执行的步骤，或从任务列表启动其他手动任务。第一次建议从只读预览或默认不领取奖励的设置开始，确认画面识别正确后再决定是否开启领取。「日常任务」页的历练步骤默认关闭，只读预览也会跳过它；独立的「自动历练」手动入口没有只读模式，选好副本并启动后就会实际消耗体力，第一次不建议开启。
 
 ## 支持哪些系统、分辨率和游戏语言？

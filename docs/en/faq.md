@@ -2,6 +2,8 @@
 
 ## Where should I start?
 
+> **Using ok-spa-global (English client)?** Download the installer ending in `-http-update.exe` from the [ok-spa-global latest release](https://github.com/angelika3377/ok-spa-global/releases/latest) and run it; the official ok-spa is not needed. Updates come from GitHub only, so the MirrorChyan steps do not apply, and the game can stay in English. The download links below are for the official ok-spa.
+
 Read the [Quick Start](getting-started.md). In short: download the latest installer or full archive from [GitHub Releases](https://github.com/yiboTvT/ok-spa/releases/latest), or use [MirrorChyan](https://mirrorchyan.com/zh/projects?rid=yiboTvT_ok-spa&source=ok-spa-release) if you already have a CDK; launch the game and log in to the main screen; open ok-spa and check the game path and display settings; turn off any resident tasks you do not need; then choose your steps on the [Daily Tasks](daily.md) page in the sidebar or start another manual task from the task list. For your first run, begin with read-only previews or settings that do not claim rewards, and confirm the recognition matches the game screen before enabling claims. The training step on Daily Tasks is off by default and skipped by its read-only preview; the standalone Auto Training manual entry has no read-only mode and spends stamina as soon as a dungeon is chosen and it is started, so it is not recommended for a first run. The training step on Daily Tasks runs only after you enable it and turn read-only off.
 
 ## Which systems, resolutions and game languages are supported?
