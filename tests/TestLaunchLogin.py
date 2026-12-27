@@ -188,6 +188,20 @@ class TestLaunchLogin(unittest.TestCase):
         self.assertEqual(result, LOGIN_CLICKED)
         self.assertEqual(executor.click.call_count, 2)
 
+    def test_retries_do_not_extend_the_wait_for_a_stuck_login_screen(self):
+        clock = FakeClock()
+
+        def sleep(seconds):
+            clock.sleep(seconds)
+            self.assertLess(clock.now, 30.0, "the login wait never ends")
+
+        result = handle_launch_login(
+            FakeExecutor(["login"], trigger_tasks=[login_config_task(cooldown=1.0)]),
+            leave_timeout=20.0, sleep=sleep, monotonic=clock.monotonic,
+        )
+        self.assertEqual(result, LOGIN_CLICKED)
+        self.assertGreaterEqual(clock.now, 20.0)
+
     def test_missing_template_is_not_fatal(self):
         clock = FakeClock()
         executor = FakeExecutor(["home"])

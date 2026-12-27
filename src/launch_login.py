@@ -162,7 +162,8 @@ def handle_launch_login(
                         if _click_login(executor, method):
                             clicked = True
                             last_click_at = now
-                            leave_deadline = now + max(0.0, leave_timeout)
+                            if leave_deadline is None:  # Retries must not move it.
+                                leave_deadline = now + max(0.0, leave_timeout)
                             if not first_click_logged:
                                 first_click_logged = True
                                 logger.info(
