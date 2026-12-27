@@ -63,6 +63,32 @@ class TestEstateAssist(unittest.TestCase):
     def open_report(self, driver):
         driver.assert_action(driver.go_to_estate(COOLDOWN_PROMPT), "click", ASSIST, ESTATE)
 
+    def test_slow_property_ocr_does_not_block_assistance(self):
+        driver = Driver(self, read_only=False, step_timeout=90)
+        ready = read(ESTATE, {INCOME: (370, 116)}, amount=(90071, 3400), rate=(53, 2),
+                     balance=(469217, 170932), available=True)
+        driver.go_to_estate(ready)
+        paid = read(ESTATE, PROMPT, amount=(1, 0), rate=(53, 2),
+                    balance=(559294, 174332), cooldown=298)
+        driver.tick(paid, step=7)
+        later = replace(paid, view=replace(paid.view, cooldown=296))
+        driver.assert_action(driver.tick(later, step=2), "click", ASSIST, ESTATE)
+        self.assertTrue(driver.run.confirmed)
+        driver.assert_action(driver.stable(ASSIST_REPORT), "click", ONE_KEY, REPORT)
+        driver.assert_action(driver.stable(COOLDOWN), "key", ESC, ESTATE)
+        driver.return_main()
+        self.assertEqual(sum(a.target == INCOME for a in driver.actions), 1)
+
+    def test_waiting_cannot_turn_an_unexplained_credit_into_a_receipt(self):
+        driver = Driver(self, read_only=False, step_timeout=90)
+        driver.go_to_estate(read(ESTATE, {INCOME: (370, 116)}, amount=(100, 40),
+                                 rate=(53, 2), balance=(1000, 1000), available=True))
+        for t in (1, 2, 15, 30):
+            paid = read(ESTATE, PROMPT, amount=(0, 0), rate=(53, 2),
+                        balance=(1106, 1040), cooldown=300-t)
+            self.assertIsNone(driver.tick(paid, step=t))
+        self.assertFalse(driver.run.confirmed)
+
     def test_assist_is_claimed_while_income_is_on_cooldown(self):
         driver = Driver(self, read_only=False)
         self.open_report(driver)

@@ -173,6 +173,13 @@ class EstateReader:
 
     def _assist_button(self, image):
         point = assist_prompt_point(self._scan(image, *ASSIST_PROMPT_REGION))
+        if not point:
+            # Thin lettering against bright buildings may lose a line at 2x.
+            # Only retry when the notification dot beside the report is present.
+            dot = image[121:151, 1851:1886, :3].astype("int16")
+            if ((dot[:, :, 2] > 170) & (dot[:, :, 2] - dot[:, :, 1] > 65)
+                    & (dot[:, :, 2] - dot[:, :, 0] > 70)).sum() >= 15:
+                point = assist_prompt_point(self._scan(image, 1550, 126, 1794, 219, 3, pad=True))
         return {ASSIST: point} if point else {}
 
     def _read_client(self, image):

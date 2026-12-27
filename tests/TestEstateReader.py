@@ -111,6 +111,18 @@ class TestEstateReaderHelpers(unittest.TestCase):
         self.assertIsNone(english_city_point(neighbors + [box(428, 589, "Property")]))
         self.assertIsNone(english_city_point(neighbors[:1] + [box(428, 589, "CityAffairs")]))
 
+    def test_assist_dot_requires_full_text_even_after_zoom(self):
+        from unittest.mock import Mock
+        from src.estate_reader import ASSIST, EstateReader
+        img = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        img[130:140, 1860:1870, 2] = 250
+        reader = EstateReader(Mock())
+        rows = [box(1574, 138, "Assistancecomplete.", 196, 25),
+                box(1574, 162, "Youmayclaim", 140, 25), box(1572, 188, "rewards.", 82, 24)]
+        reader._scan = Mock(side_effect=[rows[:2], rows, [], rows[:2]])
+        self.assertEqual(reader._assist_button(img), {ASSIST: (1838, 170)})
+        self.assertEqual(reader._assist_button(img), {})
+
     def test_assist_prompt_needs_the_whole_message(self):
         from src.estate_reader import assist_prompt_point
         rows = [box(1574, 138, "Assistancecomplete.", 196, 25), box(1574, 162, "Youmayclaim", 140, 25),

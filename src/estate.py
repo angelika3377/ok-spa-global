@@ -167,6 +167,7 @@ class EstateRun:
         self.menu_retry = None
         self.income_rechecks = 0
         self.claimed_at = None
+        self._receipt_window = None
         self.assist_ready = None
         self.assist_pending = None
         self.assist_done = False
@@ -343,6 +344,11 @@ class EstateRun:
         elapsed = 0.0 if self._last_tick is None else max(0.0, float(now) - self._last_tick)
         self._last_tick = float(now)
 
+        # Freeze the possible accrual interval at the first cooldown frame.
+        # Waiting for additional OCR samples must never widen the allowance.
+        if (self.pending == INCOME and view.page == ESTATE and view.cooldown is not None
+                and self._receipt_window is None):
+            self._receipt_window = min(10., max(0., float(now) - self.claimed_at))
         self.assist_ready = reading.buttons.get(ASSIST)
         if self.assist_pending:
             return self._assist_tick(reading, stable, now)
@@ -444,6 +450,7 @@ class EstateRun:
         self.before = view
         self.pending = INCOME
         self.claimed_at = float(now)
+        self._receipt_window = None
         self.expected = ESTATE
         self.deadline = float(now) + self.step_timeout
         return self._send(EstateAction("click", INCOME, point, ESTATE))
@@ -517,6 +524,24 @@ class EstateRun:
             self.confirmed = True
             self.outcome = "verified"
             return self._leave(now)
+
+        # Slow foreground OCR can span multiple production ticks. Require a
+        # matching second currency, two equal wallet readings and a running timer.
+        if (cleared and not view.available and not view.conflict and cd and cd > 0
+                and prev is not None and prev.cooldown is not None and cd < prev.cooldown
+                and prev.balance == view.balance and view.rate == old.rate
+                and None not in change and all(v > 0 for v in old.amount)):
+            extra = tuple(d - a for d, a in zip(change, old.amount))
+            if (extra.count(0) == 1 and max(extra) > 1 and self._receipt_window
+                    and all(0 <= n <= rate * self._receipt_window / 60 + 1
+                        for n, rate in zip(extra, view.rate))):
+                self.notes.append(f"Income verified with production during OCR: {pair(change)} "
+                                  f"vs {pair(old.amount)} at {pair(view.rate)}/min; cooldown {clock(cd)}.")
+                self.pending = None
+                self.after = view
+                self.confirmed = True
+                self.outcome = "verified"
+                return self._leave(now)
 
         one_extra = (all(value and value > 0 for value in old.amount)
                      and None not in change
