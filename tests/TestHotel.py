@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from src.hotel.runner import HotelOptions, HotelRunner
-from src.hotel.session import HotelExit
+from src.hotel.session import GlobalSession, HotelExit
 from src.hotel.vision import (
     BeaconTarget, DoorTarget, HotelObservation as Obs, HotelVision, OcrBox, RewardCard, ShopCard, ShopScan,
 )
@@ -337,6 +337,17 @@ class HotelRunnerTest(unittest.TestCase):
             session, _ = self.play([(obs, 1), (Obs("start_prompt", interact_label="checkout"), 1)])
             self.assertEqual(session.inputs[0][0], "turn")
             self.assertGreater(session.inputs[0][1], 0)
+
+
+class HotelLogTest(unittest.TestCase):
+    def test_screen_text_never_carries_the_uid(self):
+        session = GlobalSession.__new__(GlobalSession)
+        session.task = Mock()
+        session.status("menu (obtained | uid:12345 | 107ms)")
+        session.log("menu", "UID:12345")
+        written = str(session.task.mock_calls)
+        self.assertNotIn("12345", written)
+        self.assertIn("UID:****", written)
 
 
 class HotelTaskTest(unittest.TestCase):

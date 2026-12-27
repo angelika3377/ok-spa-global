@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import time
+from pathlib import Path
+from types import SimpleNamespace
+import cv2
+import numpy as np
 
 from ok import Logger
 
@@ -34,7 +38,7 @@ INPUT_POINT = (0.5, 0.486)
 DIALOG_REGION = (0.24, 0.32, 0.76, 0.70)
 FIELD_REGION = (0.33, 0.455, 0.67, 0.515)
 
-NAVIGATION_TIMEOUT = 20.0
+NAVIGATION_TIMEOUT = 65.0
 RESULT_TIMEOUT = 8.0
 
 _STATUS_BUCKETS = (
@@ -58,10 +62,10 @@ class AutoRedeemCodeTask(ForegroundGuard, MyBaseTask):
         self.name = "Auto Redeem Codes"
         self.description = (
             "From the game, open Settings > Account > Redemption Code, enter each "
-            "code, verify the field text and confirm it once. Active China-server codes "
-            "come from a continuously updated 9game guide post, with four built-in "
+            "code, verify the field text and confirm it once. Active Global codes "
+            "come from a GamesRadar Global guide, with four built-in "
             "codes and an optional custom list as fallback and supplement. Rewards are "
-            "delivered by in-game mail. Requires the Simplified Chinese UI, a 16:9 "
+            "delivered by in-game mail. Requires English or Simplified Chinese UI, a 16:9 "
             "foreground game window and manual start. A result is marked successful "
             "only when the game shows a recognized success message; other submissions "
             "are reported as unconfirmed, already used, invalid/expired or failed."
@@ -78,11 +82,11 @@ class AutoRedeemCodeTask(ForegroundGuard, MyBaseTask):
                 "are skipped. Leave empty when no extra codes are needed."
             ),
             "Fetch Online Codes": (
-                "Fetch currently listed China-server codes from the continuously updated "
-                "9game post at https://www.9game.cn/baiyinzhicheng/12278924.html before "
+                "Fetch currently listed Global codes from the continuously updated "
+                "GamesRadar Global codes guide before "
                 "starting. If the page is unavailable or has no recognized codes, the "
                 "four built-in codes (SP777, SP888, SP1214, "
-                "SILVERPALACE1214) and Custom Codes are still used."
+                "SILVERGIFT) and Custom Codes are still used."
             ),
         })
         self.last_report = None
@@ -191,6 +195,11 @@ class AutoRedeemCodeTask(ForegroundGuard, MyBaseTask):
 
     def _is_dialog(self, boxes):
         texts = [self._compact(box) for box in boxes]
+        words = {text.lower() for text in texts}
+        if any(word.startswith(("enterredemptioncode", "enterredeemcode", "pleaseenterredemptioncode", "inputredemptioncode")) for word in words):
+            return True
+        if words & {"redemptioncode", "redeemcode", "coderedemption"} and "cancel" in words and words & {"confirm", "redeem"}:
+            return True
         if any("输入兑换码" in text for text in texts):
             return True
         return any("确认" in text for text in texts) and any("取消" in text for text in texts)
@@ -210,6 +219,36 @@ class AutoRedeemCodeTask(ForegroundGuard, MyBaseTask):
             if "A" <= character <= "Z" or "0" <= character <= "9"
         )
 
+    def _matches_code(self, frame, code):
+        """The blinking text cursor behind the code can be read as I or L."""
+        observed = self._field_text(frame)
+        return observed in (code, code + "I", code + "L"), observed
+
+    def _hint(self, frame):
+        """Return ``(message, Confirm box)`` of the English result window, or ``None``."""
+        boxes = self._dialog_ocr(frame)
+        words = [self._compact(box).lower() for box in boxes]
+        if "hint" not in words or "cancel" in words or words.count("confirm") != 1:
+            return None
+        message = " ".join(
+            str(box.name).strip()
+            for box, word in sorted(zip(boxes, words), key=lambda item: (item[0].y, item[0].x))
+            if word not in ("hint", "confirm")
+        )
+        return message, boxes[words.index("confirm")]
+
+    def _dismiss_hint(self):
+        """Close the result window; its Confirm only acknowledges the message."""
+        for _ in range(3):
+            frame = self.next_frame()
+            hint = self._hint(frame)
+            if hint is None:
+                return True
+            if not self._click_box(hint[1], frame):
+                return False
+            self.sleep(0.5)
+        return self._hint(self.next_frame()) is None
+
     def _scan_result(self, frame):
         boxes = self.ocr(frame=frame, threshold=OCR_THRESHOLD) or []
         for box in boxes:
@@ -219,6 +258,45 @@ class AutoRedeemCodeTask(ForegroundGuard, MyBaseTask):
         return "unknown"
 
     # -------------------------------------------------------------- navigation
+    def _english_entry(self, frame):
+        h, w = frame.shape[:2]
+        boxes = self.ocr(frame=frame, threshold=.65, log=False, screenshot=False) or []
+        items = [(self._compact(box).lower(), *self._box_center(box, frame), box) for box in boxes]
+        labels = {t for t, x, y, _ in items}
+        if "settings" in labels:
+            rows = [y for t, x, y, _ in items if t in ("redemptioncode", "redeemcode") and x < .45]
+            if rows:
+                go = [b for t, x, y, b in items if t == "go" and x > .60 and abs(y-rows[0]) < .025]
+                return ("redeem", go[0]) if len(rows) == len(go) == 1 else None
+            if "account" in labels:
+                return None
+            state, name, region = "account", "1094_32", (890, 0, 1240, 130)
+        elif len(labels & {"cityaffairs", "agenda", "revelation", "phaseplan", "inventory", "commissions"}) >= 3:
+            state, name, region = "settings", "1528_297", (1460, 245, 1750, 410)
+        else:
+            return None
+        root = Path(__file__).resolve().parents[2] / "assets/templates"
+        path = next(root.glob("*_1920x1080_" + name + ".png"), None)
+        if path is None:
+            return None
+        icon = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), 0)
+        if state == "account":
+            icon = icon[15:48, 22:64]
+        x, y, r, b = region
+        crop = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (1920, 1080))[y:b, x:r]
+        best = .73 if state == "account" else .80
+        hit = None
+        for scale in (.8, .9, 1., 1.05, 1.1, 1.15, 1.2, 1.25):
+            target = cv2.resize(icon, None, fx=scale, fy=scale)
+            _, score, _, (dx, dy) = cv2.minMaxLoc(cv2.matchTemplate(crop, target, cv2.TM_CCOEFF_NORMED))
+            if score > best:
+                best = score
+                hit = state, SimpleNamespace(x=(x+dx)*w/1920, y=(y+dy)*h/1080,
+                    width=target.shape[1]*w/1920, height=target.shape[0]*h/1080)
+        if hit is None and state == "account":
+            return "settings_page", None  # Another tab is open and its icon was not found.
+        return hit
+
     def _observe_ui(self, frame=None):
         """Classify one frame as dialog / redeem row / account tab / settings."""
         if frame is None:
@@ -226,6 +304,9 @@ class AutoRedeemCodeTask(ForegroundGuard, MyBaseTask):
         central = self._dialog_ocr(frame)
         if self._is_dialog(central):
             return "dialog", frame, None, central
+        english = self._english_entry(frame)
+        if english:
+            return english[0], frame, english[1], central
         for state, template in (
             ("redeem", REDEEM_ENTRY_TEMPLATE),
             ("account", ACCOUNT_TEMPLATE),
@@ -254,6 +335,7 @@ class AutoRedeemCodeTask(ForegroundGuard, MyBaseTask):
         settings_clicks = 0
         account_clicks = 0
         redeem_clicks = 0
+        tab_steps = 0
         state, frame, box, _ = self._observe_ui()
         while time.monotonic() < deadline:
             if state == "dialog":
@@ -272,7 +354,15 @@ class AutoRedeemCodeTask(ForegroundGuard, MyBaseTask):
                 if not self._click_box(box, frame):
                     return False
                 account_clicks += 1
-                state, frame, box, _ = self._wait_state({"account", "redeem"}, 3.0)
+                state, frame, box, _ = self._wait_state({"redeem", "dialog"}, 6.0)
+                continue
+            if state == "settings_page":
+                if tab_steps >= 9 or not self._input_allowed():
+                    break
+                self.send_key("e", down_time=KEY_HOLD_SECONDS, after_sleep=0.5)
+                tab_steps += 1
+                state, frame, box, _ = self._wait_state(
+                    {"redeem", "dialog", "account", "settings_page"}, 2.0)
                 continue
             if state == "settings":
                 if settings_clicks >= 2:
@@ -280,7 +370,8 @@ class AutoRedeemCodeTask(ForegroundGuard, MyBaseTask):
                 if not self._click_box(box, frame):
                     return False
                 settings_clicks += 1
-                state, frame, box, _ = self._wait_state({"account", "redeem"}, 3.5)
+                state, frame, box, _ = self._wait_state(
+                    {"account", "redeem", "settings_page"}, 3.5)
                 continue
             remaining = deadline - time.monotonic()
             if escape_count >= 8 or remaining < 0.35:
@@ -289,7 +380,7 @@ class AutoRedeemCodeTask(ForegroundGuard, MyBaseTask):
                 return False
             escape_count += 1
             state, frame, box, _ = self._wait_state(
-                {"dialog", "redeem", "account", "settings"},
+                {"dialog", "redeem", "account", "settings", "settings_page"},
                 min(1.2, max(0.1, deadline - time.monotonic())),
             )
         return False
@@ -301,8 +392,8 @@ class AutoRedeemCodeTask(ForegroundGuard, MyBaseTask):
             if not self._type_code(code):
                 return False
             frame = self.next_frame()
-            observed = self._field_text(frame)
-            if observed == code:
+            matches, observed = self._matches_code(frame, code)
+            if matches:
                 return True
             self.log_warning(
                 f"Code field check did not match on attempt {attempt + 1} "
@@ -316,11 +407,11 @@ class AutoRedeemCodeTask(ForegroundGuard, MyBaseTask):
         boxes = self._dialog_ocr(frame)
         if not self._is_dialog(boxes):
             return False
-        if self._field_text(frame) != code:
+        if not self._matches_code(frame, code)[0]:
             self.log_warning("The code field changed before confirmation; no click was sent.")
             return False
         confirm_box = next(
-            (box for box in boxes if "确认" in self._compact(box)), None
+            (box for box in boxes if "确认" in self._compact(box) or self._compact(box).lower() in {"confirm", "redeem"}), None
         )
         if confirm_box is None:
             return False
@@ -332,6 +423,13 @@ class AutoRedeemCodeTask(ForegroundGuard, MyBaseTask):
             frame = self.next_frame()
             status = self._scan_result(frame)
             if status != "unknown":
+                return status
+            hint = self._hint(frame)
+            if hint is not None:
+                status = classify_redemption_text(hint[0])
+                if status == "unknown":
+                    self.log_warning(f"Unrecognised redemption message: {hint[0]}")
+                    return "unconfirmed"
                 return status
             if not self._is_dialog(self._dialog_ocr(frame)):
                 return "dialog_closed"
@@ -449,6 +547,10 @@ class AutoRedeemCodeTask(ForegroundGuard, MyBaseTask):
                     status = self._wait_result()
                     report[status].append(code)
                     self.log_info(f"Redeem code {code}: {status}.")
+                    if not self._dismiss_hint():
+                        report["skipped"].extend(codes[index + 1:])
+                        self.log_warning("The result window did not close; remaining codes were not entered.")
+                        break
                     if index < len(codes) - 1:
                         if not self._settle_after_result():
                             report["skipped"].extend(codes[index + 1:])

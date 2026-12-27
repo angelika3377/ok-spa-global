@@ -368,6 +368,8 @@ class DailyRewardsRunner:
         self.minimum_wait = 0
         #: The character is inside a gauntlet: Esc and city navigation make no sense there.
         self.in_gauntlet = False
+        #: Fighting the Weekly Boss, whose reward pages look different.
+        self.weekly = False
         self._training_entered = False
         # A multi-pass daily plan can call the same runner more than once.  In
         # that case a section outside this call is not "disabled"; the caller
@@ -758,7 +760,10 @@ class DailyRewardsRunner:
                 return
             point = (x, y)
         self._click(*point)
-        if GAUNTLET_CATEGORY.get(target, "Daily Routine") != "Daily Routine":
+        self._run_gauntlet_card(target, auto)
+
+    def _run_gauntlet_card(self, target, auto, from_target=False):
+        if from_target or GAUNTLET_CATEGORY.get(target, "Daily Routine") != "Daily Routine":
             self._open_gauntlet_category(target)
         card = self._stable(lambda img: self.reader.vitality_card(img, target),
                             f"Could not verify {target} Go.", timeout=12)
@@ -777,7 +782,10 @@ class DailyRewardsRunner:
             self._await_player_at_gauntlet(target)
         self._approach_gauntlet(target)
         if auto:
-            self._train(target)
+            if from_target:
+                self._train(target, collect_roam=False)
+            else:
+                self._train(target)
 
     def _fight(self, tasks):
         """Fight and reach the reward; return the page the player already opened, if any."""
@@ -845,6 +853,10 @@ class DailyRewardsRunner:
         raise RewardsError("Timed out waiting for combat or F Claim Rewards.")
 
     def _opened_by_player(self, img):
+        if self.weekly:
+            if gauntlet.weekly_dialog(self.reader, img) is not None:
+                return "dialog"
+            return "receipt" if gauntlet.weekly_receipt(self.reader, img) is not None else None
         if gauntlet.dialog(self.reader, img) is not None:
             return "dialog"
         return "receipt" if gauntlet.receipt(self.reader, img) is not None else None
@@ -894,7 +906,7 @@ class DailyRewardsRunner:
                 # Only a page that still shows the other choice may be clicked again.
                 self._stable(read, "Selected multiplier not confirmed.")
 
-    def _train(self, target):
+    def _train(self, target, collect_roam=True):
         tasks = self.session.combat_tasks()
         balance = self._stable(lambda img: gauntlet.entry(self.reader, img, target),
                                "Could not verify the activity cost or Vitality.")
@@ -958,6 +970,8 @@ class DailyRewardsRunner:
         self._stable(lambda img: True if self._is_world(img) else None,
                      "World not confirmed after Exit Gauntlet.", timeout=self.loading_timeout)
         self._leave_map_open = self.in_gauntlet = False
+        if not collect_roam:
+            return
         self._open_roam()
         self._collect_roam_rows()
         self._collect_tiers()

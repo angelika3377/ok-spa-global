@@ -201,6 +201,44 @@ class TestAutoRedeemCodeTask(unittest.TestCase):
         with patch("src.tasks.AutoRedeemCodeTask.RESULT_TIMEOUT", 0.0):
             self.assertEqual(task._wait_result(), "unconfirmed")
 
+    HINT = [box("Hint", 930, 400), box("Code redeemed. Please claim your gift from the mailbox.", 640, 510),
+            box("Confirm", 910, 625)]
+
+    def test_english_result_window_is_read_and_closed(self):
+        task = make_task()
+        task.ocr = Mock(return_value=self.HINT)
+        self.assertEqual(task._wait_result(), "success")
+        self.assertFalse(task._is_dialog(self.HINT))
+        task._dialog_ocr = Mock(side_effect=[self.HINT, []])
+        self.assertTrue(task._dismiss_hint())
+        task.click_relative.assert_called_once_with(960 / 1920, 640 / 1080, after_sleep=0.45)
+
+    def test_unknown_english_message_is_unconfirmed_and_logged(self):
+        task = make_task()
+        task.ocr = Mock(return_value=[self.HINT[0], box("Some new wording", 640, 510), self.HINT[2]])
+        self.assertEqual(task._wait_result(), "unconfirmed")
+        self.assertIn("Some new wording", task.log_warning.call_args.args[0])
+
+    def test_a_question_with_cancel_is_never_confirmed_as_a_hint(self):
+        task = make_task()
+        task.ocr = Mock(return_value=[*self.HINT, box("Cancel", 740, 625)])
+        self.assertIsNone(task._hint(frame()))
+
+    def test_text_cursor_behind_the_code_is_accepted(self):
+        task = make_task()
+        for read, expected in (("SP777", True), ("SP777I", True), ("SP7771", False), ("SP77", False)):
+            task._field_text = Mock(return_value=read)
+            self.assertIs(task._matches_code(frame(), "SP777")[0], expected)
+
+    def test_other_settings_tab_is_left_with_e(self):
+        task = make_task()
+        entry = box("Go", 1606, 590, 44, 33)
+        task._observe_ui = Mock(return_value=("settings_page", frame(), None, []))
+        task._wait_state = Mock(side_effect=[("settings_page", frame(), None, []),
+                                            ("redeem", frame(), entry, []), ("dialog", frame(), None, [])])
+        self.assertTrue(task._goto_dialog())
+        self.assertEqual([call.args[0] for call in task.send_key.call_args_list], ["e", "e"])
+
     def test_collect_codes_orders_online_builtin_and_custom(self):
         task = make_task()
         task.config = {
@@ -251,6 +289,7 @@ class TestAutoRedeemCodeTask(unittest.TestCase):
         task._enter_and_verify = Mock(return_value=True)
         task._confirm = Mock(return_value=True)
         task._wait_result = Mock(side_effect=["success", "already_used"])
+        task._dismiss_hint = Mock(return_value=True)
         task._settle_after_result = Mock(return_value=True)
         with patch("src.task_diagnostics.record_diagnostic"):
             self.assertTrue(task.run())
@@ -273,6 +312,7 @@ class TestAutoRedeemCodeTask(unittest.TestCase):
         task._enter_and_verify = Mock(return_value=True)
         task._confirm = Mock(return_value=True)
         task._wait_result = Mock(return_value="failed")
+        task._dismiss_hint = Mock(return_value=True)
         with patch("src.task_diagnostics.record_diagnostic"):
             self.assertFalse(task.run())
         self.assertEqual(task.last_report["failed"], ["SP777"])

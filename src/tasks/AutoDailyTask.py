@@ -23,16 +23,17 @@ from src.coffee.engine import CoffeeExit
 from src.coffee.leave import leave_coffeehouse
 from src.daily import ModuleResult, build_report, report_filename, write_report
 from src.daily_extras import DailyExtrasRunner
+from src.daily_menu_rewards import MenuRewardsRunner
 from src.daily_plan import (
     DAILY_STEPS, DEFAULT_PLAN_ORDER, GROUP_BY_ID, LEGACY_MASTER_KEY, ORDER_KEY,
     PROGRESS_CURRENT_KEY, PROGRESS_DONE_KEY, PROGRESS_TOTAL_KEY,
-    STEP_BY_ID, STEP_CONFIG_KEYS, VERSION_KEY, complete_order, enabled_steps, execution_groups,
-    migrate_plan, step_reason_key, step_state_key, validate_order,
+    STEP_BY_ID, STEP_CONFIG_KEYS, VERSION_KEY, enabled_steps, execution_groups,
+    migrate_plan, step_reason_key, step_state_key, complete_order, validate_order,
 )
 from src.daily_rewards import DailyRewardsRunner, TaskRewardsSession, report_text
 from src.diagnostic_log import record_diagnostic
 from src.event_log import record_event
-from src import training_options
+from src import gift_plan, training_options
 from src.training import TrainingReport, TrainingRunner, training_report_text
 from src.task_icons import task_icon
 from src.task_control import is_task_cancel, task_is_disabled
@@ -88,6 +89,9 @@ class AutoDailyTask(AutoEstateTask):
             "Battle Timeout (s)": 300,
         })
         self.default_config.update(training_options.TRAINING_DEFAULTS)
+        self.default_config[gift_plan.PLAN_KEY] = gift_plan.defaults()
+        self.config_type[gift_plan.PLAN_KEY] = {"hidden": True}
+        self.config_description[gift_plan.SWITCH] = "Configure recipients and gift limits in Daily Tasks."
         training_options.configure(self)
         self.config_description.update({
             "Claim Daily Rewards": "Legacy compatibility setting. It is applied only once "
@@ -144,7 +148,7 @@ class AutoDailyTask(AutoEstateTask):
         self.config_type.update({
             key: {"hidden": True}
             for key in (
-                LEGACY_MASTER_KEY, "Run City Estate Income", ORDER_KEY, VERSION_KEY,
+                LEGACY_MASTER_KEY, "Run City Estate Income", ORDER_KEY, VERSION_KEY, gift_plan.SWITCH,
             )
         })
         self.config_type.update({
@@ -176,8 +180,9 @@ class AutoDailyTask(AutoEstateTask):
         if key == "Vitality Destination":
             return None if value in ("Off", *VITALITY_TARGETS) else "Unknown Vitality destination."
         if key == ORDER_KEY:
-            # An order saved before a step existed is completed later, never thrown away.
             return validate_order(complete_order(value))
+        if key == gift_plan.PLAN_KEY:
+            return gift_plan.invalid(value)
         if key in {*STEP_CONFIG_KEYS, LEGACY_MASTER_KEY}:
             if not isinstance(value, bool):
                 return f"{key} must be true or false."
@@ -324,11 +329,10 @@ class AutoDailyTask(AutoEstateTask):
             reasons=reasons,
         )
 
-    def _run_extras(self, sections=None):
+    def _run_extras(self, sections=None, menu=False):
         selected = list(self._extra_sections() if sections is None else sections)
-        runner = DailyExtrasRunner(TaskRewardsSession(self),
-                                   sections=selected,
-                                   report_unselected=False)
+        runner = (MenuRewardsRunner if menu else DailyExtrasRunner)(
+            TaskRewardsSession(self), sections=selected, report_unselected=False)
         report = runner.run()
         status = ("failed" if report.outcome == "failed"
                   else report.outcome if report.outcome in ("completed", "partial", "stopped")
@@ -346,7 +350,7 @@ class AutoDailyTask(AutoEstateTask):
                 reasons.setdefault(
                     name, str(report.reason) or "The task was stopped; no further input was sent.")
         return ModuleResult(
-            module="daily_extras",
+            module="menu_rewards" if menu else "daily_extras",
             status=status,
             success=status == "completed",
             outcome=summary,
@@ -462,6 +466,9 @@ class AutoDailyTask(AutoEstateTask):
             return self._module_result(bool(estate_ok))
         if kind == "rewards":
             return self._run_rewards(members)
+        if kind == "gifts":
+            from src.daily_gifts import GiftRunner
+            return GiftRunner(TaskRewardsSession(self)).run(self.config)
         if kind == "training":
             target = self.config.get("Vitality Destination", "Off")
             if target != "Off":
@@ -481,6 +488,8 @@ class AutoDailyTask(AutoEstateTask):
             )
         if kind == "coffee":
             return self._run_coffee(members[0])
+        if kind == "menu":
+            return self._run_extras(members, menu=True)
         return self._run_extras(members)
 
     def _stopped_group_result(self, module, label, members):

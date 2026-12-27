@@ -65,6 +65,11 @@ class CardSession(ForegroundSession):
         # foreground input backend; callers pass the post-click settle delay.
         super().click(x, y, delay=delay)
 
+    def move(self, x, y):
+        """Move the pointer to a reference coordinate without clicking."""
+        self._ensure_running()
+        self.task.move_relative(x / REF_WIDTH, y / REF_HEIGHT)
+
     def key_down(self, name):
         self._ensure_running()
         self.task.send_key_down(name)

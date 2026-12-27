@@ -1380,17 +1380,17 @@ msgstr "自动兑换兑换码"
 
 msgid ""
 "From the game, open Settings > Account > Redemption Code, enter each code, "
-"verify the field text and confirm it once. Active China-server codes come "
-"from a continuously updated 9game guide post, with four built-in codes and "
-"an optional custom list as fallback and supplement. Rewards are delivered by"
-" in-game mail. Requires the Simplified Chinese UI, a 16:9 foreground game "
-"window and manual start. A result is marked successful only when the game "
-"shows a recognized success message; other submissions are reported as "
-"unconfirmed, already used, invalid/expired or failed."
+"verify the field text and confirm it once. Active Global codes come from a "
+"GamesRadar Global guide, with four built-in codes and an optional custom "
+"list as fallback and supplement. Rewards are delivered by in-game mail. "
+"Requires English or Simplified Chinese UI, a 16:9 foreground game window and"
+" manual start. A result is marked successful only when the game shows a "
+"recognized success message; other submissions are reported as unconfirmed, "
+"already used, invalid/expired or failed."
 msgstr ""
-"从游戏内依次打开设置 > 账户 > "
-"兑换码，输入每个兑换码，核对输入框文字后点击一次确认。国服有效兑换码来自九游持续更新的兑换码合集，并以四个内置兑换码和可自定义的补充列表作为回退与补充。奖励通过游戏内邮件发放。需要简体中文界面、16:9"
-" 前台游戏窗口并手动启动。只有游戏明确显示可识别的成功提示时才会记为成功；其余提交会如实报告为未确认、已使用、无效或过期、失败。"
+"从游戏内依次打开设置 > 账户 > 兑换码，输入每个兑换码，核对输入框文字后点击一次确认。国际服有效兑换码来自 "
+"GamesRadar，并以四个内置兑换码和可自定义的补充列表作为回退与补充。奖励通过游戏内邮件发放。需要英语或简体中文界面、16:9 "
+"前台游戏窗口并手动启动。只有游戏明确显示可识别的成功提示时才会记为成功；其余提交会如实报告为未确认、已使用、无效或过期、失败。"
 
 msgid "Custom Codes"
 msgstr "补充兑换码"
@@ -1407,14 +1407,13 @@ msgstr ""
 "在线/内置列表之后额外兑换的兑换码。多个兑换码可用逗号、分号或空格分隔；每个仅限 4–32 位字母和数字。输入会转为大写并自动去重；不需要补充时留空。"
 
 msgid ""
-"Fetch currently listed China-server codes from the continuously updated "
-"9game post at https://www.9game.cn/baiyinzhicheng/12278924.html before "
-"starting. If the page is unavailable or has no recognized codes, the four "
-"built-in codes (SP777, SP888, SP1214, SILVERPALACE1214) and Custom Codes are"
-" still used."
+"Fetch currently listed Global codes from the continuously updated GamesRadar"
+" Global codes guide before starting. If the page is unavailable or has no "
+"recognized codes, the four built-in codes (SP777, SP888, SP1214, SILVERGIFT)"
+" and Custom Codes are still used."
 msgstr ""
-"启动前从九游持续更新的国服兑换码合集 https://www.9game.cn/baiyinzhicheng/12278924.html "
-"获取当前列出的兑换码。若网页无法访问或未识别到兑换码，仍会使用四个内置兑换码（SP777、SP888、SP1214、SILVERPALACE1214）以及补充兑换码。"
+"启动前从 GamesRadar 国际服兑换码合集 "
+"获取当前列出的兑换码。若网页无法访问或未识别到兑换码，仍会使用四个内置兑换码（SP777、SP888、SP1214、SILVERGIFT）以及补充兑换码。"
 
 msgid "Custom Codes must be a line of text."
 msgstr "补充兑换码必须是一行文本。"
@@ -1522,6 +1521,30 @@ msgstr "救星的援手"
 msgid "Witness's Verdict"
 msgstr "证人的裁决"
 
+msgid "Child Session Game Resolution"
+msgstr "子会话游戏分辨率"
+
+msgid "Keep Game Resolution"
+msgstr "保持游戏自身分辨率"
+
+msgid "在子会话里通过官方启动器启动游戏后，是否把游戏窗口的客户区调整为指定分辨率。默认「保持游戏自身分辨率」，不调整窗口；选择具体分辨率后只调整本次运行时的窗口大小，不修改游戏自己的显示设置，也不影响主会话。"
+msgstr "在子会话里通过官方启动器启动游戏后，是否把游戏窗口的客户区调整为指定分辨率。默认「保持游戏自身分辨率」，不调整窗口；选择具体分辨率后只调整本次运行时的窗口大小，不修改游戏自己的显示设置，也不影响主会话。"
+
+msgid "Partner Gift Plan"
+msgstr "同谋赠礼计划"
+
+msgid "Send Partner Gifts"
+msgstr "同谋赠礼"
+
+msgid "Configure recipients and gift limits in Daily Tasks."
+msgstr "在日常任务中设置收礼人和赠礼上限。"
+
+msgid "Invalid partner gift settings."
+msgstr "同谋赠礼设置无效。"
+
+msgid "Invalid partner, daily target or gift permission."
+msgstr "同谋、每日目标或礼物许可无效。"
+
 msgid "Auto Skill Dial"
 msgstr "自动技能表盘"
 
@@ -1589,8 +1612,47 @@ msgstr "对话只有一个选项时按 F 选择。有两个或更多选项，或
 msgid "Pick Only Answer must be true or false."
 msgstr "「自动选择唯一选项」必须为开或关。"
 
+msgid "Run Coffeehouse Peak Service"
+msgstr "运行咖啡馆高峰营业"
+
 msgid "Run Coffeehouse Standard Service"
 msgstr "运行咖啡馆标准营业"
 
-msgid "Run Coffeehouse Peak Service"
-msgstr "运行咖啡馆高峰营业"
+msgid "Luna Grace after login"
+msgstr "登录后领取月卡奖励"
+
+msgid "Claim Reputation Rewards"
+msgstr "领取声望奖励"
+
+msgid "Claim Achievement Rewards"
+msgstr "领取成就奖励"
+
+msgid "Start with Current Party"
+msgstr "使用当前队伍开始"
+
+msgid "Sell Weaker Informants"
+msgstr "出售较弱的知情者"
+
+msgid "Use Wax Seals"
+msgstr "使用火漆印章"
+
+msgid "English client: with full slots, sell a held Informant when an offer is clearly stronger. Fated and unknown Informants are never sold."
+msgstr "仅英文客户端：槽位已满且商店中有明显更强的知情者时，出售一名较弱的。宿命和未知的知情者不会出售。"
+
+msgid "English client: buy Wax Seals whose effect is known, with Insider Info only, and use them on cards in your hand. Seals that destroy cards or change their suit are not bought."
+msgstr "仅英文客户端：只用秘密线索购买效果已知的火漆印章，并用在手牌上。不购买会摧毁传闻或改变花色的印章。"
+
+msgid "Play at 2x Speed"
+msgstr "两倍速出牌"
+
+msgid "Click the speed button of the table once when it shows 1.0x. The game keeps the speed; turning this off does not switch it back."
+msgstr "牌桌显示 1.0x 时点击一次倍速按钮。游戏会记住倍速，关闭此项不会切回。"
+
+msgid "Claim Weekly Reward for 60 Vitality"
+msgstr "消耗 60 体力领取周本奖励"
+
+msgid "Press Start Battle on the Partners page."
+msgstr "在队伍页面点击开始战斗。"
+
+msgid "Claims once per run. Never refills."
+msgstr "每次运行只领取一次，从不补充体力。"

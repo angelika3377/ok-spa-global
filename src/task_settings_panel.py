@@ -147,6 +147,21 @@ TASK_SETTINGS: dict[str, dict] = {
                 tip_zh="开启后每次领取奖励消耗 5 行程；默认关闭。",
                 tip_en="Claims the chests after a won match for 5 Free Time each.",
             ),
+            _field(
+                "Sell Weaker Informants", "出售较弱的知情者", "Sell weaker Informants", kind="bool",
+                tip_zh="仅英文客户端：槽位已满且商店中有明显更强的知情者时，出售一名较弱的。",
+                tip_en="English client: with full slots, sells one for a clearly stronger offer.",
+            ),
+            _field(
+                "Use Wax Seals", "使用火漆印章", "Buy and use Wax Seals", kind="bool",
+                tip_zh="仅英文客户端：用秘密线索购买效果已知的火漆印章，并用在手牌上。",
+                tip_en="English client: buys Wax Seals it knows with Insider Info and uses them on your cards.",
+            ),
+            _field(
+                "Play at 2x Speed", "两倍速出牌", "Play cards at 2x speed", kind="bool",
+                tip_zh="牌桌左上角显示 1.0x 时，点击一次切换到 2.0x。",
+                tip_en="Switches the card table to double speed with its own button.",
+            ),
         ),
         "note_zh": "每领取一次奖励消耗 5 行程。",
         "note_en": "Each chest costs 5 Free Time.",
@@ -313,6 +328,11 @@ TASK_SETTINGS: dict[str, dict] = {
         "summary_zh": "检测到游戏登录界面时自动点击屏幕。",
         "summary_en": "Automatically clicks the screen when the game login screen is detected.",
         "fields": (
+            _field(
+                "Luna Grace after login", "登录后领取月卡奖励", "Luna’s Grace after login", kind="bool",
+                tip_zh="登录后自动领取已生效的月卡奖励。",
+                tip_en="Claim the active monthly pass reward after automatic login.",
+            ),
             _field(
                 "Match Threshold", "登录界面识别阈值", "Login screen threshold", minimum=0, maximum=1,
                 tip_zh="识别登录界面的图像匹配阈值。",

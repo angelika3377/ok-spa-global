@@ -22,6 +22,15 @@ The navigation implementation was adapted to ok-spa's foreground guard,
 drivers, and resume behavior. The upstream rules are not presented as being
 covered by ok-spa's AGPL-3.0-or-later license.
 
+## Royal Equestrian Tournament
+
+The steering in src/riding_steering.py and the HUD matching in src/riding.py
+adapt [riding.py by Xicheng-Z and contributors](https://github.com/Xicheng-Z/ok-sp/blob/ab254a6da7b27aad7bba234e81be4ef30bef4144/src/daily_flow/modules/riding.py)
+for English menu recognition and guarded keyboard input. This revision includes
+the [AGPL-3.0 license](https://github.com/Xicheng-Z/ok-sp/blob/ab254a6da7b27aad7bba234e81be4ef30bef4144/LICENSE).
+The six HUD crops in assets/riding come from the same revision's
+assets/templates/sp_auto_ride_* files. Game UI rights remain with their respective owners.
+
 ## Finisher ring and F quick-time disc
 
 `src/f_prompt_vision.py` and the hold/tap sequence in
@@ -40,3 +49,6 @@ patch, and its rights remain with the respective rights holders.
 `src/hotel/rewards.py` was adapted from `src/daily_flow/modules/hotel_free.py`
 at commit `79933a43d43a4dc3643b22079f555eed9e5b9a1d`, also under the repository's AGPL-3.0 `LICENSE`. No upstream
 asset was copied for it.
+
+The step order of `src/daily_menu_rewards.py` (Reputation and achievement rewards) follows
+`src/daily_flow/modules/menu_rewards.py` of ok-sp, also AGPL-3.0. No templates were copied.

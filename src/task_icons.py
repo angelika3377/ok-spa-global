@@ -14,6 +14,8 @@ TASK_ICON_DIR = Path(__file__).resolve().parents[1] / "icons" / "tasks"
 # Logical artwork key -> task class name.  Keeping the map here makes it easy
 # for tests to prove that every built-in task has a real, renderable file.
 TASK_ICON_KEYS = {
+    "AutoBountyTask": "bounty",
+    "AutoMapTravelTask": "travel",
     "AutoDailyTask": "daily",
     "AutoEstateTask": "estate",
     "AutoCardGameTask": "cardgame",

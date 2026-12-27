@@ -5,6 +5,7 @@ from ok import Logger
 from src.coffee.adapter import CoffeeSession
 from src.coffee.engine import CoffeeExit
 from src.diagnostic_log import record_diagnostic
+from src.foreground_session import redact_uid
 from src.hotel.entry import DIFFICULTIES, LEVELS, MANUAL
 from src.hotel.session import HotelExit, HotelSession, ocr_rows
 from src.task_icons import task_icon
@@ -25,7 +26,7 @@ class BureauTask(ForegroundGuard, MyBaseTask):
         except Exception as exc:
             if is_task_cancel(exc):
                 raise
-            message = str(exc)
+            message = redact_uid(str(exc))
             if not isinstance(exc, (RuntimeError, CoffeeExit, HotelExit)):
                 logger.exception(exc)
                 message = (f"{self.name} stopped after {type(exc).__name__}; "

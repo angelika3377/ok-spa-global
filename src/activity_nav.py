@@ -22,6 +22,10 @@ class NavigationError(RuntimeError):
     """The navigation cannot continue safely."""
 
 
+class MultipleMatchesError(NavigationError):
+    """A template that must be unique was found more than once."""
+
+
 _TEMPLATE_DIR = Path(__file__).resolve().parent.parent / "assets" / "navigation" / "templates"
 _TEMPLATE_RE = re.compile(r"^sp_auto_(.+)_1920x1080_\d+_\d+\.png$")
 _TEMPLATES: dict[str, np.ndarray] | None = None
@@ -177,7 +181,7 @@ def make_hit(frame: np.ndarray):
                 continue
             found.append((x, y))
             if len(found) > 1:
-                raise NavigationError(f"视觉目标存在多个匹配：{key}")
+                raise MultipleMatchesError(f"视觉目标存在多个匹配：{key}")
             covered[
                 max(0, y - template_height + 1):y + template_height,
                 max(0, x - template_width + 1):x + template_width,

@@ -1,4 +1,4 @@
-"""Shop allowlist. Never buy seals or click an unrecognised offer."""
+"""Shop allowlist. Never click an unrecognised offer; seals are bought by ``seals``."""
 
 import re
 
@@ -34,19 +34,25 @@ KNOWN = set(WEIGHTS) | set(LAGER)
 OFFER_BUTTONS = ((857, 476), (1397, 476), (857, 698), (1397, 698))
 
 
-def offers(st, ls):
+def offers(st, ls, slots=None):
+    """Wanted offers, best first. ``slots`` replaces the number of free slots."""
     held = names(st)
-    slots = st.get('slots', 6) - len(held)
+    # Count every held card: unknown ones share one name, so ``held`` is too short.
+    if slots is None:
+        slots = st.get('slots', 6) - len(st['knowers'])
     rnd = int((st.get('cur_round') or '1/1').split('/')[0])
     rows = []
     english = english_shop.is_shop(ls)
     for x, y in OFFER_BUTTONS:
         if english:
-            n, edition = english_shop.card(*english_shop.offer(ls, x, y), LAGER)
+            title, text = english_shop.offer(ls, x, y)
+            n, edition = english_shop.card(title, text, LAGER)
             if n in LAGER:
                 desc = '提升' + LAGER[n][0]  # The effect text was checked already.
             else:
                 desc = {'fear': '恐惧:', 'cunning': '狡猾:', 'delight': '愉悦:', 'joy': '愉悦:', 'fated': '宿命:'}.get(edition, '')
+                if english_shop.is_fated(text) and '宿命' not in desc:
+                    desc += '宿命:'
             row = _rated(st, n, desc, x, y, held, slots, rnd, ENGLISH_WEIGHTS)
             if row:
                 rows.append(row)
@@ -123,12 +129,29 @@ def _rated(st, n, desc, x, y, held, slots, rnd, weights=WEIGHTS):
             w -= 3
         if slots <= 2 and w < 11:
             w -= 4
-        if '宿命' in desc and w < 10:
-            w -= 3
+        if '宿命' in desc:
+            rec['fate'] = True  # It can never be sold again.
+            if w < 10:
+                w -= 3
     else:
         return None
     if w >= 8:
         return w, n, x, y, rec
+    return None
+
+
+def next_goal(st):
+    """Use only previously verified targets for the same campaign length."""
+    try:
+        index, total = map(int, st["cur_round"].split("/"))
+        history = st["targets"]
+        goals = history.get(total, history.get(str(total), {}))
+        goal = int(goals.get(index+1, goals.get(str(index+1), 0)))
+        current = int(goals.get(index, goals.get(str(index), 0)))
+        if 0 < index < total and current > 0 and goal > 0:
+            return current, goal
+    except (ValueError, KeyError, TypeError, AttributeError):
+        pass
     return None
 
 
@@ -144,4 +167,15 @@ def select_lagers(st, rows):
     main = {name for name in top if played[name] >= 2}
     if len(main) < 2:
         main.update(('成对', '双发'))
-    return [row for row in rows if row[1] not in LAGER or LAGER[row[1]][0] in main]
+    selected = [row for row in rows if row[1] not in LAGER or LAGER[row[1]][0] in main]
+    goal = next_goal(st)
+    if goal and goal[1] > goal[0]:
+        # Prioritize permanent upgrades on the player's frequent hands before a harder round.
+        pressure = min(8, round(6 * (goal[1] / goal[0] - 1)))
+        def priority(row):
+            if row[1] in LAGER:
+                hand = LAGER[row[1]][0]
+                return row[0] + pressure * min(1., played.get(hand, 0) / 2)
+            return row[0]
+        selected.sort(key=priority, reverse=True)
+    return selected

@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import re
 
+from PIL import Image
+
 try:  # imported as ``src.cardgame.pilot``
-    from . import advise, planner
+    from . import advise, planner, seals
     from .errors import CardGameExit, _Stop
     from .runner import (
         DISC_BTN,
@@ -31,6 +33,7 @@ try:  # imported as ``src.cardgame.pilot``
 except ImportError:  # pragma: no cover - direct script-style import
     import advise  # type: ignore
     import planner  # type: ignore
+    import seals  # type: ignore
     from errors import CardGameExit, _Stop  # type: ignore
     from runner import (  # type: ignore
         DISC_BTN,
@@ -56,11 +59,84 @@ except ImportError:  # pragma: no cover - direct script-style import
     )
 
 
+# The speed button of the table (idea: Xicheng-Z/ok-sp, AGPL-3.0).
+SPEED_BOX = (170, 40, 250, 80)
+_SPEED_RE = re.compile(r"([12])\s*[.,]\s*0\s*[x×X]?")
+_SPEED_WAIT = 2.0
+_SPEED_TRIES = 2
+TABLE_CENTER = (960, 540)
+
+
 class CardGamePilot:
     """Play the current match using the runner's OCR/input/state primitives."""
 
     def __init__(self, runner):
         self.runner = runner
+        self._speed_done = not runner.double_speed
+        self._speed_clicks = self._speed_misses = 0
+
+    def _speed(self, lines, frame):
+        """Return (1 or 2, x, y) of the speed button, or None if it cannot be read."""
+        x1, y1, x2, y2 = SPEED_BOX
+
+        def read(found, scale=1, left=0, top=0):
+            for line in found:
+                match = _SPEED_RE.fullmatch(str(line.get("t", "")).strip())
+                x, y = left + line.get("cx", -1) / scale, top + line.get("cy", -1) / scale
+                if match and x1 <= x <= x2 and y1 <= y <= y2:
+                    return int(match[1]), x, y
+            return None
+
+        found = read(lines)
+        if found is None and frame is not None:  # Small text: once more, enlarged.
+            crop = Image.fromarray(frame[y1:y2, x1:x2, ::-1])
+            crop = crop.resize((crop.width * 3, crop.height * 3), Image.Resampling.BICUBIC)
+            found = read(self.runner._ocr_image(crop), 3, x1, y1)
+        return found
+
+    def _speed_up(self, lines, frame):
+        """Switch the table to 2.0x; return True after a click (read the page again).
+
+        The game keeps the speed, so this stops once 2.0x was seen.  A second
+        click on a label that is only slow to change would switch back to 1.0x:
+        wait for the label before another try.
+        """
+        if self._speed_done:
+            return False
+        r = self.runner
+        found = self._speed(lines, frame)
+        if found is None:
+            self._speed_misses += 1
+            if self._speed_misses >= 2:
+                self._speed_done = True
+                r._log("未读出倍速按钮，按当前速度继续")
+            return False
+        speed, x, y = found
+        if speed == 2:
+            self._speed_done = True
+            return False
+        if self._speed_clicks >= _SPEED_TRIES:
+            self._speed_done = True
+            r._log("未能切换到两倍速，按当前速度继续")
+            return False
+        self._speed_clicks += 1
+        r._click(x, y, 0.2)
+        self._park_mouse()  # A highlighted button is harder to read.
+        deadline = r.session.now() + _SPEED_WAIT
+        while r.session.now() < deadline:
+            r._sleep(_CLICK_POLL)
+            found = self._speed((), r._screen())
+            if found and found[0] == 2:
+                self._speed_done = True
+                r._log("已切换到两倍速")
+                break
+        return True
+
+    def _park_mouse(self):
+        """Move the pointer off a button, without clicking."""
+        move = getattr(self.runner.session, "move", None)
+        if callable(move):
+            move(*TABLE_CENTER)
 
     def settle_action(self, action):
         """Wait until OCR acknowledges the clicked action, without clicking again.
@@ -167,12 +243,13 @@ class CardGamePilot:
             )
             if reset:
                 r._log("选牌异常，重置后重新识别")
-                r._click(reset["cx"], reset["cy"])
+                self._reset_selection(reset["cx"], reset["cy"])
             st.pop("selecting", None)
             r._save_state()
             return None
         frame, hand = r._hand()
         expected = hand_size(ls)
+        self._trust_marked(hand)
         if not confident(hand, expected):
             st["unsure"] = st.get("unsure", 0) + 1
             if st["unsure"] < _UNSURE_READS:
@@ -199,6 +276,9 @@ class CardGamePilot:
         st["unsure"] = 0
         if any(card.get("selected") for card in hand):
             raise CardGameExit("已选牌，检查状态")
+
+        if self._speed_up(ls, frame):
+            return None
 
         cards = [card["card"] for card in hand]
         if st.get("cur_round") != rnd:
@@ -232,6 +312,7 @@ class CardGamePilot:
             if st.get("pred"):  # A card was scored differently: note it, to correct the rules later.
                 r._log("得分与计算不符", rnd, "预计", st["pred"], "实际", me, [k.get("name") for k in st.get("knowers", [])])
                 st["pred"] = me
+                st["recheck_owned"] = True  # The next shop shows the real counters.
         if me >= opp:
             st["won_wait"] = st.get("won_wait", 0) + 1
             if st["won_wait"] > 10:
@@ -246,11 +327,14 @@ class CardGamePilot:
             money = r._money()
             st["money"] = money if money is not None and 0 <= money <= 150 else None
             st["balance_round"] = rnd
+        if seals.use_on_hand(r, ls, hand):
+            return None  # The cards or the page changed: read the table again.
         action, idx, best = planner.choose(cards, st, opp - me)
         check_action(action, idx, len(cards), st["disc"])
         r._log(rnd, me, "/", opp, "出弃", st["plays"], st["disc"], " ".join(cards), best["牌型"], best["分数"], action, idx)
         # Never act on a number/hand that changed while we were planning.
         again = r._hand(False)[1]
+        self._trust_marked(again)
         if (
             not confident(again, len(cards))
             or any(card.get("selected") for card in again)
@@ -275,8 +359,46 @@ class CardGamePilot:
         st.setdefault("seen", []).extend(cards[i - 1] for i in idx)
         st["last_discards"] = st["disc"]
         r._save_state()
+        if action == "discard":
+            self._park_mouse()  # The highlighted button hides its new count.
         r._settle_action(action)
         return None
+
+    def _trust_marked(self, hand):
+        """A seal's ornament dims a card: expect a little less from cards marked by us."""
+        marks = self.runner.st.get("marks") or {}
+        for card in hand:
+            if card.get("card") in marks and card["rank_conf"] >= 0.6 and card["suit_conf"] >= 0.45:
+                card["rank_conf"] = max(card["rank_conf"], 0.8)
+                card["suit_conf"] = max(card["suit_conf"], 0.6)
+
+    def _reset_selection(self, x, y):
+        """Click Reset and wait until every card lies flat again.
+
+        A lost click is repeated once, but only if the raised cards did not move.
+        """
+        r = self.runner
+
+        def layout():
+            hand = r._hand(stable=False)[1]
+            return [(card.get("card"), bool(card.get("selected")), card.get("y")) for card in hand]
+
+        before = layout()
+        for _ in range(2):
+            r._click(x, y)
+            flat = 0
+            deadline = r.session.now() + 2.0
+            while True:
+                now = layout()
+                flat = flat + 1 if now and not any(raised for _, raised, _ in now) else 0
+                if flat >= 2:
+                    return
+                if r.session.now() >= deadline:
+                    break
+                r._sleep(_CLICK_POLL)
+            if now != before:
+                break
+        raise CardGameExit("重置选牌未确认，未出牌")
 
     def run(self):
         """Port of pilot.run's page state machine.
@@ -303,7 +425,12 @@ class CardGamePilot:
             if _campaign_page(ls, t) and not (r._english and "点击任意处继续" in t):
                 r._log("交回推关流程", t[:250])
                 return "idle"
-            if "桌边服务" in t and "下一回合" in t:
+            if r.use_seals and r._english and seals.choosing(ls):
+                r._log("关闭未完成的火漆印章选牌")
+                seals.leave(r)
+                st["seal_skip"] = st.get("cur_round") or "?"
+                r._save_state()
+            elif "桌边服务" in t and "下一回合" in t:
                 if not r._shop(ls):
                     return "idle"
                 r._table_click(*SHOP_NEXT, ("下一回合", "桌边服务"), 1.3)

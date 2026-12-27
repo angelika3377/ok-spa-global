@@ -1607,22 +1607,22 @@ msgstr "Auto Redeem Codes"
 
 msgid ""
 "From the game, open Settings > Account > Redemption Code, enter each code, "
-"verify the field text and confirm it once. Active China-server codes come "
-"from a continuously updated 9game guide post, with four built-in codes and "
-"an optional custom list as fallback and supplement. Rewards are delivered by"
-" in-game mail. Requires the Simplified Chinese UI, a 16:9 foreground game "
-"window and manual start. A result is marked successful only when the game "
-"shows a recognized success message; other submissions are reported as "
-"unconfirmed, already used, invalid/expired or failed."
+"verify the field text and confirm it once. Active Global codes come from a "
+"GamesRadar Global guide, with four built-in codes and an optional custom "
+"list as fallback and supplement. Rewards are delivered by in-game mail. "
+"Requires English or Simplified Chinese UI, a 16:9 foreground game window and"
+" manual start. A result is marked successful only when the game shows a "
+"recognized success message; other submissions are reported as unconfirmed, "
+"already used, invalid/expired or failed."
 msgstr ""
 "From the game, open Settings > Account > Redemption Code, enter each code, "
-"verify the field text and confirm it once. Active China-server codes come "
-"from a continuously updated 9game guide post, with four built-in codes and "
-"an optional custom list as fallback and supplement. Rewards are delivered by"
-" in-game mail. Requires the Simplified Chinese UI, a 16:9 foreground game "
-"window and manual start. A result is marked successful only when the game "
-"shows a recognized success message; other submissions are reported as "
-"unconfirmed, already used, invalid/expired or failed."
+"verify the field text and confirm it once. Active Global codes come from a "
+"GamesRadar Global guide, with four built-in codes and an optional custom "
+"list as fallback and supplement. Rewards are delivered by in-game mail. "
+"Requires English or Simplified Chinese UI, a 16:9 foreground game window and"
+" manual start. A result is marked successful only when the game shows a "
+"recognized success message; other submissions are reported as unconfirmed, "
+"already used, invalid/expired or failed."
 
 msgid "Custom Codes"
 msgstr "Custom Codes"
@@ -1642,17 +1642,15 @@ msgstr ""
 "empty when no extra codes are needed."
 
 msgid ""
-"Fetch currently listed China-server codes from the continuously updated "
-"9game post at https://www.9game.cn/baiyinzhicheng/12278924.html before "
-"starting. If the page is unavailable or has no recognized codes, the four "
-"built-in codes (SP777, SP888, SP1214, SILVERPALACE1214) and Custom Codes are"
-" still used."
+"Fetch currently listed Global codes from the continuously updated GamesRadar"
+" Global codes guide before starting. If the page is unavailable or has no "
+"recognized codes, the four built-in codes (SP777, SP888, SP1214, SILVERGIFT)"
+" and Custom Codes are still used."
 msgstr ""
-"Fetch currently listed China-server codes from the continuously updated "
-"9game post at https://www.9game.cn/baiyinzhicheng/12278924.html before "
-"starting. If the page is unavailable or has no recognized codes, the four "
-"built-in codes (SP777, SP888, SP1214, SILVERPALACE1214) and Custom Codes are"
-" still used."
+"Fetch currently listed Global codes from the continuously updated GamesRadar"
+" Global codes guide before starting. If the page is unavailable or has no "
+"recognized codes, the four built-in codes (SP777, SP888, SP1214, SILVERGIFT)"
+" and Custom Codes are still used."
 
 msgid "Custom Codes must be a line of text."
 msgstr "Custom Codes must be a line of text."
@@ -1838,6 +1836,30 @@ msgstr "Saviour's Aid"
 msgid "Witness's Verdict"
 msgstr "Witness's Verdict"
 
+msgid "Child Session Game Resolution"
+msgstr "Child Session Game Resolution"
+
+msgid "Keep Game Resolution"
+msgstr "Keep Game Resolution"
+
+msgid "在子会话里通过官方启动器启动游戏后，是否把游戏窗口的客户区调整为指定分辨率。默认「保持游戏自身分辨率」，不调整窗口；选择具体分辨率后只调整本次运行时的窗口大小，不修改游戏自己的显示设置，也不影响主会话。"
+msgstr "After launching the game through the official launcher in the child session, whether to resize the game window client area to the selected resolution. The default, Keep Game Resolution, leaves the window untouched; picking a resolution only changes the window size for this run and never edits the game display settings or affects the main session."
+
+msgid "Partner Gift Plan"
+msgstr "Partner Gift Plan"
+
+msgid "Send Partner Gifts"
+msgstr "Send Partner Gifts"
+
+msgid "Configure recipients and gift limits in Daily Tasks."
+msgstr "Configure recipients and gift limits in Daily Tasks."
+
+msgid "Invalid partner gift settings."
+msgstr "Invalid partner gift settings."
+
+msgid "Invalid partner, daily target or gift permission."
+msgstr "Invalid partner, daily target or gift permission."
+
 msgid "Auto Skill Dial"
 msgstr "Auto Skill Dial"
 
@@ -1915,3 +1937,48 @@ msgstr ""
 
 msgid "Pick Only Answer must be true or false."
 msgstr "Pick Only Answer must be true or false."
+
+msgid "Run Coffeehouse Peak Service"
+msgstr "Run Coffeehouse Peak Service"
+
+msgid "Run Coffeehouse Standard Service"
+msgstr "Run Coffeehouse Standard Service"
+
+msgid "Luna Grace after login"
+msgstr "Luna Grace after login"
+
+msgid "Claim Reputation Rewards"
+msgstr "Claim Reputation Rewards"
+
+msgid "Claim Achievement Rewards"
+msgstr "Claim Achievement Rewards"
+
+msgid "Start with Current Party"
+msgstr "Start with Current Party"
+
+msgid "Sell Weaker Informants"
+msgstr "Sell Weaker Informants"
+
+msgid "Use Wax Seals"
+msgstr "Use Wax Seals"
+
+msgid "English client: with full slots, sell a held Informant when an offer is clearly stronger. Fated and unknown Informants are never sold."
+msgstr "English client: with full slots, sell a held Informant when an offer is clearly stronger. Fated and unknown Informants are never sold."
+
+msgid "English client: buy Wax Seals whose effect is known, with Insider Info only, and use them on cards in your hand. Seals that destroy cards or change their suit are not bought."
+msgstr "English client: buy Wax Seals whose effect is known, with Insider Info only, and use them on cards in your hand. Seals that destroy cards or change their suit are not bought."
+
+msgid "Play at 2x Speed"
+msgstr "Play at 2x Speed"
+
+msgid "Click the speed button of the table once when it shows 1.0x. The game keeps the speed; turning this off does not switch it back."
+msgstr "Click the speed button of the table once when it shows 1.0x. The game keeps the speed; turning this off does not switch it back."
+
+msgid "Claim Weekly Reward for 60 Vitality"
+msgstr "Claim Weekly Reward for 60 Vitality"
+
+msgid "Press Start Battle on the Partners page."
+msgstr "Press Start Battle on the Partners page."
+
+msgid "Claims once per run. Never refills."
+msgstr "Claims once per run. Never refills."

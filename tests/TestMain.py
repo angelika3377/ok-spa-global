@@ -109,12 +109,17 @@ class TestOkSpaTasks(TaskTestCase):
                 ['src.tasks.BureauTasks', 'AutoPeakTask'],
                 ['src.tasks.BureauTasks', 'AutoStandardTask'],
                 ['src.tasks.BureauTasks', 'AutoHotelTask'],
+                ['src.tasks.AutoRidingTask', 'AutoRidingTask'],
+                ['src.tasks.GlobalActivities', 'TrainingTargetTask'],
+                ['src.tasks.GlobalActivities', 'WeeklyBossTask'],
+                ['src.tasks.AutoBountyTask', 'AutoBountyTask'],
             ],
         )
         self.assertEqual(
             {tuple(item) for item in REGISTERED_TRIGGER_TASKS},
             {
                 ('src.tasks.AutoLoginTask', 'AutoLoginTask'),
+                ('src.tasks.AutoMapTravelTask', 'AutoMapTravelTask'),
                 ('src.tasks.AutoSkipStoryTask', 'AutoSkipStoryTask'),
                 ('src.tasks.AutoCollectCluesTask', 'AutoCollectCluesTask'),
                 ('src.tasks.AutoResolveTask', 'AutoResolveTask'),

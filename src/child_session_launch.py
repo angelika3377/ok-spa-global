@@ -145,6 +145,8 @@ def helper_main(argv=None) -> int:
     parser.add_argument('--status-file', required=True)
     parser.add_argument('--log-file', required=True)
     parser.add_argument('--cancel-file', default='')
+    parser.add_argument('--window-size', default='',
+                        help='Optional client size (WIDTHxHEIGHT) to resize the game window to.')
     args = parser.parse_args(argv)
 
     stream = _redirect_output(args.log_file)
@@ -206,22 +208,28 @@ def helper_main(argv=None) -> int:
         status.update('started', '游戏已通过官方启动器启动',
                       launcher_exe=args.launcher_exe, hwnd=int(hwnd or 0))
         print(f'game was started through the official launcher (launcher window {hwnd})', flush=True)
-        # The game renders inside this child session; give its window the whole
-        # child desktop as a borderless window.  This is a runtime window style
-        # only: the game's own display settings (shared with the main session)
-        # are not written.  A failure here must never turn a running game into
-        # a failed launch.
-        try:
-            fullscreen = bool(quick_launch.ensure_game_window_borderless_fullscreen())
-        except Exception:
-            traceback.print_exc()
-            fullscreen = False
-        if fullscreen:
-            print('game window is borderless fullscreen', flush=True)
+        # The game renders inside this child session.  Leave its window exactly as
+        # the game created it unless the user chose a resolution in Game Launch
+        # settings; then only the runtime window size changes (the game's own
+        # display settings, shared with the main session, are never written).
+        # A failure here must never turn a running game into a failed launch.
+        requested_size = quick_launch.parse_window_resolution(args.window_size)
+        applied_size = None
+        if requested_size:
+            try:
+                resized = bool(quick_launch.ensure_game_window_resolution(*requested_size))
+            except Exception:
+                traceback.print_exc()
+                resized = False
+            if resized:
+                applied_size = list(requested_size)
+                print(f'game window client area is {requested_size[0]}x{requested_size[1]}', flush=True)
+            else:
+                print('game window resize was not applied; the game keeps its own window size', flush=True)
         else:
-            print('borderless fullscreen was not applied; the game keeps its window mode', flush=True)
+            print('game window keeps the resolution chosen by the game', flush=True)
         status.update('started', '游戏已通过官方启动器启动', launcher_exe=args.launcher_exe,
-                      hwnd=int(hwnd or 0), fullscreen=fullscreen)
+                      hwnd=int(hwnd or 0), window_size=applied_size)
         return 0
     finally:
         if cancel_token is not None:
@@ -732,13 +740,18 @@ class ChildSessionGameLauncher:
         except OSError as e:
             self._set_failure(f'无法准备子会话启动日志目录：{e}')
             return False
-        arguments = subprocess.list2cmdline([
+        from src.quick_launch import child_session_game_window_size
+        helper_argv = [
             '-m', HELPER_MODULE,
             '--launcher-exe', launcher_exe,
             '--status-file', status_file,
             '--log-file', log_file,
             '--cancel-file', cancel_file,
-        ])
+        ]
+        window_size = child_session_game_window_size()
+        if window_size:
+            helper_argv += ['--window-size', f'{window_size[0]}x{window_size[1]}']
+        arguments = subprocess.list2cmdline(helper_argv)
         requested_at = self._clock()
         log.info(f'child session auto launch: running the official launcher helper in the child session: {launcher_exe}')
         try:
@@ -752,39 +765,6 @@ class ChildSessionGameLauncher:
                         'phase': None, 'remaining': None, 'pid': None,
                         'launcher_pid': None, 'launcher_owned': False}
         return True
-
-
-def _start_child_session_with_launcher(coordinator: ChildSessionGameLauncher, original, controller,
-                                       device, initial_refresh_done=False):
-    """Connect the child session agent, start the game officially, then run ok-script's start."""
-    from ok import og
-    from ok.core.events import communicate
-    from src.mcp_context import is_mcp_execution
-
-    log = _get_logger()
-    if is_mcp_execution(getattr(og, 'executor', None)):
-        # MCP probes must not open the official launcher or take over the desktop.
-        return original(controller, device, initial_refresh_done)
-    manager = coordinator.manager()
-    if manager is None:
-        return original(controller, device, initial_refresh_done)
-    client = manager.child_session_client()
-    if client.try_call('ping') is None:
-        log.info('child session agent not reachable, asking the UI to connect')
-        communicate.child_session_connect.emit()
-        communicate.starting_emulator.emit(False, None, int(controller.start_timeout))
-        if not client.wait_until_reachable(controller.start_timeout, controller.exit_event, controller._cancelled):
-            message = controller.tr('Child session is not ready. Open the Child Session tab and connect.')
-            communicate.starting_emulator.emit(True, message, 0)
-            return False
-    try:
-        if not coordinator.ensure_game_started(controller=controller):
-            return False
-    except Exception as e:
-        log.error('child session game launcher failed', e)
-        communicate.starting_emulator.emit(True, f'在子会话中启动游戏失败：{e}', 0)
-        return False
-    return original(controller, device, initial_refresh_done)
 
 
 _coordinator: ChildSessionGameLauncher | None = None
@@ -804,13 +784,10 @@ def install_child_session_game_launch(app=None, *, controller_class=None,
     if getattr(controller_class, '_ok_spa_child_session_launch_installed', False):
         return _coordinator
     coordinator = coordinator or ChildSessionGameLauncher()
-    original = controller_class._start_child_session
+    from src.compat.ok_script.child_start import install
 
-    def _start_child_session(controller, device, initial_refresh_done=False):
-        return _start_child_session_with_launcher(
-            coordinator, original, controller, device, initial_refresh_done)
-
-    controller_class._start_child_session = _start_child_session
+    if not install(controller_class, coordinator):
+        return None
     controller_class._ok_spa_child_session_launch_installed = True
     _coordinator = coordinator
     coordinator.start()

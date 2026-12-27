@@ -153,12 +153,18 @@ def evaluate(cards, st, joy=(), discards=4):
     two_pair = sum(n > 1 for n in cnt.values()) > 1
     flush = name in ('同族', '族中秘闻')
     straight = name in ('连环', '族中秘闻')
+    marks = st.get('marks') or {}
     for c in used:
         face = c[0] in 'JQK'
         even = c[0] in 'T8642'
         triggers = 1 + int('奇数至上' in names and c[0] in 'A9753') + int('偶数至上' in names and even) + int('安可' in names and face)
         for _ in range(triggers):
             blue += val(c)
+            mark = marks.get(c)
+            if mark:  # A Wax Seal was used on this card.
+                blue += mark.get('blue', 0)
+                red += mark.get('red', 0)
+                red *= mark.get('mult', 1)
             # Per-card modifiers resolve in slot order. An earlier multiplier
             # must not double a later flat bonus.
             for effect in names:

@@ -20,6 +20,10 @@ Framework surfaces covered by the installers behind this facade:
   ``src.capture_fallback``).
 * Child session: ``ok.device.capture_methods.child_session.ChildSessionCaptureMethod``
   uses a dedicated agent connection for WGC frames.
+* Child-session input safety: ``ok.child_session.host.agent_script`` routes
+  every agent entrypoint to the generated guarded wrapper, and
+  ``ChildSessionInteraction._call`` re-raises refused inputs instead of
+  swallowing them (see ``src.child_session_safety``).
 * Screenshot privacy: ``ok.core.screenshot.Screenshot.to_pil_image`` and
   ``ok.notification.manager.NotificationManager._send``.
 * Error capture: ``ok.task.TaskExecutor.error_screenshot_name``,
@@ -40,7 +44,8 @@ Framework surfaces covered by the installers behind this facade:
   ``ok.device.DeviceManager.close`` (selects the ChildSession capture and
   interaction while the child session is in use, see ``src.child_session_methods``).
 * Child-session launch: ``ok.core.start_controller.StartController._start_child_session``
-  (waits for the official launcher started inside the child session),
+  and ``StartController.start`` in ``child_start`` (wait for the official launcher and verify login
+  before completing a task start, rejecting duplicate starts during that wait),
   ``ok.child_session.host._pythonw`` (uses the project ``.venv`` pythonw when
   the host runs under the base interpreter), ``ok.child_session.launcher.launch_agent_in_session``
   (waits for the user's desktop shell in the child session and drops stale
@@ -77,6 +82,7 @@ def _install_foundations():
 
 
 def _install_runtime_policies(app):
+    from src.child_session_safety import install_child_session_safety
     from src.child_session_launch import install_child_session_game_launch
     from src.child_session_launch_guard import install_child_session_launch_guard
     from src.child_session_python import install_child_session_python_patch
@@ -84,6 +90,7 @@ def _install_runtime_policies(app):
     from src.startup_policy import disable_auto_start_game, prefer_manual_child_session_start
 
     install_child_session_python_patch()
+    install_child_session_safety()
     install_child_session_launch_guard()
     disable_auto_shortcuts(app)
     disable_auto_start_game(app)

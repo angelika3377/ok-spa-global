@@ -11,15 +11,14 @@ from html.parser import HTMLParser
 from urllib.request import Request, urlopen
 
 
-# 九游的国服兑换码合集帖，页面注明会持续更新。它是第三方攻略来源，
-# 不是游戏官方接口；失效时仍由内置码和自定义码兜底。
-ONLINE_CODES_URL = "https://www.9game.cn/baiyinzhicheng/12278924.html"
-BUILTIN_CODES = ("SP777", "SP888", "SP1214", "SILVERPALACE1214")
+# Public Global guide. No game data is sent with this request.
+ONLINE_CODES_URL = "https://www.gamesradar.com/games/action-rpg/silver-palace-codes/"
+BUILTIN_CODES = ("SP777", "SP888", "SP1214", "SILVERGIFT")
 
 _CODE_RE = re.compile(r"[A-Z0-9]{4,32}")
 _CUSTOM_SEPARATORS = re.compile(r"[\s,，、;；]+")
 _ONLINE_CODE_SEPARATORS = re.compile(r"[\s,，、;；/|]+")
-_MAX_RESPONSE_BYTES = 512 * 1024
+_MAX_RESPONSE_BYTES = 8 * 1024 * 1024  # The Global guide alone is over 2 MiB.
 
 
 def normalize_code(raw):
@@ -125,7 +124,14 @@ def _codes_from_article_paragraphs(paragraphs):
 
 
 def parse_online_codes(page):
-    """Extract the codes listed in the designated 9game guide article."""
+    """Read the explicit Global rewards list or a legacy 9game article."""
+    from html import unescape
+    flat = unescape(re.sub(r"<[^>]*>", "", re.sub(r"<li\b[^>]*>", "\n", page, flags=re.I)))
+    start = re.search(r"following Silver Palace codes can be redeemed for rewards\s*:", flat, re.I)
+    if start:
+        section = re.split(r"expired|how to redeem|latest videos", flat[start.end():], flags=re.I)[0]
+        codes = re.findall(r"(?m)^[ \t]*([A-Z0-9]{4,32})\s*[–—-]\s*\d", section[:3000])
+        return merge_codes(codes[:25])
     parser = _ArticleParagraphParser()
     parser.feed(page)
     parser.close()
@@ -148,7 +154,7 @@ def fetch_online_codes(url=ONLINE_CODES_URL, timeout=6.0):
     with urlopen(request, timeout=timeout) as response:
         raw = response.read(_MAX_RESPONSE_BYTES + 1)
         if len(raw) > _MAX_RESPONSE_BYTES:
-            raise ValueError("redeem-code page is larger than 512 KiB")
+            raise ValueError("redeem-code page is larger than 8 MiB")
         charset = response.headers.get_content_charset() or "utf-8"
     return parse_online_codes(raw.decode(charset, errors="replace"))
 
@@ -204,6 +210,17 @@ def classify_redemption_text(text):
     compact = "".join(str(text or "").split())
     if not compact:
         return "unknown"
+    lower = compact.lower().rstrip(".!")
+    for status, phrases in (
+        ("already_used", ("alreadyredeemed", "alreadybeenredeemed", "alreadyused", "alreadybeenused", "alreadyclaimed")),
+        ("expired", ("codeexpired", "codehasexpired", "codeisexpired")),
+        ("invalid", ("invalidredemptioncode", "invalidcode", "codeisinvalid", "codedoesnotexist", "incorrectredemptioncode")),
+        ("busy", ("toomanyrequests", "pleasetryagainlater", "redeemingtoofrequently")),
+        ("failed", ("redemptionfailed", "failedtoredeem")),
+        ("success", ("redemptionsuccessful", "redeemedsuccessfully", "successfullyredeemed", "redemptionsucceeded", "coderedeemed")),
+    ):
+        if any(phrase in lower for phrase in phrases):
+            return status
     # A failure sentence can mention a used/expired code, so check specific
     # reasons before the generic failure and success phrases.
     for status, hints in (

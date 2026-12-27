@@ -86,6 +86,23 @@ RUN_BAR_PHASE_REQUIREMENTS: dict[str, tuple[str, ...]] = {
     ),
 }
 
+CHILD_START_REQUIREMENTS: dict[str, tuple[str, ...]] = {
+    "ok.core.start_controller": (
+        "StartController.start", "StartController.do_start", "StartController._do_start",
+        "StartController._start_child_session", "StartController._wait_until_device_ready",
+        "StartController._cancel_requested", "StartController._cancelled", "StartController.cancel_start",
+    ),
+    "ok.device.DeviceManager": (
+        "DeviceManager.child_session_client", "DeviceManager.uses_child_session", "DeviceManager.do_refresh",
+    ),
+    "ok.device.capture_methods.child_session": (
+        "ChildSessionWindow.capture_target_signature", "ChildSessionWindow.exists",
+        "ChildSessionWindow.bring_to_front", "ChildSessionWindow.is_child_session",
+    ),
+    "ok.child_session.client": ("AgentClient.try_call", "AgentClient.wait_until_reachable"),
+    "ok.task.TaskExecutor": ("TaskExecutor.method", "TaskExecutor.interaction"),
+}
+
 CHILD_SESSION_CAPTURE_REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "ok.device.capture_methods.child_session": (
         "ChildSessionCaptureMethod.__init__",

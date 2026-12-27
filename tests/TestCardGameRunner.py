@@ -967,7 +967,8 @@ class EnglishTableTests(RunnerTestBase):
         def on_click(fake, x, y):
             if (x, y) == (1397, 476):
                 money[0] -= 7
-                fake.set_page([line for line in self.SHOP if line["cx"] < 1000 or line["cy"] > 500 or line["cy"] < 260], on_click)
+                fake.set_page([dict(line, t=line["t"].replace(": 2/5", ": 3/5")) for line in self.SHOP
+                               if line["cx"] < 1000 or line["cy"] > 500 or line["cy"] < 260], on_click)
             elif (x, y) == runner.SHOP_REROLL:
                 money[0] -= rerolls.pop(0)
             else:

@@ -1110,18 +1110,18 @@ class TestQuickLaunch(unittest.TestCase):
 
 
 @unittest.skipUnless(os.name == 'nt', 'Windows window APIs')
-class TestBorderlessFullscreen(unittest.TestCase):
-    """The child-session helper stretches the game window without touching game settings."""
+class TestGameWindowResize(unittest.TestCase):
+    """The child-session helper can resize the game window's client area to a chosen resolution."""
 
-    SCREEN = (1920, 1080)
+    FRAME = (16, 39)
 
-    def _fake(self, *, style=None, exstyle=0, rect=(120, 80, 1720, 1040), visible=True,
+    def _fake(self, *, style=None, exstyle=0, client=(1280, 720), visible=True,
               iconic=False, window=True):
         import win32con
         state = {
             'style': (win32con.WS_OVERLAPPEDWINDOW | win32con.WS_VISIBLE) if style is None else style,
             'exstyle': exstyle,
-            'rect': rect,
+            'client': client,
             'visible': visible,
             'iconic': iconic,
             'window': window,
@@ -1146,7 +1146,7 @@ class TestBorderlessFullscreen(unittest.TestCase):
 
         def set_window_pos(hwnd, insert, x, y, width, height, flags):
             state['calls'].append(('SetWindowPos', hwnd, insert, x, y, width, height, flags))
-            state['rect'] = (x, y, x + width, y + height)
+            state['client'] = (width - self.FRAME[0], height - self.FRAME[1])
 
         gui = SimpleNamespace(
             IsWindow=lambda hwnd: state['window'] and hwnd == 555,
@@ -1156,99 +1156,173 @@ class TestBorderlessFullscreen(unittest.TestCase):
             SetWindowLong=set_window_long,
             ShowWindow=show_window,
             SetWindowPos=set_window_pos,
-            GetWindowRect=lambda hwnd: state['rect'],
+            GetClientRect=lambda hwnd: (0, 0, state['client'][0], state['client'][1]),
             BringWindowToTop=lambda hwnd: None,
             SetForegroundWindow=lambda hwnd: state.__setitem__('foreground', hwnd),
             GetForegroundWindow=lambda: state.get('foreground', 0),
         )
-        api = SimpleNamespace(
-            GetSystemMetrics=lambda index: self.SCREEN[0] if index == 0 else self.SCREEN[1],
-        )
-        modules = {'win32gui': gui, 'win32api': api, 'win32con': win32con}
+        modules = {'win32gui': gui, 'win32con': win32con}
         return state, modules
 
-    def test_make_window_borderless_fullscreen_strips_frame_and_covers_desktop(self):
+    def test_make_window_client_size_resizes_client_area_without_changing_style(self):
         import win32con
         state, modules = self._fake()
-        with patch.dict(sys.modules, modules):
-            self.assertTrue(ql.make_window_borderless_fullscreen(555))
-        self.assertFalse(state['style'] & win32con.WS_CAPTION)
-        self.assertFalse(state['style'] & win32con.WS_THICKFRAME)
-        self.assertTrue(state['style'] & win32con.WS_POPUP)
-        self.assertEqual(state['rect'], (0, 0, 1920, 1080))
+        style_before = state['style']
+        with patch.dict(sys.modules, modules), \
+                patch.object(ql, '_window_outer_size', return_value=(1296, 759)) as outer:
+            self.assertTrue(ql.make_window_client_size(555, 1280, 720))
+        outer.assert_called_once_with(555, 1280, 720)
+        self.assertEqual(state['style'], style_before)
+        self.assertEqual(state['client'], (1280, 720))
+        self.assertFalse([call for call in state['calls'] if call[0] == 'SetWindowLong'])
         positions = [call for call in state['calls'] if call[0] == 'SetWindowPos']
-        self.assertEqual(positions[-1][2:], (win32con.HWND_TOP, 0, 0, 1920, 1080,
-                                             win32con.SWP_FRAMECHANGED | win32con.SWP_SHOWWINDOW))
+        self.assertEqual(positions, [('SetWindowPos', 555, win32con.HWND_TOP, 0, 0, 1296, 759,
+                                      win32con.SWP_FRAMECHANGED | win32con.SWP_SHOWWINDOW)])
 
-    def test_is_window_borderless_fullscreen_requires_full_desktop_and_no_frame(self):
-        import win32con
-        state, modules = self._fake(style=win32con.WS_POPUP | win32con.WS_VISIBLE,
-                                    rect=(0, 0, 1920, 1080))
+    def test_is_window_client_size_requires_exact_visible_client_area(self):
+        state, modules = self._fake()
         with patch.dict(sys.modules, modules):
-            self.assertTrue(ql.is_window_borderless_fullscreen(555))
-            state['rect'] = (120, 80, 1720, 1040)
-            self.assertFalse(ql.is_window_borderless_fullscreen(555))
-            state['rect'] = (0, 0, 1920, 1080)
-            state['style'] = win32con.WS_OVERLAPPEDWINDOW | win32con.WS_VISIBLE
-            self.assertFalse(ql.is_window_borderless_fullscreen(555))
-            state['style'] = win32con.WS_POPUP | win32con.WS_VISIBLE
+            self.assertTrue(ql.is_window_client_size(555, 1280, 720))
+            self.assertFalse(ql.is_window_client_size(555, 1280, 721))
+            state['iconic'] = True
+            self.assertFalse(ql.is_window_client_size(555, 1280, 720))
+            state['iconic'] = False
             state['visible'] = False
-            self.assertFalse(ql.is_window_borderless_fullscreen(555))
+            self.assertFalse(ql.is_window_client_size(555, 1280, 720))
+            state['visible'] = True
+            self.assertFalse(ql.is_window_client_size(444, 1280, 720))
 
-    def test_make_window_borderless_fullscreen_restores_maximized_window_first(self):
+    def test_make_window_client_size_restores_maximized_window_first(self):
         import win32con
         state, modules = self._fake(style=win32con.WS_OVERLAPPEDWINDOW | win32con.WS_MAXIMIZE
                                           | win32con.WS_VISIBLE)
-        with patch.dict(sys.modules, modules):
-            self.assertTrue(ql.make_window_borderless_fullscreen(555))
+        with patch.dict(sys.modules, modules), \
+                patch.object(ql, '_window_outer_size', return_value=(1296, 759)):
+            self.assertTrue(ql.make_window_client_size(555, 1280, 720))
         self.assertIn(('ShowWindow', win32con.SW_RESTORE), state['calls'])
-        self.assertFalse(state['style'] & win32con.WS_MAXIMIZE)
-        self.assertEqual(state['rect'], (0, 0, 1920, 1080))
+        self.assertEqual(state['client'], (1280, 720))
 
-    def test_make_window_borderless_fullscreen_rejects_missing_window(self):
+    def test_make_window_client_size_rejects_missing_window(self):
         state, modules = self._fake(window=False)
         with patch.dict(sys.modules, modules):
-            self.assertFalse(ql.make_window_borderless_fullscreen(555))
+            self.assertFalse(ql.make_window_client_size(555, 1280, 720))
         self.assertFalse([call for call in state['calls'] if call[0] == 'SetWindowPos'])
 
-    def test_ensure_fullscreen_waits_for_game_window_then_applies(self):
-        with patch.object(ql, 'find_game_window', side_effect=[0, 0, 555]) as find, \
-                patch.object(ql, 'make_window_borderless_fullscreen', return_value=True) as make, \
-                patch.object(ql, 'is_window_borderless_fullscreen', return_value=True) as check, \
-                patch.object(ql.time, 'sleep') as sleep:
-            self.assertTrue(ql.ensure_game_window_borderless_fullscreen(timeout=10))
-        self.assertEqual(find.call_count, 3)
-        make.assert_called_once_with(555)
-        check.assert_called_once_with(555)
-        self.assertEqual([call.args for call in sleep.call_args_list],
-                         [(ql.FULLSCREEN_WINDOW_POLL_INTERVAL,)] * 2 + [(ql.FULLSCREEN_SETTLE_DELAY,)])
+    def test_make_window_client_size_fails_without_a_usable_frame_size(self):
+        state, modules = self._fake()
+        with patch.dict(sys.modules, modules), \
+                patch.object(ql, '_window_outer_size', return_value=(0, 0)):
+            self.assertFalse(ql.make_window_client_size(555, 1280, 720))
+        self.assertFalse([call for call in state['calls'] if call[0] == 'SetWindowPos'])
 
-    def test_ensure_fullscreen_gives_up_when_window_never_appears(self):
-        with patch.object(ql, 'find_game_window', return_value=0), \
-                patch.object(ql, 'make_window_borderless_fullscreen') as make, \
+    def test_outer_size_for_client_includes_frame_for_a_framed_window(self):
+        import win32con
+        width, height = ql._outer_size_for_client(1280, 720, win32con.WS_OVERLAPPEDWINDOW,
+                                                  win32con.WS_EX_WINDOWEDGE, False)
+        self.assertGreater(width, 1280)
+        self.assertGreater(height, 720)
+        self.assertLess(width, 1300)
+        self.assertLess(height, 760)
+
+    def test_outer_size_for_client_matches_client_area_for_a_borderless_window(self):
+        import win32con
+        self.assertEqual(ql._outer_size_for_client(1280, 720, win32con.WS_POPUP, 0, False),
+                         (1280, 720))
+
+    def test_ensure_game_window_resolution_waits_and_verifies(self):
+        with patch.object(ql, 'find_game_window', side_effect=[0, 0, 555]) as find, \
+                patch.object(ql, 'make_window_client_size', return_value=True) as make, \
+                patch.object(ql, 'is_window_client_size', return_value=True) as check, \
+                patch.object(ql.time, 'sleep') as sleep:
+            self.assertTrue(ql.ensure_game_window_resolution(1280, 720, timeout=10))
+        self.assertEqual(find.call_count, 3)
+        make.assert_called_once_with(555, 1280, 720)
+        check.assert_called_once_with(555, 1280, 720)
+        self.assertEqual([call.args for call in sleep.call_args_list],
+                         [(ql.GAME_WINDOW_RESIZE_POLL_INTERVAL,)] * 2
+                         + [(ql.GAME_WINDOW_RESIZE_SETTLE_DELAY,)])
+
+    def test_ensure_game_window_resolution_gives_up_when_window_never_appears(self):
+        with patch.object(ql, 'find_game_window', return_value=0) as find, \
+                patch.object(ql, 'make_window_client_size') as make, \
                 patch.object(ql.time, 'sleep'):
-            self.assertFalse(ql.ensure_game_window_borderless_fullscreen(timeout=0))
+            self.assertFalse(ql.ensure_game_window_resolution(1280, 720, timeout=0))
+        self.assertEqual(find.call_count, 1)
         make.assert_not_called()
 
-    def test_ensure_fullscreen_retries_until_style_sticks(self):
-        with patch.object(ql, 'make_window_borderless_fullscreen', side_effect=[True, True]) as make, \
-                patch.object(ql, 'is_window_borderless_fullscreen', side_effect=[False, True]), \
+    def test_ensure_game_window_resolution_retries_until_size_sticks(self):
+        with patch.object(ql, 'make_window_client_size', side_effect=[True, True]) as make, \
+                patch.object(ql, 'is_window_client_size', side_effect=[False, True]) as check, \
                 patch.object(ql.time, 'sleep'):
-            self.assertTrue(ql.ensure_game_window_borderless_fullscreen(555))
+            self.assertTrue(ql.ensure_game_window_resolution(1280, 720, hwnd=555))
         self.assertEqual(make.call_count, 2)
-        make.assert_called_with(555)
+        self.assertEqual(check.call_count, 2)
 
-    def test_ensure_fullscreen_reports_failure_when_style_never_sticks(self):
-        with patch.object(ql, 'make_window_borderless_fullscreen', return_value=True) as make, \
-                patch.object(ql, 'is_window_borderless_fullscreen', return_value=False), \
+    def test_ensure_game_window_resolution_reports_failure_when_size_never_sticks(self):
+        with patch.object(ql, 'make_window_client_size', return_value=True) as make, \
+                patch.object(ql, 'is_window_client_size', return_value=False), \
                 patch.object(ql.time, 'sleep'):
-            self.assertFalse(ql.ensure_game_window_borderless_fullscreen(555))
-        self.assertEqual(make.call_count, ql.FULLSCREEN_APPLY_ATTEMPTS)
+            self.assertFalse(ql.ensure_game_window_resolution(1280, 720, hwnd=555))
+        self.assertEqual(make.call_count, ql.GAME_WINDOW_RESIZE_APPLY_ATTEMPTS)
 
-    def test_ensure_fullscreen_with_known_hwnd_skips_window_lookup(self):
+    def test_ensure_game_window_resolution_with_known_hwnd_skips_window_lookup(self):
         with patch.object(ql, 'find_game_window') as find, \
-                patch.object(ql, 'make_window_borderless_fullscreen', return_value=True), \
-                patch.object(ql, 'is_window_borderless_fullscreen', return_value=True), \
+                patch.object(ql, 'make_window_client_size', return_value=True) as make, \
+                patch.object(ql, 'is_window_client_size', return_value=True), \
                 patch.object(ql.time, 'sleep'):
-            self.assertTrue(ql.ensure_game_window_borderless_fullscreen(555))
+            self.assertTrue(ql.ensure_game_window_resolution(1280, 720, hwnd=555))
         find.assert_not_called()
+        make.assert_called_once_with(555, 1280, 720)
+
+    def test_ensure_game_window_resolution_rejects_invalid_size(self):
+        with patch.object(ql, 'find_game_window') as find:
+            self.assertFalse(ql.ensure_game_window_resolution(0, 720))
+        find.assert_not_called()
+
+
+class TestGameWindowResolutionSetting(unittest.TestCase):
+    """Game Launch > Child Session Game Resolution: keep the game's choice unless asked."""
+
+    def test_resolution_option_defaults_to_keeping_the_game_resolution(self):
+        option = ql.game_launch_option
+        self.assertEqual(option.default_config[ql.GAME_WINDOW_RESOLUTION_KEY],
+                         ql.KEEP_GAME_WINDOW_RESOLUTION)
+        self.assertEqual(option.default_config[ql.GAME_PATH_KEY], '')
+        config_type = option.config_type[ql.GAME_WINDOW_RESOLUTION_KEY]
+        self.assertEqual(config_type['type'], 'drop_down')
+        options = list(config_type['options'])
+        self.assertEqual(options[0], ql.KEEP_GAME_WINDOW_RESOLUTION)
+        self.assertIn('1920x1080', options)
+        self.assertIn(ql.GAME_WINDOW_RESOLUTION_KEY, option.config_description)
+        self.assertTrue(option.config_description[ql.GAME_WINDOW_RESOLUTION_KEY])
+
+    def test_parse_window_resolution_accepts_resolution_pairs_only(self):
+        self.assertEqual(ql.parse_window_resolution('1920x1080'), (1920, 1080))
+        self.assertEqual(ql.parse_window_resolution('1600X900'), (1600, 900))
+        self.assertEqual(ql.parse_window_resolution(' 1920 × 1080 '), (1920, 1080))
+        self.assertEqual(ql.parse_window_resolution([1280, 720]), (1280, 720))
+        self.assertIsNone(ql.parse_window_resolution(ql.KEEP_GAME_WINDOW_RESOLUTION))
+        self.assertIsNone(ql.parse_window_resolution(''))
+        self.assertIsNone(ql.parse_window_resolution(None))
+        self.assertIsNone(ql.parse_window_resolution('best'))
+        self.assertIsNone(ql.parse_window_resolution('1920'))
+        self.assertIsNone(ql.parse_window_resolution('0x720'))
+        self.assertIsNone(ql.parse_window_resolution([1280]))
+
+    def test_child_session_game_window_size_reads_the_configured_option(self):
+        class _Config:
+            def __init__(self, value):
+                self.value = value
+
+            def get(self, key):
+                return self.value
+
+        fake_og = SimpleNamespace(global_config=SimpleNamespace(get_config=lambda option: _Config('1920x1080')))
+        with patch('ok.og', fake_og):
+            self.assertEqual(ql.child_session_game_window_size(), (1920, 1080))
+        fake_og = SimpleNamespace(global_config=SimpleNamespace(
+            get_config=lambda option: _Config(ql.KEEP_GAME_WINDOW_RESOLUTION)))
+        with patch('ok.og', fake_og):
+            self.assertIsNone(ql.child_session_game_window_size())
+        with patch('ok.og', SimpleNamespace()):
+            self.assertIsNone(ql.child_session_game_window_size())

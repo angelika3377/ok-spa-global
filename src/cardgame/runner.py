@@ -80,9 +80,9 @@ _ENGLISH_TABLE = (
     (re.compile(r"Play\s*[(（]\s*(\d+)\s*[)）]"), "出牌({0})"),
     (re.compile(r"Discard\s*[(（]\s*(\d+)\s*[)）]"), "弃牌({0})"),
     (re.compile(r"Reset"), "重置"),
-    (re.compile(r"Informants\W*(\d+)\s*[/／]\s*(\d+)"), "知情者{0}/{1}"),
+    (re.compile(r"Informants?\W*(\d+)\s*[/／]\s*(\d+)\)?", re.I), "知情者{0}/{1}"),
     (re.compile(r"Table Service"), "桌边服务"),
-    (re.compile(r"Next Round"), "下一回合"),
+    (re.compile(r"Next(?:\s*Round)?", re.I), "下一回合"),
     (re.compile(r"Reroll"), "更换"),
     (re.compile(r"Round Start"), "回合开始"),
     (re.compile(r"Opponent\W?s Score"), "对手得分"),
@@ -337,6 +337,9 @@ class CardGameRunner:
         max_errors=6,
         max_transient=120,
         max_character_hops=8,
+        use_seals=False,
+        sell_informants=False,
+        double_speed=False,
     ):
         if mode not in ("campaign", "single", "pilot"):
             raise ValueError("mode must be 'campaign', 'single' or 'pilot'")
@@ -356,6 +359,9 @@ class CardGameRunner:
 
         self.session = session
         self.rewards = bool(rewards)
+        self.use_seals = bool(use_seals)  # English client only.
+        self.sell_informants = bool(sell_informants)  # English client only.
+        self.double_speed = bool(double_speed)
         self.mode = mode
         self.pilot_idle_timeout = float(pilot_idle_timeout)
         self.idle_timeout = float(idle_timeout)

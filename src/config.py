@@ -136,9 +136,14 @@ config = {
         ['src.tasks.BureauTasks', 'AutoPeakTask'],
         ['src.tasks.BureauTasks', 'AutoStandardTask'],
         ['src.tasks.BureauTasks', 'AutoHotelTask'],
+        ['src.tasks.AutoRidingTask', 'AutoRidingTask'],
+        ['src.tasks.GlobalActivities', 'TrainingTargetTask'],
+        ['src.tasks.GlobalActivities', 'WeeklyBossTask'],
+        ['src.tasks.AutoBountyTask', 'AutoBountyTask'],
     ],
     'trigger_tasks': [
         ['src.tasks.AutoLoginTask', 'AutoLoginTask'],  # Click to enter when the login screen appears.
+        ['src.tasks.AutoMapTravelTask', 'AutoMapTravelTask'],
         ['src.tasks.AutoSkipStoryTask', 'AutoSkipStoryTask'],  # Click the story skip button when available.
         ['src.tasks.AutoCollectCluesTask', 'AutoCollectCluesTask'],  # Click clues on the investigation screen.
         ['src.tasks.AutoResolveTask', 'AutoResolveTask'],  # Right-click on the Resolve prompt.
