@@ -150,7 +150,7 @@ class AutoRedeemCodeTask(ForegroundGuard, MyBaseTask):
                 return False
             ctrl_down = True
             self.send_key_down("ctrl")
-            decision = self._input_guard_check(owned_controls=("ctrl",))
+            decision = self._input_guard_check(owned_controls=("Ctrl",))
             if not decision.ok:
                 self.log_warning(decision.detail or f"Input blocked ({decision.code}).")
                 return False

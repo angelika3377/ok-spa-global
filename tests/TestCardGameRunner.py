@@ -258,7 +258,7 @@ class CampaignSafetyTests(RunnerTestBase):
         self.assertIn("跳过领奖", self.s.texts())
         self.assertNotIn((840.0, 760.0, 0.0), self.s.clicks)
         # A page that never changes gets the full conservative timeout.
-        self.assertEqual(self.s.sleeps, [0.12] * 19)
+        self.assertEqual(self.s.sleeps, [0.12] * 34)
 
     def test_rewards_true_claims_once_then_single_returns_after_settlement(self):
         after_claim = page([L("重新挑战", 700, 900), L("退出", 900, 900)])
@@ -440,7 +440,7 @@ class ExceptionAndRetryTests(RunnerTestBase):
         r = self.new_runner(mode="single")
         self.assertEqual(r.run(), "single_done")
         self.assertEqual(self.s.clicks, [(706.0, 989.0, 0.0)])
-        self.assertEqual(self.s.sleeps, [1.5, 1.5] + [0.12] * 19)
+        self.assertEqual(self.s.sleeps, [1.5, 1.5] + [0.12] * 34)
         self.assertTrue(any("重试" in log for log in self.s.logs))
 
     def test_transient_focus_errors_stop_after_limit(self):
@@ -1957,10 +1957,35 @@ class AdaptiveWaitTests(RunnerTestBase):
         r._campaign_click(1600, 900, wait=2)
 
         # No new page text appeared: an OCR-dropped button could still be the
-        # old screen, so keep polling for the original 1.1 s timeout window.
-        self.assertEqual(self.s.sleeps, [0.12] * 10)
+        # old screen, so keep polling for the whole requested wait.
+        self.assertEqual(self.s.sleeps, [0.12] * 17)
         self.assertEqual(self.s.clicks, [(1600.0, 900.0, 0.0)])
         self.assertIsNone(r._next_lines)
+
+    def test_campaign_click_accepts_new_page_after_long_loading_gap(self):
+        r = self.new_runner(mode="campaign")
+        waiting = page([L("挑战", 1600, 900), L("红藤尽头", 900, 120)])
+        new_lines = [L("开始竞秘", 1500, 900)]
+        clicked_at = [None]
+        waiting["on_click"] = lambda fake, x, y: clicked_at.__setitem__(0, fake.clock)
+        self.s.set_page(waiting)
+        def answer(frame):
+            if clicked_at[0] is None:
+                return [dict(item) for item in waiting["lines"]]
+            if self.s.clock - clicked_at[0] < 3.5:
+                return []
+            return [dict(item) for item in new_lines]
+
+        self.s.ocr_handler = answer
+        r._look()
+        self.s.sleeps.clear()
+
+        r._campaign_click(1600, 900, wait=5)
+
+        self.assertEqual(self.s.sleeps, [0.12] * 30)
+        self.assertEqual(self.s.clicks, [(1600.0, 900.0, 0.0)])
+        self.assertEqual(r._look(), new_lines)
+        self.assertNotIn("重试点击", self.s.texts())
 
     def test_table_click_waits_for_two_frames_without_its_marker(self):
         r = self.new_runner(mode="pilot")

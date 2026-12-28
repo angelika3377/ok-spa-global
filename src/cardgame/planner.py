@@ -50,7 +50,7 @@ def plan(cards, st, need, stats, tol=TOL):
         return reference()
     if '苦修' in owned or '辐射' in owned:          # 苦修 pays for unused discards; 辐射 is outside the rollout model
         return reference()
-    pool = mc.unseen(cards, st)
+    pool = strategy.unseen(cards, st)
     if len(pool) < 5 * (plays + disc - 1):
         return reference()
     ref = reference()
@@ -98,7 +98,7 @@ def plan(cards, st, need, stats, tol=TOL):
             else:
                 d -= 1
             end = offset + len(picked)
-            hand = tuple(sorted([c for c in hand if c not in picked] + deck[offset:end], key=mc.order))
+            hand = tuple(sorted(mc.without(hand, picked) + deck[offset:end], key=mc.order))
             offset = end
             best = max(((score(x, p == 1, d, grown), x) for x in mc.proposals(hand, owned)),
                        key=lambda t: t[0][0])
@@ -110,7 +110,7 @@ def plan(cards, st, need, stats, tol=TOL):
                 _, suits = mc.groups(hand, '同盟' in owned)
                 suit = max(suits.values(), key=len)
                 keep = suit if len(suit) == 4 and len(used) < 4 else used
-                picked = tuple(c for c in reversed(hand) if c not in keep)[:5]
+                picked = tuple(reversed(mc.without(hand, keep)))[:5]
 
     n = 160
     wins = [0] * len(actions)

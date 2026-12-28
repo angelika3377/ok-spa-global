@@ -17,6 +17,7 @@ from src.redeem_codes import (
     parse_custom_codes,
     parse_online_codes,
 )
+from src.input_guard import InputGuard
 from src.tasks.AutoRedeemCodeTask import AutoRedeemCodeTask
 
 
@@ -152,6 +153,42 @@ class TestAutoRedeemCodeTask(unittest.TestCase):
         task.send_key_down.assert_called_once_with("ctrl")
         task.send_key_up.assert_called_once_with("ctrl")
         task.log_warning.assert_called_once()
+
+    def test_type_code_owns_ctrl_without_ignoring_other_user_input(self):
+        task = make_task()
+        held = set()
+        guard = InputGuard(
+            stopped=lambda: False,
+            foreground=lambda: True,
+            user_controls=lambda: tuple(held),
+        )
+        task._input_guard_check = lambda *, owned_controls=(): guard.check(
+            owned_controls=owned_controls
+        )
+        task.send_key_down.side_effect = lambda key: held.add("Ctrl")
+        task.send_key_up.side_effect = lambda key: held.discard("Ctrl")
+        self.assertTrue(task._type_code("SP777"))
+        self.assertEqual(task.send_key_down.call_count, 1)
+        self.assertEqual(task.send_key_up.call_count, 1)
+        task.log_warning.assert_not_called()
+
+        task = make_task()
+        held = set()
+        guard = InputGuard(
+            stopped=lambda: False,
+            foreground=lambda: True,
+            user_controls=lambda: tuple(held),
+        )
+        task._input_guard_check = lambda *, owned_controls=(): guard.check(
+            owned_controls=owned_controls
+        )
+        task.send_key_down.side_effect = lambda key: (
+            held.add("Ctrl"), held.add("Alt")
+        )
+        task.send_key_up.side_effect = lambda key: held.discard("Ctrl")
+        self.assertFalse(task._type_code("SP777"))
+        self.assertIn("Alt", task.log_warning.call_args.args[0])
+        task.send_key_up.assert_called_once_with("ctrl")
 
     def test_enter_and_verify_retries_then_accepts_exact_text(self):
         task = make_task()

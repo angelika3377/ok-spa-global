@@ -21,6 +21,8 @@ BIG_TARGET = (966.0, 450.0)
 MENU_NEXT = (1679.0, 516.0)
 CASE_BUTTON = (163.0, 946.0)
 PANEL_BACK = (1846.0, 61.0)
+# The board shortcut can also open the board or a poster directly.
+BOARD_ARRIVALS = (Page.WORLD, Page.BOARD, Page.DETAIL)
 GROUND = (960.0, 540.0)
 POSTER_POINTS = ((537.0, 500.0), (945.0, 500.0), (1397.0, 500.0))
 
@@ -377,7 +379,24 @@ class BountyNavigator:
                 return label, word.center
         return None
 
+    def close_poster(self) -> BountyObservation:
+        """Go back from an opened poster to the board."""
+        return self.act(
+            lambda: self.click(*PANEL_BACK, delay=0.2),
+            still=lambda seen: seen.page == Page.DETAIL,
+            check=lambda seen: seen if seen.page == Page.BOARD else None,
+            missing="没有从悬赏令退回万事公契栏",
+        )
+
+    def _board_arrival(self, obs: BountyObservation):
+        return obs if obs.page in BOARD_ARRIVALS else None
+
     def travel(self, name: str, still) -> BountyObservation:
+        def offered(obs):
+            if name == "board" and self._board_arrival(obs):
+                return obs
+            return self._map_offer(obs)
+
         if name == "board":
             opener_error = "悬赏缉录里没有「前往万事公契栏」"
             opener_label = "前往万事公契栏"
@@ -395,9 +414,11 @@ class BountyNavigator:
         offer = self.act(
             lambda: self.click(*opener_word.center, delay=0.3),
             still=still,
-            check=self._map_offer,
+            check=offered,
             missing="地图上没有「快速移动」或「前往」",
         )
+        if isinstance(offer, BountyObservation):
+            return self.close_poster() if offer.page == Page.DETAIL else offer
         label, point = offer
         if label == "前往":
             confirm = self.act(
@@ -419,6 +440,9 @@ class BountyNavigator:
                 check=lambda obs: not self._map_offer(obs),
                 missing="点了「快速移动」没有反应",
             )
+        if name == "board":
+            arrival = self.wait(self._board_arrival, 60.0, "传送后没有到达大世界、告示板或悬赏令")
+            return self.close_poster() if arrival.page == Page.DETAIL else arrival
         return self.wait(
             lambda obs: obs if obs.page == Page.WORLD else None,
             60.0,
@@ -427,6 +451,12 @@ class BountyNavigator:
 
     # -------------------------------------------------------------- board
     def open_board(self) -> BountyObservation:
+        """Walk to the board and open it, unless the shortcut already did."""
+        here = self.wait(self._board_arrival, 5.0, "当前不在大世界或万事公契栏，不能前往告示板")
+        if here.page == Page.DETAIL:
+            return self.close_poster()
+        if here.page == Page.BOARD:
+            return here
         for _ in range(BOARD_STEPS):
             obs = self.observe()
             if _board_prompt(obs):

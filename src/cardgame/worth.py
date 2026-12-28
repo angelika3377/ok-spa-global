@@ -29,7 +29,7 @@ RATED = set(market.ENGLISH_WEIGHTS) - {"挑剔"}
 
 
 def _hands(st):
-    pool = rollout.unseen([], dict(no_face=st.get("no_face")))
+    pool = strategy.unseen([], dict(no_face=st.get("no_face")))
     rng = random.Random(f"{st.get('cur_round')}/worth")
     return [rng.sample(pool, min(len(pool), HAND + EXTRA + 1)) for _ in range(SAMPLES)]
 
