@@ -1056,6 +1056,15 @@ class EnglishTableTests(RunnerTestBase):
         ):
             self.assertEqual(spaced(glued), text)
 
+    def test_again_is_one_word(self):
+        from src.cardgame import english_shop, market
+        for text, name in (
+            ("All played face cards score again.", "安可"), ("Even-ranked cards score again.", "偶数至上"),
+            ("Odd-ranked cards score again.", "奇数至上"), ("All played cards score again.", None),
+        ):
+            for shown in (text, text.replace(" ", "")):
+                self.assertEqual(english_shop.card("Encore", shown, market.LAGER)[0], name, shown)
+
     def test_english_only_cards_are_rated_and_scored(self):
         from src.cardgame import advise, market
         state = {"knowers": [], "slots": 5}

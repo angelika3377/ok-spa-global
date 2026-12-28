@@ -14,16 +14,16 @@ import re
 
 # Every word of the effect texts, to split what OCR read without the spaces.
 _WORDS = frozenset("""
-a across add added additional adds advances all and any apart apply are as at be being bellow bind by can cannot
+a above across add added additional adds advances again all an and any apart apply are as at be being bellow below bind by can cannot
 capture card cards chance chaos chips choice consecutively considered contains convert count counts crowd crown
 cunning current currently deck delight destroy destroyed different discard discarded discarding discards distinct do
-does double during each ecstatic effect end even every exactly face fate fated fear feather fewer final five flush
+does double during each ecstatic effect end even every exactly extra face fate fated fear feather feathers fewer final five flush
 flushes for four from full gain gained gains gap gaps give gives grant grants had hand hands has held high house houses
 if in include increase info informant informants insider insignia integrity into is it joy k kind king kings last least
-less level levels limit lurk made maximum moon more morph no non nonscoring not odd of on once one or order own pair pairs
-per play played plays point q queen queens random rank ranked ranks remaining remove retrigger rose round rounds run
-sacrifice same score scoreable scored scores scoring seal seals seize selected selection sell short size skip snow
-snowflake sold start starts straight straights suit suits sum than that the this three time times to total transform
+less level levels limit lurk made maximum moon moons more morph no non nonscoring not odd of on once one or order own pair pairs
+per play played plays point q queen queens random rank ranked ranks remaining remove retrigger retriggered retriggers rose roses round rounds run
+sacrifice same score scoreable scored scores scoring seal seals seize selected selection sell short size skip skipped skipping skips snow
+snowflake snowflakes sold start starts straight straights suit suits sum than that the this three time times to total transform
 two type types unenhanced unscored up upgrade upgrades use used value wax when whenever while with x you your
 """.split())
 
