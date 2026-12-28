@@ -33,6 +33,7 @@ class SealRuleTests(unittest.TestCase):
     def test_live_texts(self):
         for title, text in LIVE.items():
             self.assertEqual(seals.name(title, text), title)
+            self.assertEqual(seals.name(title, text.replace(" ", "")), title)
             self.assertIsNone(seals.name("Decay", text))
             self.assertIsNone(market.english_shop.card(title, text, market.LAGER)[0], title)
         for title, text in OTHER.items():

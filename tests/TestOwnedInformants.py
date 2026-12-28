@@ -28,10 +28,12 @@ class RecordTests(unittest.TestCase):
              dict(name=owned.UNKNOWN, title="Betrayal", blue=1035)),
         ):
             self.assertEqual(owned.record(title, text), dict(id="named", **expected), title)
+            self.assertEqual(owned.record(title, text.replace(" ", "")), dict(id="named", **expected), title)
 
     def test_a_growing_card_without_a_clear_counter_is_refused(self):
         base = TWIN.split(" Current")[0]
-        for text in (base, base + " Current Integrity", base + " Current Chips +5", base + " Current Integrity x5"):
+        for text in (base, base + " Current Integrity", base + " Current Chips +5", base + " Current Integrity x5",
+                     base + " Current Integrity +1O", base + " Current Integrity +O5"):
             self.assertIsNone(owned.record("Twin Crown", text), text)
 
     def test_tooltip_ignores_sell_rarity_and_the_offers_behind(self):

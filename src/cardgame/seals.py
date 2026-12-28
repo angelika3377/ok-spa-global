@@ -13,10 +13,11 @@ from __future__ import annotations
 import re
 
 try:
-    from . import advise, owned
+    from . import advise, english_shop, owned
     from .errors import CardGameExit, _Stop
 except ImportError:  # pragma: no cover - direct script-style import
     import advise  # type: ignore
+    import english_shop  # type: ignore
     import owned  # type: ignore
     from errors import CardGameExit, _Stop  # type: ignore
 
@@ -53,7 +54,7 @@ _TITLES = {_plain(name): name for name in SEALS}
 def name(title, text):
     """The seal of an offer when both its title and its effect fit, else ``None``."""
     found = _TITLES.get(_plain(title))
-    effect = re.sub(r"\s+", " ", text.lower().replace("×", "x"))
+    effect = re.sub(r"\s+", " ", english_shop.spaced(text).lower().replace("×", "x"))
     return found if found and re.search(SEALS[found][0], effect) else None
 
 

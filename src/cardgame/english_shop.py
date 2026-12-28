@@ -9,7 +9,23 @@ SilverCityGambler (https://github.com/1606835963aa/SilverCityGambler, AGPL-3.0).
 """
 from __future__ import annotations
 
+from functools import lru_cache
 import re
+
+# Every word of the effect texts, to split what OCR read without the spaces.
+_WORDS = frozenset("""
+a above across add added additional adds advances again all an and any apart apply are as at be being bellow below bind by can cannot
+capture card cards chance chaos chips choice consecutively considered contains convert count counts crowd crown
+cunning current currently deck delight destroy destroyed different discard discarded discarding discards distinct do
+does double during each ecstatic effect end even every exactly extra face fate fated fear feather feathers fewer final five flush
+flushes for four from full gain gained gains gap gaps give gives grant grants had hand hands has held high house houses
+if in include increase info informant informants insider insignia integrity into is it joy k kind king kings last least
+less level levels limit lurk made maximum moon moons more morph no non nonscoring not odd of on once one or order own pair pairs
+per play played plays point q queen queens random rank ranked ranks remaining remove retrigger retriggered retriggers rose roses round rounds run
+sacrifice same score scoreable scored scores scoring seal seals seize selected selection sell short size skip skipped skipping skips snow
+snowflake snowflakes sold start starts straight straights suit suits sum than that the this three time times to total transform
+two type types unenhanced unscored up upgrade upgrades use used value wax when whenever while with x you your
+""".split())
 
 # Hand names in the order they are looked up: "Straight Flush" before "Straight".
 _HANDS = (
@@ -101,21 +117,42 @@ def offer(lines, x, y):
     return title, " ".join(str(line["t"]).strip() for line in body)
 
 
+@lru_cache(maxsize=512)
+def _split(word):
+    """The fewest known words that make up ``word`` exactly, else ``word`` itself."""
+    low, best = word.lower(), [()]
+    if low in _WORDS:
+        return word
+    for end in range(1, len(low) + 1):
+        ways = [best[start] + (word[start:end],) for start in range(end)
+                if best[start] is not None and low[start:end] in _WORDS]
+        best.append(min(ways, key=len) if ways else None)
+    return " ".join(best[-1]) if best[-1] else word
+
+
+def spaced(text):
+    """Put back the spaces that OCR drops: "gains+25Chipsforeach" -> "gains +25 Chips for each"."""
+    text = re.sub(r"[A-Za-z]+", lambda found: _split(found[0]), text)
+    # A lone letter O after the plus sign of a counter is a zero.
+    text = re.sub(r"(\bcurrent (?:chips|integrity):? ?\+ ?)O(?![\w.])", r"\g<1>0", text, flags=re.I)
+    return re.sub(r"(?<=[A-Za-wyz])(?=[+\d])|(?<=\d)(?=[A-NP-WYZa-wyz])|(?<=[.,%×])(?=[A-Za-z])", " ", text)
+
+
 def _amounts(text):
     return {f"{sign or 'x'}{value or factor} {unit}" for sign, value, factor, unit in _AMOUNT.findall(text)}
 
 
 def is_fated(text):
-    return re.search(r"\bfated?\s*[:：]", text, re.I) is not None
+    return re.search(r"\bfated?\s*[:：]", spaced(text), re.I) is not None
 
 
 def is_seal(text):
-    return bool(_NEVER.search(text.lower()))
+    return bool(_NEVER.search(spaced(text).lower()))
 
 
 def card(title, text, lagers):
     """Return ``(Chinese name or None, edition)`` for one offer."""
-    text = re.sub(r"\s+", " ", text.lower().replace("×", "x"))
+    text = re.sub(r"\s+", " ", spaced(text).lower().replace("×", "x"))
     parts = _EDITION.split(text, maxsplit=1)
     edition = parts[1] if len(parts) == 3 else ""
     effect = re.split(r"\(?\bcurrent (?:chips|integrity)\b", parts[0])[0]

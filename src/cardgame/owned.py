@@ -31,7 +31,7 @@ _LEFT, _RIGHT = 415, 676
 _OFFERS_X = 590  # The texts of the offers behind the tooltip start further right.
 _RARITY = {"common", "uncommon", "rare", "epic", "legendary", "mythic"}
 _FATE = re.compile(r"\bfated?\s*[:：].*?destroyed\.?", re.I)
-_CURRENT = re.compile(r"current\s*(chips|integrity)\s*([+x×*])\s*(\d[\d,]*(?:\.\d+)?)", re.I)
+_CURRENT = re.compile(r"current\s*(chips|integrity)\s*([+x×*])\s*(\d[\d,]*(?:\.\d+)?)(?![\d,.]*\w)", re.I)
 # Their whole effect is the printed counter; the score rules do not know them.
 _COUNTER_ONLY = {"奸细", "火漆收藏家", "刺客", "混沌之冠"}
 
@@ -72,6 +72,7 @@ def tooltip(lines, first_y):
 
 def record(title, text):
     """The driver's record of a held card, or ``None`` when it is not certain."""
+    text = english_shop.spaced(text)
     fated = english_shop.is_fated(text)
     text = _FATE.sub("", text)
     name, edition = english_shop.card(title, text, market.LAGER)

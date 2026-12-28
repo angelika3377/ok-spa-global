@@ -1026,6 +1026,8 @@ class EnglishTableTests(RunnerTestBase):
         }
         for name, (title, text) in texts.items():
             self.assertEqual(english_shop.card(title, text, market.LAGER)[0], name, text)
+            # OCR often drops the spaces.
+            self.assertEqual(english_shop.card(title, text.replace(" ", ""), market.LAGER)[0], name, text)
         for title, text in (
             ("Decay", "Destroy up to 2 selected cards."),
             ("Transformation", "Apply the Chaos Insignia to 1 card of your choice. (Chaos Insignia: +50 Chips, no rank, no suit)"),
@@ -1042,6 +1044,26 @@ class EnglishTableTests(RunnerTestBase):
             ("", "Face cards played grant +6 Integrity during scoring."),
         ):
             self.assertIsNone(english_shop.card(title, text, market.LAGER)[0], text)
+            self.assertIsNone(english_shop.card(title, text.replace(" ", ""), market.LAGER)[0], text)
+
+    def test_words_that_ocr_joined_are_split(self):
+        from src.cardgame.english_shop import spaced
+        for glued, text in (
+            ("ThisInformantgains+25Chipsforeach remainingdiscard.", "This Informant gains +25 Chips for each remaining discard."),
+            ("Gain2xIntegrity", "Gain 2x Integrity"), ("gainsx0.3Integrity", "gains x0.3 Integrity"),
+            ("CurrentIntegrity+O", "Current Integrity +0"), ("Current Chips +1O", "Current Chips +1O"),
+            ("Current Chips +1,035", "Current Chips +1,035"), ("Zanzibarcards", "Zanzibarcards"),
+        ):
+            self.assertEqual(spaced(glued), text)
+
+    def test_again_is_one_word(self):
+        from src.cardgame import english_shop, market
+        for text, name in (
+            ("All played face cards score again.", "安可"), ("Even-ranked cards score again.", "偶数至上"),
+            ("Odd-ranked cards score again.", "奇数至上"), ("All played cards score again.", None),
+        ):
+            for shown in (text, text.replace(" ", "")):
+                self.assertEqual(english_shop.card("Encore", shown, market.LAGER)[0], name, shown)
 
     def test_english_only_cards_are_rated_and_scored(self):
         from src.cardgame import advise, market
