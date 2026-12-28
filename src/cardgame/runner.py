@@ -765,8 +765,9 @@ class CardGameRunner:
         """Wait for two frames confirming the clicked control is really gone."""
         grep = self._control_at(before, x, y)
         if not grep:
-            # Never turn an unreadable button into an instant retry.
-            self._sleep(timeout)
+            # Never turn an unreadable button into an instant retry.  Nothing
+            # can end this pause early, so it stays shorter than the polling.
+            self._sleep(timeout * 0.55)
             return False
         baseline_labels = {_text([item]) for item in before}
         label = grep[3]
@@ -796,11 +797,10 @@ class CardGameRunner:
     def _campaign_click(self, x, y, wait=4):
         before = self._last_lines
         self._click(x, y, 0.0)
-        # Keep the original timeout budget.  On a normal transition two
-        # consecutive frames without the old control return much sooner;
-        # loading pages, slow transitions and unreadable labels still get the
-        # full conservative wait.
-        self._wait_control_gone(before, x, y, wait * 0.55)
+        # On a normal transition two consecutive frames without the old control
+        # return much sooner; a slow loading page gets the full wait, so the
+        # old page is not clicked again too early.
+        self._wait_control_gone(before, x, y, wait)
 
     @staticmethod
     def _stamina(ls):

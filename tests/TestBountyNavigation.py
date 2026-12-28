@@ -8,6 +8,7 @@ from src.bounty.model import BountyObservation, OcrWord, Page
 from src.bounty.navigation import (
     CASE_BUTTON,
     MENU_NEXT,
+    PANEL_BACK,
     BountyNavigator,
     BountySession,
     NavigationError,
@@ -194,6 +195,132 @@ class OpenCaseOverlayTests(unittest.TestCase):
         self.assertEqual(session.page, Page.CASE)
         self.assertEqual(session.keys, ["esc"])
         self.assertEqual(session.clicks, [])
+
+
+OPENER_WORD = OcrWord("前往万事公契栏", 900, 985, 120, 34)
+TRAVEL_WORD = OcrWord("快速移动", 1500, 950, 120, 34)
+
+
+class TravelSession:
+    """Empty case, map offer, and a scripted landing page for board travel."""
+
+    def __init__(self, opener_to, travel_to=None, back_to=Page.BOARD):
+        self.page = Page.CASE
+        self.opener_to = opener_to
+        self.travel_to = travel_to
+        self.back_to = back_to
+        self._now = 100.0
+        self.keys = []
+        self.clicks = []
+
+    def now(self):
+        return self._now
+
+    def sleep(self, seconds):
+        self._now += max(0.0, float(seconds))
+
+    def _ensure_running(self):
+        pass
+
+    def screen(self):
+        if self.page == Page.CASE:
+            return BountyObservation(page=self.page, words=(OPENER_WORD,))
+        if self.page == Page.MAP:
+            return BountyObservation(page=self.page, words=(TRAVEL_WORD,))
+        return BountyObservation(page=self.page)
+
+    def press_key(self, name, down_time=None, after_sleep=None):
+        self.keys.append(name)
+        self._now += float(after_sleep or 0.0)
+
+    def hold_key(self, name, seconds):
+        self.keys.append(name)
+        self._now += float(seconds)
+
+    def click(self, x, y, delay=None):
+        point = (float(x), float(y))
+        self.clicks.append(point)
+        self._now += float(delay or 0.0)
+        if point == OPENER_WORD.center and self.page == Page.CASE:
+            self.page = self.opener_to
+        elif point == TRAVEL_WORD.center and self.page == Page.MAP:
+            self.page = self.travel_to
+        elif point == PANEL_BACK and self.page == Page.DETAIL:
+            self.page = self.back_to
+
+
+class BoardArrivalTests(unittest.TestCase):
+    """C4: the board shortcut may land on the board, a poster, or the world."""
+
+    @staticmethod
+    def travel(session):
+        return make_navigator(session).travel(
+            "board", lambda obs: obs.page == Page.CASE
+        )
+
+    def test_case_opener_landing_board_returns_it_without_map_or_walking(self):
+        session = TravelSession(opener_to=Page.BOARD)
+        result = self.travel(session)
+        self.assertEqual(result.page, Page.BOARD)
+        self.assertEqual(session.clicks, [OPENER_WORD.center])
+        self.assertEqual(session.keys, [])
+
+    def test_case_opener_landing_poster_closes_to_board_and_returns_board(self):
+        # Page.DETAIL is the local accept-button poster (upstream POSTER), not
+        # the case target panel (Page.PANEL).
+        session = TravelSession(opener_to=Page.DETAIL)
+        result = self.travel(session)
+        self.assertEqual(result.page, Page.BOARD)
+        self.assertEqual(session.clicks, [OPENER_WORD.center, PANEL_BACK])
+        self.assertEqual(session.keys, [])
+
+    def test_map_travel_accepts_world_board_or_poster_and_normalizes_poster(self):
+        for landing in (Page.WORLD, Page.BOARD, Page.DETAIL):
+            with self.subTest(landing=landing):
+                session = TravelSession(opener_to=Page.MAP, travel_to=landing)
+                result = self.travel(session)
+                expected_clicks = [OPENER_WORD.center, TRAVEL_WORD.center]
+                if landing == Page.DETAIL:
+                    expected_clicks.append(PANEL_BACK)
+                self.assertEqual(session.clicks, expected_clicks)
+                self.assertEqual(session.keys, [])
+                self.assertEqual(
+                    result.page,
+                    Page.BOARD if landing == Page.DETAIL else landing,
+                )
+
+    def test_unknown_landing_times_out_without_extra_keys_or_clicks(self):
+        session = TravelSession(opener_to=Page.MAP, travel_to=Page.UNKNOWN)
+        with self.assertRaises(NavigationError):
+            self.travel(session)
+        self.assertEqual(session.clicks, [OPENER_WORD.center, TRAVEL_WORD.center])
+        self.assertEqual(session.keys, [])
+
+
+class OpenBoardGuardTests(unittest.TestCase):
+    def test_board_already_open_is_not_reopened(self):
+        session = TravelSession(opener_to=Page.BOARD)
+        session.page = Page.BOARD
+        result = make_navigator(session).open_board()
+        self.assertEqual(result.page, Page.BOARD)
+        self.assertEqual(session.clicks, [])
+        self.assertEqual(session.keys, [])
+
+    def test_poster_is_closed_to_board_before_walking(self):
+        session = TravelSession(opener_to=Page.BOARD)
+        session.page = Page.DETAIL
+        result = make_navigator(session).open_board()
+        self.assertEqual(result.page, Page.BOARD)
+        self.assertEqual(session.clicks, [PANEL_BACK])
+        self.assertEqual(session.keys, [])
+
+    def test_unknown_page_is_not_walked_or_clicked(self):
+        session = TravelSession(opener_to=Page.BOARD)
+        session.page = Page.UNKNOWN
+        with self.assertRaises(NavigationError):
+            make_navigator(session).open_board()
+        self.assertEqual(session.clicks, [])
+        self.assertEqual(session.keys, [])
 
 
 class ClickTask:

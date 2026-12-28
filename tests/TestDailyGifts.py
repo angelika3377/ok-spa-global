@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 
 from src import gift_plan as plan
-from src.daily_gift_reader import GiftReader, Page, Slot, Words, gift, slots
+from src.daily_gift_reader import GiftReader, Page, Slot, Words, gift, gifts_left, slots
 from src.daily_gifts import GiftRunner
 from src.daily_plan import DEFAULT_PLAN_ORDER, ORDER_KEY, VERSION_KEY, migrate_plan
 from src.gift_plan import Counts
@@ -242,6 +242,13 @@ class TestGiftReader(TestCase):
             page = GiftReader(templates=Mock())._bag(image, Words(base + [(counter, 1203, 507)]), NAME, 2)
             self.assertEqual(page == EMPTY, counter == "3/3(+0)")
 
+    def test_temporary_bonus_is_not_an_ordinary_gift(self):
+        for row, left in (("3/3", 3), ("3/3(+0)", 3), ("3/3(+1)", 2), ("3/3（+1）", 2), ("2/3 (+1)", 1),
+                          ("1/3(+1)", 0), ("0/3", 0)):
+            self.assertEqual(gifts_left(row), left, row)
+        for row in (None, "", "0/3(+1)", "1/3(+2)", "4/3(+1)", "1/3(+", "1/3()", "1/3(+D)", "1/30"):
+            self.assertIsNone(gifts_left(row), row)
+
     def test_selected_stack_must_be_single_and_unambiguous(self):
         reader = GiftReader(templates=Mock())
         frame = np.zeros((720, 1280, 3), np.uint8)
@@ -323,6 +330,9 @@ class TestEnglishGiftReader(TestCase):
         page = self.read(self.BAG, self.TRUST)
         self.assertEqual((page.kind, page.name, page.counts, page.tiles),
                          ("bag", "劳伦", Counts(3, 12), (Slot(73, "purple", True),)))
+        for row, left in (("3/3(+1)", 2), ("1/3(+1)", 0)):
+            bonus = [w if w[1] != 1204 else (row, 1204, 505) for w in self.BAG]
+            self.assertEqual(self.read(bonus, self.TRUST).counts, Counts(left, 12))
         wrong = [w if w[1] != 1186 else ("Today,Alfcanaccept", 1186, 480) for w in self.BAG]
         self.assertIsNone(self.read(wrong, self.TRUST))
         # Selection buttons without the minus badge on a tile are not trusted.

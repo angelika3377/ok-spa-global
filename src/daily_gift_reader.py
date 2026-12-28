@@ -10,6 +10,20 @@ from src.daily_rewards_reader import RewardsReader
 from src.gift_plan import BLUE, ITEMS_EN, PARTNERS_EN, Counts
 
 
+# "1/3(+1)": the bonus chance is already part of the first number, so one shown
+# here means no ordinary gift is left. OCR may use full-width brackets.
+_QUOTA = r"([0-3]/3\s*(?:[(（]\+[0-9][)）])?)"
+
+
+def gifts_left(row):
+    """Ordinary gifts left in a quota row, without the temporary bonus."""
+    match = row and re.fullmatch(r"([0-3])/3\s*(?:[(（]\+([0-9])[)）])?", row)
+    if not match:
+        return None
+    left = int(match[1]) - int(match[2] or 0)
+    return left if left >= 0 else None
+
+
 @dataclass(frozen=True)
 class Slot:
     x: int
@@ -192,7 +206,7 @@ class GiftReader(RewardsReader):
         accepts = re.fullmatch(r"today(.+)canaccept", letters(words.text(1180, 480, 110, 12)))
         if not accepts or partner(accepts[1]) != name:
             return None
-        left = words.match(r"([0-3])/3(?:\(\+0\))?", 1200, 506, 60, 13)
+        left = gifts_left(words.match(_QUOTA, 1200, 506, 60, 13))
         shared = _one([m[1] for text, x, y in words.words if abs(x - 1165) <= 80 and abs(y - 536) <= 13
                        and (m := re.search(r"(?i)cangive([0-9]|1[0-2])gifts?today", text))])
         send = words.english("gift", 1168, 658, 62, 18)
@@ -212,7 +226,7 @@ class GiftReader(RewardsReader):
         return int(match[1]) if match else None
 
     def _bag(self, frame, words, name, level):
-        left = words.match(r"([0-3])/3(?:\(\+0\))?", 1200, 507, 60, 13)
+        left = gifts_left(words.match(_QUOTA, 1200, 507, 60, 13))
         send = words.point("赠送", 1168, 659, 62, 18)
         shared = words.match(r"今日可赠送:([0-9]|1[0-2])", 1190, 537, 65, 13)
         return self._open_bag(frame, name, level, left, shared,
@@ -224,7 +238,7 @@ class GiftReader(RewardsReader):
         """The gift page is laid out the same in both languages."""
         if left is None or shared is None:
             return None
-        counts = Counts(int(left), int(shared))
+        counts = Counts(left, int(shared))
         # Check all four arms of the gold X. The animation also has an X but
         # does not have either quota; never classify it as a closable bag.
         icon = cv2.cvtColor(frame[25:57, 1215:1247], cv2.COLOR_BGR2HSV)

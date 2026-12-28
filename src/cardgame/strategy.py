@@ -80,11 +80,28 @@ def plan(cards, st, need):
     return 'play', best['位置'], best
 
 
+def unseen(cards, st):
+    """The cards that can still be drawn.
+
+    One opponent's deck has only Moons and Feathers, with two copies of each
+    card.  A repeated card and no other suit among the known cards shows it.
+    """
+    known = Counter(cards) + Counter(st.get('seen', []))
+    two_suits = max(known.values(), default=0) > 1 and not any(c[1] in 'RS' for c in known)
+    # A copied card must not lead to five of a rank: that hand has no known score.
+    room = {r: 4 - sum(c[0] == r for c in cards) for r in advise.RANKS}
+    pool = []
+    for r in advise.RANKS:
+        if st.get('no_face') and r in 'JQK':
+            continue
+        fresh = [r + s for s in ('MF' if two_suits else 'MRSF')
+                 for _ in range((2 if two_suits else 1) - known[r + s])]
+        pool += fresh[:max(0, room[r])]
+    return pool
+
+
 def draw(cards, st, goal, score):
-    remaining = [r + s for r in advise.RANKS for s in 'MRSF' if not (st.get('no_face') and r in 'JQK')]  # 03: deck has no J/Q/K
-    for c in cards + st.get('seen', []):
-        if c in remaining:
-            remaining.remove(c)
+    remaining = unseen(cards, st)
     if len(remaining) < 5:
         return []
     owned = names(st)
