@@ -20,7 +20,7 @@ Combat assistance and tasks that rely on on-screen clicks send real foreground m
 
 ## Why doesn't combat assistance move my character or cast skills?
 
-ok-spa is not a complete combat AI: it does not move your character, find paths, turn the camera, select targets or cast active skills. Bring your character to the fight yourself and enable Simplified Combat and Offensive Assist in the game. Auto Battle, Auto Resolve and Auto Dodge are three resident tasks you can switch on or off independently; they are on by default, so turn them off when you do not need them. Auto Battle tries once to lock a target with the middle mouse button in each new fight (Auto Lock is on by default), then holds the left button to combo; you can turn off Auto Lock or change the lock button in the task settings.
+ok-spa is not a complete combat AI: it does not move your character, find paths, turn the camera, select targets or switch characters. Bring your character to the fight yourself and enable Simplified Combat and Offensive Assist in the game. Auto Battle, Auto Resolve and Auto Dodge are three resident tasks you can switch on or off independently; they are on by default, so turn them off when you do not need them. Auto Battle tries once to lock a target with the middle mouse button in each new fight (Auto Lock is on by default), then holds the left button to combo and uses `E` and `Q` when their icons light up; you can turn off Auto Lock or change the lock button in the task settings.
 
 ## How do updates work? Will I lose my settings?
 

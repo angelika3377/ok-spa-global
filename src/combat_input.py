@@ -92,6 +92,9 @@ def supports_stationary_click(interaction):
 # Slow screen checks that cannot apply during a fight stay off this long after
 # the combat HUD was last seen, so they do not delay dodge / resolve prompts.
 COMBAT_ACTIVE_SECONDS = 2.0
+# Cynthia II's timing dial returns for every bounce, 1.1-1.5 s after the last
+# press.  Any other E or Q in between would end her skill.
+DIAL_ACTIVE_SECONDS = 2.0
 
 
 # GetAsyncKeyState virtual-key codes for controls that break a held combo.
@@ -168,6 +171,7 @@ class CombatInputCoordinator:
         self._exclusive_depth = 0
         self._response_depth = 0
         self._last_combat_at = None
+        self._last_dial_at = None
 
     def mark_combat(self):
         """Note that a fight is visible on screen right now."""
@@ -177,6 +181,15 @@ class CombatInputCoordinator:
         """Whether a fight was visible within the last moments."""
         seen = self._last_combat_at
         return seen is not None and time.monotonic() - seen < COMBAT_ACTIVE_SECONDS
+
+    def mark_dial(self):
+        """Note that the skill dial is visible: its E press is timed elsewhere."""
+        self._last_dial_at = time.monotonic()
+
+    def dial_active(self):
+        """Whether the skill dial was visible within the last moments."""
+        seen = self._last_dial_at
+        return seen is not None and time.monotonic() - seen < DIAL_ACTIVE_SECONDS
 
     def bind_attacker(self, task):
         with self._lock:

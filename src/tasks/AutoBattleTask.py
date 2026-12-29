@@ -2,7 +2,14 @@ import threading
 import time
 
 from ok import Logger, communicate
-from src.battle_vision import find_combat_hud, find_locked_marker
+from ok.task.task import VALID_NAMED_KEYS
+from src.battle_skills import SkillTracker, read_skills
+from src.battle_vision import (
+    find_combat_hud,
+    find_dodge_prompt,
+    find_locked_marker,
+    find_resolve_prompt,
+)
 from src.combat_input import (
     clear_interrupt_presses,
     combat_input,
@@ -11,6 +18,7 @@ from src.combat_input import (
     send_lock_click,
     supports_stationary_click,
 )
+from src.dial_vision import read_dial
 from src.diagnostic_log import record_diagnostic
 from src.held_inputs import register_pause_listener
 from src.runtime_clock import active_monotonic
@@ -30,6 +38,11 @@ _DEFAULT_HUD_THRESHOLD = 0.55
 # Preserve that session over a longer phase gap so returning combat does not
 # toggle the game's lock off again.  Five seconds without a HUD starts fresh.
 _LOCK_SESSION_GAP_SECONDS = 5.0
+# (switch, key setting, default key), in the order they are tried.
+_SKILLS = (
+    ("Auto Ultimate", "Ultimate Key", "q"),
+    ("Auto Skill", "Skill Key", "e"),
+)
 
 
 class AutoBattleTask(FreshFrameMixin, ForegroundGuard, GameTriggerTask):
@@ -52,7 +65,8 @@ class AutoBattleTask(FreshFrameMixin, ForegroundGuard, GameTriggerTask):
             "For in-game simplified combat with offensive assistance enabled: when the combat "
             "HUD appears, press the configured lock button once (middle by default), then hold "
             "the left button for combos. Turn Auto Lock off to lock targets manually. An already "
-            "locked target is left alone. Keep the hold through brief HUD gaps in combat effects, "
+            "locked target is left alone. Press E and Q when their icons light up, except while "
+            "Cynthia II's timing dial is shown. Keep the hold through brief HUD gaps in combat effects, "
             "and release it when combat cannot be confirmed. Keep Auto Resolve and Auto Dodge "
             "enabled for prompt responses."
         )
@@ -64,6 +78,7 @@ class AutoBattleTask(FreshFrameMixin, ForegroundGuard, GameTriggerTask):
         self._lock_session_active = False
         self._grace_timer = None
         self._grace_generation = 0
+        self._skill_trackers = {switch: SkillTracker() for switch, _key, _default in _SKILLS}
         self._last_diagnostic_state = None
         self._pause_listener_unregister = None
         self.default_config.update({
@@ -74,6 +89,10 @@ class AutoBattleTask(FreshFrameMixin, ForegroundGuard, GameTriggerTask):
             "Combat HUD Threshold": _DEFAULT_HUD_THRESHOLD,
             "HUD Loss Grace (s)": _HUD_LOSS_GRACE_SECONDS,
             "Lock Session Gap (s)": _LOCK_SESSION_GAP_SECONDS,
+            "Auto Skill": True,
+            "Skill Key": "e",
+            "Auto Ultimate": True,
+            "Ultimate Key": "q",
         })
         self.config_description.update({
             "Auto Lock": "Automatically click Lock Button when combat starts. Off: hold left "
@@ -87,6 +106,11 @@ class AutoBattleTask(FreshFrameMixin, ForegroundGuard, GameTriggerTask):
                                   "(0-10; default 0.35).",
             "Lock Session Gap (s)": "Seconds without the HUD before a new fight gets another "
                                     "automatic lock click (0-60; default 5.0).",
+            "Auto Skill": "Press Skill Key when the E icon is lit. Off: use the skill yourself.",
+            "Skill Key": "Key of the skill (default: e).",
+            "Auto Ultimate": "Press Ultimate Key when the Q icon glows. Off: use the ultimate "
+                             "yourself.",
+            "Ultimate Key": "Key of the ultimate (default: q).",
         })
         self.config_type.update({
             "Lock Button": {
@@ -138,9 +162,16 @@ class AutoBattleTask(FreshFrameMixin, ForegroundGuard, GameTriggerTask):
             self._record_state("paused_inputs_released", interval=2.0)
 
     def validate_config(self, key, value):
-        if key == "Auto Lock":
+        if key in ("Auto Lock", "Auto Skill", "Auto Ultimate"):
             if not isinstance(value, bool):
-                return "Auto Lock must be true or false."
+                return f"{key} must be true or false."
+            return None
+        if key in ("Skill Key", "Ultimate Key"):
+            if not isinstance(value, str) or not value.strip():
+                return f"{key} must be a non-empty key name."
+            normalized = value.strip().lower()
+            if len(normalized) != 1 and normalized not in VALID_NAMED_KEYS:
+                return f"{key} must be a single character or a supported key name (e.g. e)."
             return None
         if key == "Lock Button":
             if not isinstance(value, str) or value.strip().lower() not in ("left", "middle", "right"):
@@ -174,6 +205,7 @@ class AutoBattleTask(FreshFrameMixin, ForegroundGuard, GameTriggerTask):
         """Release the hold and forget the lock session (pause/disable/focus)."""
         with self._state_lock:
             self._release_attack(reason)
+            self._forget_skill_readings()
             self._lock_session_active = False
             self._last_hud_at = 0.0
 
@@ -398,6 +430,50 @@ class AutoBattleTask(FreshFrameMixin, ForegroundGuard, GameTriggerTask):
         self._record_state("waiting_combat_hud", interval=2.0)
         return False
 
+    def _forget_skill_readings(self):
+        for tracker in self._skill_trackers.values():
+            tracker.forget_readings()
+
+    def _due_skill(self, frame):
+        """The E / Q entry to press on this combat frame, or None."""
+        enabled = [skill for skill in _SKILLS if self.config.get(skill[0], True)]
+        if not enabled:
+            return None
+        try:
+            if read_dial(frame) is not None:
+                combat_input.mark_dial()
+            state = read_skills(frame)
+        except Exception as exc:
+            record_diagnostic(self, "skill_vision", result="error",
+                              error_type=type(exc).__name__, error=str(exc))
+            self._forget_skill_readings()
+            return None
+        self._skill_trackers["Auto Ultimate"].update(state.ultimate)
+        self._skill_trackers["Auto Skill"].update(state.skill)
+        now = time.monotonic()
+        due = next((skill for skill in enabled if self._skill_trackers[skill[0]].is_due(now)), None)
+        if due is None or combat_input.dial_active():
+            return None
+        # Parry and dodge windows are short; a skill can wait until they pass.
+        if find_dodge_prompt(frame) is not None or find_resolve_prompt(frame) is not None:
+            return None
+        return due
+
+    def _press_skill(self, skill):
+        """Press E / Q with the held attack released, then hold it again."""
+        switch, setting, default = skill
+        key = str(self.config.get(setting, default)).strip()
+        self._skill_trackers[switch].mark_pressed(time.monotonic())
+        try:
+            with combat_input.prompt_response():
+                self.send_key(key, down_time=0.05, after_sleep=0.05)
+        except Exception as exc:
+            record_diagnostic(self, "acted", skill=switch, action="send_key", key=key,
+                              result="error", error_type=type(exc).__name__, error=str(exc))
+            logger.exception("failed to send the automatic skill key")
+            return
+        record_diagnostic(self, "acted", skill=switch, action="send_key", key=key)
+
     def suspend_attack_for_prompt(self):
         """Called by the coordinator right before a dodge / resolve action."""
         with self._state_lock:
@@ -482,6 +558,11 @@ class AutoBattleTask(FreshFrameMixin, ForegroundGuard, GameTriggerTask):
         # Vision can take several milliseconds. Do it outside the input guard
         # so a prompt response is never delayed by screenshot matching.
         hud = self._detect_combat_hud(frame)
+        if hud is None:
+            self._forget_skill_readings()
+            skill = None
+        else:
+            skill = self._due_skill(frame)
         with combat_input.guard():
             # Recheck immediately before any input: the window or prompt may
             # have changed while this frame was being matched.
@@ -498,4 +579,7 @@ class AutoBattleTask(FreshFrameMixin, ForegroundGuard, GameTriggerTask):
             with self._state_lock:
                 if hud is None:
                     return self._on_hud_missing_locked(now)
-                return self._on_hud_present_locked(frame, hud, now)
+                holding = self._on_hud_present_locked(frame, hud, now)
+            if skill is not None:
+                self._press_skill(skill)
+            return holding

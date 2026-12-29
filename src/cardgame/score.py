@@ -27,7 +27,8 @@ def classify(cards):
     counts = Counter(c[0] for c in cards)
     v = [RANKS.index(c[0]) for c in cards]
     flush = len(cards) == 5 and len({c[1] for c in cards}) == 1
-    straight = len(cards) == 5 and len(counts) == 5 and max(v) - min(v) == 4
+    straight = len(cards) == 5 and len(counts) == 5 and (
+        max(v) - min(v) == 4 or set(v) == {0, 1, 2, 3, 12})  # A also goes before 2, still worth 11
     kind = sorted(counts.values(), reverse=True)
     if straight and flush:
         return '族中秘闻'

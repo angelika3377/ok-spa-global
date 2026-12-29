@@ -68,6 +68,8 @@ _EN_TERMS = {
 _FIELD_ZH = {
     "Auto Lock": "自动锁定",
     "Lock Button": "锁定按键",
+    "Auto Skill": "自动释放技能",
+    "Auto Ultimate": "自动释放绝技",
     "Click Cooldown": "点击冷却",
     "Match Threshold": "匹配阈值",
     "OCR Threshold": "OCR 阈值",

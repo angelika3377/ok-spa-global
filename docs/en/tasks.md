@@ -24,7 +24,7 @@ One-time tasks never start just because the app is open. Daily steps are started
 
 Combat assistance consists of five independent trigger tasks: **Auto Battle**, **Auto Resolve**, **Auto Dodge**, **Auto Skill Dial**, and **Auto F Prompts**. They act when a matching combat screen or prompt is recognized while the game is in the foreground. With ChildSession, "foreground" means the game window is in front inside the child session, and tasks bring that window forward within its own session. Auto Resolve and Auto Dodge check for prompts every 0.04 seconds to shorten the wait after a brief prompt appears.
 
-Before using them, enable **Simplified Combat** and **Offensive Assist** in the game. ok-spa is not a complete combat AI: it does not move your character, find paths, turn the camera, select targets, or cast active skills. Bring your character to the fight yourself. Without Simplified Combat enabled in the game, Auto Battle sends no combo input.
+Before using them, enable **Simplified Combat** and **Offensive Assist** in the game. ok-spa is not a complete combat AI: it does not move your character, find paths, turn the camera, select targets, or switch characters. Bring your character to the fight yourself. Without Simplified Combat enabled in the game, Auto Battle sends no combo input.
 
 ### Auto Battle
 
@@ -34,6 +34,7 @@ Before using them, enable **Simplified Combat** and **Offensive Assist** in the 
 - Immediately releases the left button and ends the current lock session when the game window becomes invalid, the screen pauses, the task is turned off, the executor is paused, or the input safety check fails. It reassesses the next combat session after conditions are met again.
 - When Auto Resolve or Auto Dodge needs the mouse or keyboard, Auto Battle releases the left button first. It resumes holding it afterward only if the skill bar is still visible.
 - If you interrupt the combo during Auto Battle's hold with a manual left click, a right-click (resolve), or left `Shift` (dodge), the next check (within about 0.12 seconds) notices that the button was released or the combo was broken and presses the left button again, without waiting for Auto Resolve or Auto Dodge to trigger. This detection applies only to the default Pynput / PyDirect real foreground input while the game window is in the foreground and the skill bar is still visible.
+- `Auto Skill` and `Auto Ultimate` (both on by default) press `E` or `Q` once its icon was lit in two checks in a row; `Q` goes first when both are ready. Change the keys with `Skill Key` and `Ultimate Key`. A visible resolve or dodge prompt goes first. While Cynthia II's dial is shown, and for 2 seconds after it, Auto Battle leaves `E` and `Q` alone and Auto Skill Dial takes over. An icon that cannot be read clearly is never pressed.
 
 ### Auto Resolve
 
@@ -48,7 +49,7 @@ Before using them, enable **Simplified Combat** and **Offensive Assist** in the 
 
 ### Auto Skill Dial
 
-- Cynthia II's skill shows a round dial with an `E` keycap while she bounces. Start the skill yourself; the task then presses `E` while the pointer is on the yellow arc, and right away when the whole circle is yellow.
+- Cynthia II's skill shows a round dial with an `E` keycap while she bounces. Start the skill yourself or let Auto Battle do it; the task then presses `E` while the pointer is on the yellow arc, and right away when the whole circle is yellow.
 - The dial is recognized on 16:9 screens from 1280 × 720 and has no text, so the client language does not matter. If you rebind the skill in the game, set the same key under `Skill Key`.
 - If presses land late, raise `Input Delay (s)` a little; if they land early, lower it.
 - It does nothing while Auto Training controls the fight.

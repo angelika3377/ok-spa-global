@@ -1656,3 +1656,52 @@ msgstr "在队伍页面点击开始战斗。"
 
 msgid "Claims once per run. Never refills."
 msgstr "每次运行只领取一次，从不补充体力。"
+
+msgid ""
+"For in-game simplified combat with offensive assistance enabled: when the "
+"combat HUD appears, press the configured lock button once (middle by "
+"default), then hold the left button for combos. Turn Auto Lock off to lock "
+"targets manually. An already locked target is left alone. Press E and Q when"
+" their icons light up, except while Cynthia II's timing dial is shown. Keep "
+"the hold through brief HUD gaps in combat effects, and release it when "
+"combat cannot be confirmed. Keep Auto Resolve and Auto Dodge enabled for "
+"prompt responses."
+msgstr ""
+"需在游戏内开启简化战斗与进攻辅助：战斗界面出现时，按一次所设锁定键（默认鼠标中键），再按住左键连击。关闭“自动锁定”后请手动锁定目标；已锁定的目标不会重复处理。E"
+" 和 Q "
+"图标亮起时自动按键，出现馨西亚二世的技能表盘时除外。战斗特效短暂遮挡界面时保持按住，无法确认战斗时松开。请同时开启自动化解与自动闪避以响应提示。"
+
+msgid ""
+"Press the skill key at the right moment when Cynthia II's timing dial is "
+"shown. Start her skill yourself or let Auto Battle do it; the task then "
+"presses the key while the pointer is on the yellow part of the dial."
+msgstr "出现馨西亚二世的技能表盘时，在合适的时机按下技能键。技能可自行释放，也可由自动战斗释放，之后任务会在指针经过表盘黄色区域时按键。"
+
+msgid "Auto Skill"
+msgstr "自动释放技能"
+
+msgid "Auto Ultimate"
+msgstr "自动释放绝技"
+
+msgid "Ultimate Key"
+msgstr "绝技按键"
+
+msgid "Press Skill Key when the E icon is lit. Off: use the skill yourself."
+msgstr "E 图标亮起时按下技能按键。关闭后请自行释放技能。"
+
+msgid "Key of the skill (default: e)."
+msgstr "技能使用的按键（默认 e）。"
+
+msgid ""
+"Press Ultimate Key when the Q icon glows. Off: use the ultimate yourself."
+msgstr "Q 图标发光时按下绝技按键。关闭后请自行释放绝技。"
+
+msgid "Key of the ultimate (default: q)."
+msgstr "绝技使用的按键（默认 q）。"
+
+msgid "Ultimate Key must be a non-empty key name."
+msgstr "绝技按键必须是非空的按键名。"
+
+msgid ""
+"Ultimate Key must be a single character or a supported key name (e.g. e)."
+msgstr "绝技按键必须是单个字符或受支持的按键名（例如 e）。"

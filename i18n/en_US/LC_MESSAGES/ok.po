@@ -1982,3 +1982,62 @@ msgstr "Press Start Battle on the Partners page."
 
 msgid "Claims once per run. Never refills."
 msgstr "Claims once per run. Never refills."
+
+msgid ""
+"For in-game simplified combat with offensive assistance enabled: when the "
+"combat HUD appears, press the configured lock button once (middle by "
+"default), then hold the left button for combos. Turn Auto Lock off to lock "
+"targets manually. An already locked target is left alone. Press E and Q when"
+" their icons light up, except while Cynthia II's timing dial is shown. Keep "
+"the hold through brief HUD gaps in combat effects, and release it when "
+"combat cannot be confirmed. Keep Auto Resolve and Auto Dodge enabled for "
+"prompt responses."
+msgstr ""
+"For in-game simplified combat with offensive assistance enabled: when the "
+"combat HUD appears, press the configured lock button once (middle by "
+"default), then hold the left button for combos. Turn Auto Lock off to lock "
+"targets manually. An already locked target is left alone. Press E and Q when"
+" their icons light up, except while Cynthia II's timing dial is shown. Keep "
+"the hold through brief HUD gaps in combat effects, and release it when "
+"combat cannot be confirmed. Keep Auto Resolve and Auto Dodge enabled for "
+"prompt responses."
+
+msgid ""
+"Press the skill key at the right moment when Cynthia II's timing dial is "
+"shown. Start her skill yourself or let Auto Battle do it; the task then "
+"presses the key while the pointer is on the yellow part of the dial."
+msgstr ""
+"Press the skill key at the right moment when Cynthia II's timing dial is "
+"shown. Start her skill yourself or let Auto Battle do it; the task then "
+"presses the key while the pointer is on the yellow part of the dial."
+
+msgid "Auto Skill"
+msgstr "Auto Skill"
+
+msgid "Auto Ultimate"
+msgstr "Auto Ultimate"
+
+msgid "Ultimate Key"
+msgstr "Ultimate Key"
+
+msgid "Press Skill Key when the E icon is lit. Off: use the skill yourself."
+msgstr "Press Skill Key when the E icon is lit. Off: use the skill yourself."
+
+msgid "Key of the skill (default: e)."
+msgstr "Key of the skill (default: e)."
+
+msgid ""
+"Press Ultimate Key when the Q icon glows. Off: use the ultimate yourself."
+msgstr ""
+"Press Ultimate Key when the Q icon glows. Off: use the ultimate yourself."
+
+msgid "Key of the ultimate (default: q)."
+msgstr "Key of the ultimate (default: q)."
+
+msgid "Ultimate Key must be a non-empty key name."
+msgstr "Ultimate Key must be a non-empty key name."
+
+msgid ""
+"Ultimate Key must be a single character or a supported key name (e.g. e)."
+msgstr ""
+"Ultimate Key must be a single character or a supported key name (e.g. e)."

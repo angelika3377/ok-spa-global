@@ -97,8 +97,8 @@ _COFFEE_MODE_OPTIONS = (
 
 TASK_SETTINGS: dict[str, dict] = {
     "AutoBattleTask": {
-        "summary_zh": "在开启游戏内简化战斗与进攻辅助后，自动锁定目标并按住左键连击。",
-        "summary_en": "With in-game simplified combat and offensive assistance enabled, auto-lock a target and hold left click to attack.",
+        "summary_zh": "在开启游戏内简化战斗与进攻辅助后，自动锁定目标、按住左键连击，并释放亮起的 E 与 Q。",
+        "summary_en": "With in-game simplified combat and offensive assistance enabled, auto-lock a target, hold left click to attack and use E and Q when they are ready.",
         "fields": (
             _field(
                 "Auto Lock", "自动锁定目标", "Auto-lock target", kind="bool",
@@ -133,6 +133,26 @@ TASK_SETTINGS: dict[str, dict] = {
                 minimum=0, maximum=60, step=0.5, decimals=1,
                 tip_zh="没有战斗界面后，下一场战斗重新自动锁定的间隔时长。",
                 tip_en="Delay without the combat HUD before auto-locking again in the next fight.",
+            ),
+            _field(
+                "Auto Skill", "自动释放技能（E）", "Use E automatically", kind="bool",
+                tip_zh="E 图标亮起时自动按下技能按键。",
+                tip_en="Presses the skill key when the E icon is lit.",
+            ),
+            _field(
+                "Skill Key", "技能按键", "Skill key", kind="text",
+                tip_zh="游戏内技能使用的按键。",
+                tip_en="The key the game uses for the skill.",
+            ),
+            _field(
+                "Auto Ultimate", "自动释放绝技（Q）", "Use Q automatically", kind="bool",
+                tip_zh="Q 图标发光时自动按下绝技按键。",
+                tip_en="Presses the ultimate key when the Q icon glows.",
+            ),
+            _field(
+                "Ultimate Key", "绝技按键", "Ultimate key", kind="text",
+                tip_zh="游戏内绝技使用的按键。",
+                tip_en="The key the game uses for the ultimate.",
             ),
         ),
         "note_zh": "自动锁定后按住左键连击；识别阈值等高级参数通常保持默认即可。",

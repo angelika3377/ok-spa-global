@@ -79,6 +79,8 @@ class TestOkSpaTasks(TaskTestCase):
         self.dodge_task.config.reset_to_default()
         self.dodge_task._last_press_at = 0.0
         self.battle_task.config.reset_to_default()
+        # E / Q presses are covered in TestAutoBattleSkills.
+        self.battle_task.config.update({"Auto Skill": False, "Auto Ultimate": False})
         # Trigger tasks take this runtime flag from their saved config in
         # on_create(); resetting default_config here does not re-run on_create.
         self.battle_task._enabled = True

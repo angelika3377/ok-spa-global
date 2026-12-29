@@ -122,10 +122,11 @@ class RolloutCopyTests(_CardEntryCase):
                         cur_round='6/14', money=20, moon_feather=False)
     UNIQUE_NEED = 1500
 
+    # Trace recorded again when A-2-3-4-5 became a Straight.
     def test_unique_card_deck_trace_and_choice_match_pre_fix_golden(self):
         result, hands, stats = self._search(self.UNIQUE_CARDS, self.UNIQUE_STATE,
                                             self.UNIQUE_NEED)
-        self.assertEqual(trace_digest(hands), 'bae8421924083280')
+        self.assertEqual(trace_digest(hands), 'c68c47dcee67e32f')
         self.assertEqual(result[0:2], ('discard', [2, 3, 7]))
         self.assertEqual(result[2]['分数'], 492)
         self.assertEqual(stats, {'searches': 1, 'samples': 256})
@@ -144,10 +145,11 @@ class PlannerCopyTests(_CardEntryCase):
         # and also shrank the hand below eight cards.
         self.assertTrue(all(len(hand) == 8 for hand in hands))
         self.assertEqual({hand.count('8M') for hand in hands}, {0, 1, 2})
-        self.assertEqual(result[0:2], ('discard', [5, 3, 2, 1]))
+        # 3000 points are out of reach here (under 0.3% in 4000 samples), so the
+        # choice is close to a tie; low-Ace Straights turned it.
+        self.assertEqual(result[0:2], ('discard', [7, 4, 6, 8]))
         self.assertEqual(result[2]['分数'], 124)
-        self.assertEqual(stats, {'searches': 1, 'samples': 64,
-                                 'thrift_searches': 1, 'thrift_switches': 1})
+        self.assertEqual(stats, {'searches': 1, 'samples': 64, 'thrift_searches': 1})
 
     # Pairs TF/TF, 9F/9F and 6F/6F are all present in this opening hand.
     KEEP_CARDS = ['6F', '9M', '2F', 'TF', 'TF', '6F', '9F', '9F']
@@ -174,10 +176,11 @@ class PlannerCopyTests(_CardEntryCase):
     UNIQUE_STATE = RolloutCopyTests.UNIQUE_STATE
     UNIQUE_NEED = RolloutCopyTests.UNIQUE_NEED
 
+    # Trace recorded again when A-2-3-4-5 became a Straight.
     def test_plan_unique_card_deck_matches_pre_fix_golden(self):
         result, hands, stats = self._plan(self.UNIQUE_CARDS, self.UNIQUE_STATE,
                                           self.UNIQUE_NEED)
-        self.assertEqual(trace_digest(hands), '92a4c9de1d3f4ce9')
+        self.assertEqual(trace_digest(hands), '773ca445e638fda7')
         self.assertEqual(result[0:2], ('play', [1, 4, 5, 6, 8]))
         self.assertEqual(result[2]['分数'], 492)
         self.assertEqual(stats, {'searches': 1, 'samples': 256,
