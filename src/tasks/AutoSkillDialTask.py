@@ -36,8 +36,8 @@ class AutoSkillDialTask(FreshFrameMixin, ForegroundGuard, GameTriggerTask):
         self.name = "Auto Skill Dial"
         self.description = (
             "Press the skill key at the right moment when Cynthia II's timing dial is shown. "
-            "Start her skill yourself; the task then presses the key while the pointer is on "
-            "the yellow part of the dial."
+            "Start her skill yourself or let Auto Battle do it; the task then presses the key "
+            "while the pointer is on the yellow part of the dial."
         )
         self.trigger_branch = "Combat Assist"
         self.trigger_interval = 0.03
@@ -120,6 +120,7 @@ class AutoSkillDialTask(FreshFrameMixin, ForegroundGuard, GameTriggerTask):
         if dial is None:
             record_poll(self, "no_dial", interval=2.0)
             return False
+        combat_input.mark_dial()
         speed = self._pointer_speed(dial, seen_at)
         if speed is None:
             return False
