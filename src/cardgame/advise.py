@@ -136,7 +136,8 @@ def evaluate(cards, st, joy=(), discards=4):
     names = [k.get('name') for k in st['knowers']]
     if '跳跃' in names and name in ('三方', '双发', '成对', '散证', '同族') and len(cards) == 5:
         v = sorted(RANKS.index(c[0]) for c in cards)  # 跳跃: straight may skip one rank between cards
-        if len(set(v)) == 5 and all(1 <= b - a <= 2 for a, b in zip(v, v[1:])):
+        low = sorted(-1 if r == 12 else r for r in v)  # A before 2
+        if len(set(v)) == 5 and any(all(b - a <= 2 for a, b in zip(run, run[1:])) for run in (v, low)):
             name = '族中秘闻' if name == '同族' else '连环'
     blue, red = st['levels'].get(name, BASE[name])
     level = 1 + level_ups(name, st['levels'])

@@ -8,6 +8,8 @@ from itertools import combinations
 from . import advise
 
 
+# Every five ranks that make a Straight; A goes before 2 or after K.
+RUNS = ('A2345', *(advise.RANKS[i:i + 5] for i in range(9)))
 PAIR = {'成对', '双发', '三方', '三二互证', '四家族'}
 
 
@@ -118,8 +120,7 @@ def draw(cards, st, goal, score):
     for suit in (['MR', 'SF'] if '同盟' in owned else 'MRSF'):
         if sum(c[1] in suit for c in cards) >= 3:
             keep(lambda i, c: c[1] in suit)
-    for r in range(9):
-        runs = advise.RANKS[r:r + 5]
+    for runs in RUNS:
         if len(set(c[0] for c in cards) & set(runs)) >= 4:
             keep(lambda i, c: c[0] in runs and c[0] not in [p[0] for p in cards[:i]])
     # Preserve a made scoring core while replacing only the kickers.

@@ -62,6 +62,11 @@ def proposals(hand, owned):
         run = high[start:start + 5]
         if advise.RANKS.index(run[0][0]) - advise.RANKS.index(run[-1][0]) <= (8 if '跳跃' in owned else 4):
             yield tuple(run)
+    # The hand runs from high to low, so an A before 2 joins the last four ranks.
+    if 'A' in ranks and len(high) >= 5:
+        low = [-1] + [advise.RANKS.index(c[0]) for c in reversed(high[-4:])]
+        if all(b - a <= (2 if '跳跃' in owned else 1) for a, b in zip(low, low[1:])):
+            yield (ranks['A'][0], *high[-4:])
 
 
 def add_up(grown, boost):
@@ -125,7 +130,7 @@ def kicker_moves(cards, st, choices, base):
     def potential(move):
         left = [c for i, c in enumerate(cards, 1) if i not in move['位置']]
         ranks, suits = groups(left, '同盟' in owned)
-        run = max(sum(r in ranks for r in advise.RANKS[i:i + 5]) for i in range(9))
+        run = max(sum(r in ranks for r in window) for window in strategy.RUNS)
         suit = max(map(len, suits.values()), default=0)
         pairs = sum(len(group) - 1 for group in ranks.values())
         return (int(run >= 4) + int(suit >= 4), pairs, max(run, suit), sum(map(advise.val, left)))
