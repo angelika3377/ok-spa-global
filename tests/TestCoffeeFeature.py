@@ -531,6 +531,58 @@ class PeakSession(SessionBase):
             raise AssertionError(f"unexpected peak click {(x, y)} in {self.phase}")
 
 
+class PeakToFastSession(FastSession):
+    """A Fast run entered from the world: the workshop first shows Peak."""
+
+    SCORES = {
+        **FastSession.SCORES,
+        "peak_menu": {"peak": 0.99, "peakstart": 0.99},
+    }
+
+    def __init__(self):
+        super().__init__()
+        self.phase = "peak_menu"
+        self.frames["peak_menu"] = make_frame()
+
+    def screen(self):
+        if self.phase == "peak_menu":
+            self.screen_calls += 1
+            self.last_tag = "peak_menu"
+            return self.frames["peak_menu"]
+        return super().screen()
+
+    def click(self, x, y):
+        if self.phase == "peak_menu":
+            if (x, y) != (178, 124):
+                raise AssertionError(f"unexpected peak-to-daily click {(x, y)}")
+            SessionBase.click(self, x, y)
+            self.phase = "list"
+            return
+        super().click(x, y)
+
+
+class PeakToDailySession(RuleSession):
+    """A Daily run entered from the world: the workshop first shows Peak."""
+
+    def __init__(self, rules=None):
+        super().__init__("peak", rules or {"peak": 0.99, "peakstart": 0.99})
+        self.switched = False
+
+    def match(self, a, key):
+        if self.switched:
+            return 0.99 if key == "daily" else 0.0
+        return self.rules.get(key, 0.0)
+
+    def click(self, x, y):
+        if not self.switched and (x, y) == (178, 124):
+            self.last_tag = "daily"
+            self.switched = True
+        super().click(x, y)
+
+    def levels(self, a):
+        return [3] * 7
+
+
 class ScriptedSession(SessionBase):
     """Queue of frames for directly exercising heat/foam helpers."""
 
@@ -744,6 +796,54 @@ class TestCoffeeEngine(unittest.TestCase):
             self.assertIn(expected, session.logs)
         self.assertEqual(session.keys_down, [])
         self.assertEqual(session.presses, [])
+
+    def test_fast_start_from_peak_tab_switches_once_and_runs(self):
+        session = PeakToFastSession()
+        with patch_vision(session), self.assertRaises(CoffeeExit) as caught:
+            CoffeeEngine(session).run("Fast")
+        self.assertEqual(
+            str(caught.exception),
+            "体力不足（弹出空闲行程补充，已点取消），已停止。共领奖 1 次",
+        )
+        self.assertEqual(session.clicks[0], (178, 124))
+        self.assertEqual(session.clicks.count((178, 124)), 1)
+        self.assertEqual(session.cups_completed, 5)
+        self.assertEqual(session.rechallenge_count, 1)
+        self.assertIn("切换到日常营业", session.logs)
+        self.assertEqual(session.logs.count("已回到日常营业页面"), 1)
+        self.assertEqual(session.sleeps[:2], [0.04, 0.6])
+
+    def test_daily_start_from_peak_tab_switches_once_and_reads_list(self):
+        session = PeakToDailySession()
+        with patch_vision(session):
+            result = CoffeeEngine(session).run("Daily")
+        self.assertEqual(result, "全部七关满星")
+        self.assertEqual(session.clicks, [(178, 124)])
+        self.assertEqual(session.saves, [("daily", "state")])
+        self.assertIn("切换到日常营业", session.logs)
+        self.assertIn("已回到日常营业页面", session.logs)
+        self.assertEqual(session.logs[-1], "全部七关满星")
+
+    def test_daily_switch_detects_peak_page_without_start_button(self):
+        session = PeakToDailySession({"peak": 0.99})
+        with patch_vision(session):
+            result = CoffeeEngine(session).run("Daily")
+        self.assertEqual(result, "全部七关满星")
+        self.assertEqual(session.clicks, [(178, 124)])
+
+    def test_daily_switch_timeout_stops_without_repeating_the_tab_click(self):
+        session = RuleSession("peak", {"peak": 0.99})
+        with patch_vision(session), self.assertRaises(CoffeeExit) as caught:
+            CoffeeEngine(session).run("Daily")
+        self.assertEqual(
+            str(caught.exception), "切换日常营业超时，请确认已解锁日常营业"
+        )
+        self.assertEqual(session.clicks, [(178, 124)])
+        self.assertEqual(session.saves, [("peak", "state")])
+        self.assertEqual(session.sleeps.count(0.6), 1)
+        elapsed = session.clock - 1000.0
+        self.assertGreater(elapsed, 6.0)
+        self.assertLess(elapsed, 6.4)
 
     def test_peak_requires_open_peak_menu_before_start(self):
         session = RuleSession("blank")

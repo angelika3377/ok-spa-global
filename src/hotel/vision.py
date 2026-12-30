@@ -10,12 +10,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import difflib
+from functools import lru_cache
+from pathlib import Path
 import re
 
 import cv2
 import numpy as np
 
 NORM_W, NORM_H = 1280, 720
+TEMPLATES = Path(__file__).resolve().parents[2] / "assets/bureau/hotel"
 
 # Door priority (lower index = preferred when multiple doors are visible)
 DOOR_PRIORITY_SAFE = ("boss", "battle", "event", "shop", "elite")
@@ -64,6 +67,7 @@ DOOR_OBJECTIVES = _words("room door", "next room")
 # rewards. / (Optional) Select a room door to enter, and take on a bonus challenge." Any of its lines means the Check
 # Out NPC (and the Check-In Incentives), never the optional bonus door.
 FINISH_CUES = _words("interact to finish", "finish this run", "tally the results", "bonus challenge", "use vitality to receive")
+VITALITY_CUE = FINISH_CUES[-1]
 TARGET_OBJECTIVES = _words("interact with the target", "interact to heal") + FINISH_CUES
 INWORLD_OBJECTIVES = DOOR_OBJECTIVES + TARGET_OBJECTIVES + ("defeat", "survive")
 # Results screen (c_UMG_BW_WPUI_Settlement): title "Check Out" (cleared) or "Cancel Room" (failed) plus summary rows.
@@ -140,6 +144,25 @@ CARD_CLICK_DY = 0.04  # name row, above the price pill
 EVENT_DIALOGUE_XY = (0.50, 0.87)  # Random Event dialogue box (bottom centre); the whole screen advances it
 
 
+@lru_cache(maxsize=None)
+def _sign(name: str, heights: tuple[int, ...], grey: bool = True) -> tuple[np.ndarray, ...]:
+    """One pictogram at several heights; cv2.imread fails on paths outside the code page."""
+    data = np.fromfile(TEMPLATES / f"{name}.png", np.uint8)
+    image = cv2.imdecode(data, cv2.IMREAD_GRAYSCALE if grey else cv2.IMREAD_COLOR)
+    return tuple(cv2.resize(image, (round(image.shape[1] * h / image.shape[0]), h), interpolation=cv2.INTER_AREA)
+                 for h in heights)
+
+
+FINAL_SIGN_HEIGHTS = (8, 9, 10, 12, 14, 16, 18, 20, 22, 24, 27, 30, 34, 38, 44, 50, 56)
+SCALES_HEIGHTS = (13, 15, 17, 20, 22, 26, 31)
+GLASS_HEIGHTS = (80, 90, 100, 112, 126, 140, 152, 168, 188, 210, 235)
+
+
+def _door_kind(text: str) -> str | None:
+    found = difflib.get_close_matches(_norm(text).strip("."), DOOR_LABELS, n=1, cutoff=0.8)
+    return DOOR_LABELS[found[0]] if found else None
+
+
 def _hue_tier(hue: float) -> int:
     """OpenCV hue of a quality glow -> tier: gold 18, purple 133, blue 109 (T_RogueQualityBg_03/04/05)."""
     return 4 if 10 <= hue < 35 else 2 if 90 <= hue < 122 else 3 if 122 <= hue < 165 else 1
@@ -165,6 +188,13 @@ class OcrBox:
     y1: float
 
 
+def is_clerk_label(b: OcrBox) -> bool:
+    """The shopkeeper's floating "Supplies Shop", outside the left HUD."""
+    if b.score < .76 or not 0 <= b.cy < .45 or (b.cx < .24 and .08 <= b.cy < .31):
+        return False
+    return difflib.SequenceMatcher(None, _norm(b.text), "suppliesshop").ratio() >= .82
+
+
 @dataclass
 class DoorTarget:
     kind: str       # 'boss' | 'battle' | 'elite' | 'shop' | 'event'
@@ -179,7 +209,7 @@ class BeaconTarget:
     nx: float
     ny: float
     height_720: int
-    kind: str       # 'blue' | 'red'
+    kind: str       # 'blue' | 'red' | 'crimson' | door kind | 'event' | last room: 'reward' | 'exit' | 'lobby'
 
 
 @dataclass
@@ -313,12 +343,153 @@ class HotelVision:
         for b in boxes:
             if b.cx < 0.24 and b.cy < 0.31:  # left HUD; a door label below it (x 0.05, y 0.33) counts
                 continue
-            m = difflib.get_close_matches(_norm(b.text).strip("."), DOOR_LABELS, n=1, cutoff=0.8)
-            if m:
-                hits.append(DoorTarget(DOOR_LABELS[m[0]], b.cx, b.cy, b.score, 0))
+            kind = _door_kind(b.text)
+            if kind:
+                hits.append(DoorTarget(kind, b.cx, b.cy, b.score, 0))
         prio = DOOR_PRIORITY_SAFE if prefer_safe else DOOR_PRIORITY_ALL
         hits.sort(key=lambda d: (prio.index(d.kind), -d.score))
         return hits, boxes
+
+    def _top_clerk(self, frame: np.ndarray) -> OcrBox | None:
+        """The clerk's label while the top edge of the screen cuts it: continue the letters upwards for the OCR."""
+        strip = cv2.resize(frame[:round(frame.shape[0] * .12)], (NORM_W, 86), interpolation=cv2.INTER_AREA)
+        padded = cv2.copyMakeBorder(strip, 16, 0, 0, 0, cv2.BORDER_REPLICATE)
+        for left, right in ((0., .6), (.4, 1.)):
+            for b in self.ocr_region(padded, left, 0, right, 1):
+                y0 = max(0., b.y0 * len(padded) - 16) / NORM_H
+                y1 = (b.y1 * len(padded) - 16) / NORM_H
+                hit = OcrBox(b.text, b.score, b.cx, (y0 + y1) / 2, b.x0, y0, b.x1, y1)
+                if y1 > 0 and hit.cy < .08 and is_clerk_label(hit):
+                    return hit
+        return None
+
+    @staticmethod
+    def _far_scales(frame: np.ndarray) -> DoorTarget | None:
+        """The clerk's scales pictogram, still too far away for its text to be read."""
+        img = cv2.resize(frame, (NORM_W, NORM_H), interpolation=cv2.INTER_AREA)
+        area = img[105:350]
+        grey = cv2.cvtColor(area, cv2.COLOR_BGR2GRAY)
+        best = None
+        for mono, colour in zip(_sign("h-shop", SCALES_HEIGHTS), _sign("h-shop", SCALES_HEIGHTS, False)):
+            _, rough, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(grey, mono, cv2.TM_CCOEFF_NORMED))
+            if rough < .72:
+                continue
+            h, w = mono.shape
+            score = float(cv2.matchTemplate(area[y:y + h, x:x + w], colour, cv2.TM_CCOEFF_NORMED)[0, 0])
+            if score <= .80 or (best and score <= best.score):
+                continue
+            cx, base = x + w // 2, y + 105 + h
+            nx, ny = (x + w * .5) / NORM_W, (y + 105 + h * .5) / NORM_H
+            caption = img[base:base + 2 * h, max(0, cx - 21):cx + 22]
+            if not (nx < .24 and ny < .317) and (caption.min(axis=2) > 130).sum() >= 6:
+                best = DoorTarget("shop", nx, ny + h * 1.05 / NORM_H, score, h)
+        return best
+
+    @staticmethod
+    def _final_sign(small: np.ndarray, redeem: bool) -> BeaconTarget | None:
+        """The last room's exit and gift pictograms, each with a bright caption. Blue walls alone are no target."""
+        grey = cv2.cvtColor(small[:468], cv2.COLOR_BGR2GRAY)
+        for kind in (("gift", "exit") if redeem else ("exit",)):
+            best = None
+            for sign in _sign(f"h-{kind}", FINAL_SIGN_HEIGHTS):
+                _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(grey[:375], sign, cv2.TM_CCOEFF_NORMED))
+                h, w = sign.shape
+                if score < (.82 if h < 10 else .803) or (best and score <= best[0]):
+                    continue
+                cx = x + w // 2
+                caption = grey[y + h:y + 2 * h + 4, max(0, cx - 2 * h):cx + 2 * h]
+                if y >= 6 and (caption > 152).sum() >= max(10, h * h * .09):
+                    best = score, cx, y, h
+            if best is None:
+                continue
+            _, cx, y, h = best
+            nx, ny = cx / NORM_W, y / NORM_H
+            if kind == "gift":
+                return BeaconTarget(nx, ny, round((3.65 if h < 24 else 1.38) * h), "lobby" if h < 24 else "reward")
+            if redeem and h >= 33:
+                continue
+            if h < 28 or redeem:  # The incentives stand right of the exit.
+                return BeaconTarget(min(.965, nx + (5.15 * h / NORM_W if redeem else 0)), ny, round(3.65 * h), "lobby")
+            return BeaconTarget(nx, ny, round(3.8 * h), "exit")
+        return None
+
+    def final_beacon(self, frame: np.ndarray, redeem: bool) -> BeaconTarget | None:
+        """Where Check Out (or, with redeem, the Check-In Incentives) stands in the last room.
+
+        Only for steering: every action still needs its own F prompt."""
+        wanted, kind = ("incentives", "reward") if redeem else ("checkout", "exit")
+        small = cv2.resize(frame, (NORM_W, NORM_H), interpolation=cv2.INTER_AREA)
+        sign = self._final_sign(small, redeem)
+        if sign:
+            return sign
+        # A blue hologram, a low chest or a tall exit, with its nameplate just above.
+        mask = cv2.inRange(cv2.cvtColor(small, cv2.COLOR_BGR2HSV), (102, 30, 94), (132, 210, 255))
+        mask[:65] = mask[555:] = 0
+        mask[:, :65] = mask[:, 1215:] = 0
+        merged = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
+        _, _, stats, _ = cv2.connectedComponentsWithStats(merged, connectivity=8)
+        found = []
+        for x, y, width, height, area in stats[1:]:
+            nx, ratio = (x + width * .5) / NORM_W, width / height
+            if (area >= max(160, .32 * width * height) and 18 <= width <= 295 and 10 <= height <= 450
+                    and .09 < nx < .94 and ((1.15 < ratio < 4.8) if redeem else (.26 < ratio < .93))):
+                found.append((int(area), nx, y / NORM_H, int(height)))
+        for _, nx, ny, height in sorted(found, reverse=True)[:3]:
+            for b in self.ocr_region(frame, max(0, nx - .107), max(0, ny - min(.35, .14 + height / NORM_H * .90)),
+                                     min(1, nx + .107), min(.79, ny + .045), max_w=540):
+                if abs(b.cx - nx) <= .054 and b.cy <= ny + .02 and wanted in _norm(b.text):
+                    return BeaconTarget(nx, ny, height, kind)
+        # Far away the hologram is washed out; its nameplate may still be readable.
+        for x0, x1 in ((.02, .54), (.46, .98)):
+            for b in self.ocr_region(frame, x0, 0., x1, .54, max_w=900):
+                if b.score < .72 or (b.cx < .28 and b.cy < .36) or wanted not in _norm(b.text):
+                    continue
+                height = b.y1 - b.y0
+                if redeem:
+                    return BeaconTarget(b.cx, b.cy, round(height * 1800), kind)
+                return BeaconTarget(b.cx, b.cy, round(height * 2600), "lobby" if height < .032 else kind)
+        return None
+
+    @staticmethod
+    def _crimson_glass(frame: np.ndarray) -> BeaconTarget | None:
+        """A close red hourglass, whose sign is already above the top of the screen."""
+        small = cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA)
+        grey = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+        best = None
+        for glass in _sign("h-glass", GLASS_HEIGHTS):
+            _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(grey, glass, cv2.TM_CCOEFF_NORMED))
+            if score < .61 or (best and score <= best[0]):
+                continue
+            h, w = glass.shape
+            b, g, r = cv2.split(small[y:y + h, x:x + w].astype(np.int16))
+            pink = (r >= 165) & (r - b > 32) & (b > 85) & (b >= g - 4) & (r - g >= 45)
+            if min(pink[:h // 2].mean(), pink[h // 2:].mean()) > .12:
+                best = score, BeaconTarget((x + w / 2) / 640, (y + h / 2) / 360, h * 2, "crimson")
+        return best[1] if best else None
+
+    def _combat_sign(self, frame: np.ndarray, boxes: list[OcrBox], last: bool) -> BeaconTarget | None:
+        """The hourglass that starts this room's fight, by its floating name or its red glass."""
+        names = ("boss",) if last else ("elite", "battle", "boss")
+
+        def find(pool):
+            for b in pool:
+                if b.score < .72 or not .018 < b.cy < .50 or (b.cx < .24 and b.cy < .31):
+                    continue
+                kind = _door_kind(b.text)
+                if kind in names:
+                    return BeaconTarget(b.cx, b.cy, round((b.y1 - b.y0) * 2150), kind)
+            return None
+
+        return (find(boxes) or self._crimson_glass(frame)
+                or find(self.ocr_region(frame, .012, .012, .988, .49, max_w=1232)))
+
+    def _event_table(self, frame: np.ndarray) -> BeaconTarget | None:
+        """The table that starts a random event, by its floating name; the top edge may cut the first letter."""
+        for b in self.ocr_region(frame, .02, 0., .98, .54, max_w=1248):
+            if (b.score >= .68 and not (b.cx < .24 and .18 < b.cy < .34)
+                    and difflib.SequenceMatcher(None, _norm(b.text), "randomevent").ratio() >= .80):
+                return BeaconTarget(b.cx, b.cy, round((b.y1 - b.y0) * 3700), "event")
+        return None
 
     def find_hourglass_beacon(self, frame_720: np.ndarray) -> BeaconTarget | None:
         """Locate the glowing blue or crimson combat-start hourglass in the center 3D room."""
@@ -350,6 +521,8 @@ class HotelVision:
                     continue
                 cx = (x0 + float(centroids[i][0])) / NORM_W
                 cy = (y0 + float(centroids[i][1])) / NORM_H
+                if cx < .22 and cy > .58:  # The party's portraits.
+                    continue
                 # Prefer beacons nearer horizontal center and larger vertical prominence
                 rank = area * (1.2 - abs(cx - 0.5))
                 if best is None or rank > best[0]:
@@ -452,6 +625,7 @@ class HotelVision:
     def classify(
         self, frame_bgr: np.ndarray, *, cursor_visible: bool = False, prefer_safe_doors: bool = True,
         shop_prompt: bool = False, door_search: bool = False, redeem: bool = False,
+        clerk: bool = False, skip_shop: bool = False,
     ) -> HotelObservation:
         """Classify a full Silver Palace client frame into the active Hilbert's Hotel state.
 
@@ -462,19 +636,21 @@ class HotelVision:
         door_search: the room is cleared (the runner saw "Select a room door to enter."): read only the door tiles
         (they cover the left HUD too) and the F prompts, and never run the hourglass finder.
         redeem: the runner wants the last room's Check-In Incentives: its F prompt comes first and "Check Out" is not
-        taken meanwhile. Off: the Check-In Incentives prompt is never taken."""
+        taken meanwhile. Off: the Check-In Incentives prompt is never taken.
+        clerk: inside a shop room whose clerk is wanted: also look for the clerk's label and scales.
+        skip_shop: this room's shop is done. The clerk carries the same label as a shop door, so it is no exit."""
         if cursor_visible:
             obs = self._classify_menu(frame_bgr)
             # The cursor also shows in the world after focus comes back to the game: the room objective decides.
             # Its own crop, as the whole frame gets too small for that line (real close-up frame). "shop" too: the
-            # clerk's "Purchase" prompt is a shop keyword.
-            if (obs.state not in ("unknown", "event", "shop")
+            # clerk's "Purchase" prompt is a shop keyword; "entrance" too: so is the "Check-In Incentives" prompt.
+            if (obs.state not in ("unknown", "event", "shop", "entrance")
                     or not is_inworld_hud(self.ocr_region(frame_bgr, 0.0, 0.10, 0.32, 0.40))):
                 return obs
-            world = self._classify_world(frame_bgr, prefer_safe_doors, shop_prompt, door_search, redeem)
+            world = self._classify_world(frame_bgr, prefer_safe_doors, shop_prompt, door_search, redeem, clerk, skip_shop)
             world.detail += " [cursor shown in world]"
             return world
-        return self._classify_world(frame_bgr, prefer_safe_doors, shop_prompt, door_search, redeem)
+        return self._classify_world(frame_bgr, prefer_safe_doors, shop_prompt, door_search, redeem, clerk, skip_shop)
 
     def _classify_menu(self, frame_bgr: np.ndarray) -> HotelObservation:
         # Whole frame: the screen titles sit in the top-left corner ("Store", "Catalyst Shop", "Select Catalysts").
@@ -493,14 +669,16 @@ class HotelVision:
             return obs("stamina_topup", "Vitality top-up (closing, never confirmed)")
         if "incentives" in joined and has(REDEEM_KEYWORDS) and not has(ENTRANCE_LOBBY):
             claims: dict[int, tuple[float, float]] = {}
-            cl = sorted((b for b, t in zip(boxes, texts) if t.startswith("claim")), key=lambda b: b.cx)
+            cl = sorted((b for b, t in zip(boxes, texts) if t.startswith("claim") and "reward" not in t), key=lambda b: b.cx)
             for i, b in enumerate(cl):  # left to right: 1x, 2x; the multiplier when OCR read it
                 m = CLAIM_RE.match(_norm(b.text))
                 claims.setdefault(int(m.group(1)) if m and m.group(1) in ("1", "2") else i + 1, (b.cx, b.cy))
             give_up = next(((b.cx, b.cy) for b, t in zip(boxes, texts) if "giveup" in t), None)
             free = FREE_RE.search(joined)
-            return obs("redeem_popup", f"Check-In Incentives (claims {sorted(claims)}, free {free.group(1) if free else '?'})",
-                       give_up_pos=give_up, claim_1x_pos=claims.get(1), claim_2x_pos=claims.get(2))
+            # Without a button these are the words of the room's objective and F prompt, not the popup.
+            if claims or give_up:
+                return obs("redeem_popup", f"Check-In Incentives (claims {sorted(claims)}, free {free.group(1) if free else '?'})",
+                           give_up_pos=give_up, claim_1x_pos=claims.get(1), claim_2x_pos=claims.get(2))
         cues = sum(c in joined for c in SETTLE_CUES)
         settle = (any(t in SETTLE_TITLES for t in texts) and cues >= 1) or cues >= 3
         tip_title = any(t in DISMISS_TITLES for b, t in zip(boxes, texts) if b.cy < 0.15)
@@ -547,7 +725,8 @@ class HotelVision:
         return obs("unknown", f"menu ({joined[:60]})")
 
     def _classify_world(self, frame_bgr: np.ndarray, prefer_safe_doors: bool, shop_prompt: bool = False,
-                        door_search: bool = False, redeem: bool = False) -> HotelObservation:
+                        door_search: bool = False, redeem: bool = False, clerk: bool = False,
+                        skip_shop: bool = False) -> HotelObservation:
         doors: list[DoorTarget] | None = None
         label_boxes: list[OcrBox] = []
         if door_search:
@@ -577,26 +756,53 @@ class HotelVision:
         # The F prompts are one vertical list (UMG_BigWorld_InteractingObject_MultiList): rows sorted by action id,
         # the top row is selected whenever the list opens, F runs the selected row, each wheel notch moves one row.
         rows = sorted((b for b in inter_boxes if any(p in _norm(b.text) for p in ALL_PROMPTS)), key=lambda b: b.cy)
-        final = any(c in obj_txt for c in FINISH_CUES)
+        door_objective = bool(DOOR_OBJECTIVE_RE.search(obj_txt))
+        # Elite rooms on the way offer the same optional Vitality chest as the last room. Only the last room counts.
+        final = (any(c in obj_txt for c in FINISH_CUES if c != VITALITY_CUE)
+                 or (VITALITY_CUE in obj_txt and not door_objective))
+        if pm and int(pm[1]) < int(pm[2]) and "tallytheresults" not in obj_txt:
+            final = False
+        redeem = redeem and final
         labels = (REDEEM_PROMPT,) + tuple(p for p in PROMPT_LABELS if p != "checkout") if redeem else PROMPT_LABELS
         wanted = labels + (("purchase",) if shop_prompt else ()) + (("restorehp",) if HEAL_OBJECTIVE in obj_txt else ())
         for kw in wanted:
-            i = next((i for i, b in enumerate(rows) if kw in _norm(b.text)), 0 if kw in inter_txt else None)
-            if i is not None:  # 0 when the label was split over two OCR boxes
-                return HotelObservation("start_prompt", f"Interact: {kw} (row {i + 1}/{len(rows)})", interact_label=kw,
-                                          ocr=ocr, boxes=boxes, progress=progress, prompt_index=i, prompt_count=len(rows),
-                                          final_room=final)
+            if kw == "claimrewards" and not redeem and (final or VITALITY_CUE in obj_txt):
+                continue  # It costs Vitality.
+            hit = next((b for b in rows if kw in _norm(b.text)), None)
+            if hit is None and kw not in inter_txt:
+                continue
+            # Labels floating in the room can be in the same crop: count only the list around the hit.
+            # Without a hit the label was split over two boxes and has no known row.
+            stack = [hit] if hit else []
+            for b in reversed(rows[:rows.index(hit)] if hit else []):
+                if abs(b.cx - hit.cx) < .075 and stack[0].cy - b.cy <= .14:
+                    stack.insert(0, b)
+            index = len(stack) - 1 if hit else 0
+            for b in rows[rows.index(hit) + 1:] if hit else []:
+                if abs(b.cx - hit.cx) < .075 and b.cy - stack[-1].cy <= .14:
+                    stack.append(b)
+            count = max(1, len(stack))
+            return HotelObservation("start_prompt", f"Interact: {kw} (row {index + 1}/{count})", interact_label=kw,
+                                      ocr=ocr, boxes=boxes, progress=progress, prompt_index=index, prompt_count=count,
+                                      final_room=final)
 
         # "Interact with the target..." wants the hourglass (the doors stay locked until then); "Select a room door
         # to enter." wants a door and never the hourglass finder, which lights up on the glowing floor and thresholds.
         # A rest room ("Interact to heal.") or the last room ("Interact to finish this run ...") wants its NPC.
-        target_mode = any(c in obj_txt for c in TARGET_OBJECTIVES)
+        target_mode = final or "interactwiththe" in obj_txt or HEAL_OBJECTIVE in obj_txt
         npc = HEAL_OBJECTIVE if HEAL_OBJECTIVE in obj_txt else "finish" if final else ""
-        door_mode = not target_mode and bool(DOOR_OBJECTIVE_RE.search(obj_txt.replace(" ", "")))
+        door_mode = not target_mode and door_objective
         objective = "target" if target_mode else "door" if door_mode else ""
         if not target_mode:
             if doors is None:
                 doors, label_boxes = self.find_door_labels(frame_bgr, prefer_safe=prefer_safe_doors)
+            if skip_shop:
+                doors = [d for d in doors if d.kind != "shop"]
+            elif clerk and not any(map(is_clerk_label, label_boxes)):
+                if label := self._top_clerk(frame_bgr):
+                    label_boxes.append(label)
+                elif scales := self._far_scales(frame_bgr):
+                    doors = [scales, *doors]
             boxes += [b for b in label_boxes if b not in obj_boxes]
             ocr += f" doors[{' | '.join(b.text for b in label_boxes if b not in obj_boxes)[:60]}]"
         # The door tiles run in a door search whatever the objective: the last room's optional bonus door is no next door.
@@ -608,7 +814,20 @@ class HotelVision:
             return HotelObservation("find_target", "Rest room: find the healer" if npc == HEAL_OBJECTIVE
                                       else "Last room: find the Check-In Incentives" if redeem
                                       else "Last room: find the Check Out NPC", ocr=ocr, boxes=boxes, progress=progress,
-                                      objective=objective, final_room=final)
+                                      objective=objective, final_room=final,
+                                      beacon=self.final_beacon(frame_bgr, redeem) if final else None)
+
+        # A blue glow is also the character's hair, a lamp or an effect: a known start is found by its name.
+        if target_mode and "startbattl" in obj_txt:
+            start, wanted = self._combat_sign(frame_bgr, boxes + label_boxes, bool(pm and pm[1] == pm[2])), "combat sign"
+        elif target_mode and ("randomevent" in obj_txt or "startarand" in obj_txt):
+            start, wanted = self._event_table(frame_bgr), "event table"
+        else:
+            start, wanted = None, ""
+        if wanted:
+            return HotelObservation("approach_hourglass" if start else "find_target",
+                                      f"{'Approaching' if start else 'Looking for'} the {wanted}", beacon=start,
+                                      ocr=ocr, boxes=boxes, progress=progress, objective=objective)
 
         beacon = self.find_hourglass_beacon(cv2.resize(frame_bgr, (NORM_W, NORM_H), interpolation=cv2.INTER_AREA))
         if beacon:

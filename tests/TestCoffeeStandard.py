@@ -49,6 +49,15 @@ class StandardTest(unittest.TestCase):
         r.s.click.assert_called_once_with(round(2217*.75), round(1245*.75))
         self.assertEqual((3, 6, 294), (r.stage, r.cost, r.free))
 
+    def test_opened_on_the_peak_tab_it_switches_to_standard_service_first(self):
+        r = self.runner(started=False)
+        r.words = Mock(return_value=[("Peak Service", 560, 166)])
+        with patch.object(standard, "seen", side_effect=lambda f, name, *a: name == "start_peak"), \
+                patch("src.coffee.peak.seen", side_effect=lambda f, name, *a: name == "start_peak"):
+            self.assertTrue(r.dispatch(FRAME, 200))
+        r.s.click.assert_called_once_with(round(standard.STANDARD_TAB[0]*.75), round(standard.STANDARD_TAB[1]*.75))
+        self.assertIsNone(r.stage)
+
     def test_unclear_cost_or_title_starts_nothing(self):
         for title in (((STAGES[3], 980, 343),), ((STAGES[0], 980, 343), ("6", 1323, 343))):
             r = self.runner(started=False)
