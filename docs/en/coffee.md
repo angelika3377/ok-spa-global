@@ -11,6 +11,8 @@ Start the task from the open world or main menu and it navigates to the Coffee W
 - You have enough stamina for the number of rounds you plan to run. If you only want to finish remaining attempts, check your current state first.
 - Do not use the mouse or keyboard while the task runs, and do not run another one-time task at the same time.
 
+With **Daily** or **Fast** selected, a workshop that opens on the Peak service tab is switched to the Daily service tab once. If the level list does not appear within 6 seconds, the task stops.
+
 ## Automatic navigation
 
 - When started in the open world, the task opens the main menu, City Trends, and the activity hub as confirmed by the screen, selects Coffee Workshop, fast-travels, and walks up to the counter. Walking holds `W` for tiered durations of 0.12, 0.22, and 0.36 seconds: it starts with two short steps, then lengthens by one tier after every two steps while the target stays visible. Every release is followed by fresh recognition, walking stops as soon as the interaction prompt is confirmed, and losing the target or taking another action resets to the shortest tier. It presses `F` to enter only after the entrance prompt is confirmed on two consecutive frames.

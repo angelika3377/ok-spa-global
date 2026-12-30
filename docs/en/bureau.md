@@ -23,6 +23,8 @@ The retry follows ok-spa and the weekly rewards follow [ok-sp](https://github.co
 
 If a screen makes no progress, the task stops, shows the reason and saves a screenshot.
 
+Since the update to Silver Palace Bureau 1.6.0 the task walks to a door along its open side, looks for the clerk in a shop room (only with **Buy in Shops**), and walks to the signs of Check Out and the Check-In Incentives in the last room. The optional Vitality chest in elite rooms on the way is left alone. These parts were tested only with made-up pictures, not in the live game.
+
 Both Coffeehouse tasks can also run as [Daily Tasks steps](daily.md#coffee-steps).
 
 ## Coffeehouse - Peak Service (EN)

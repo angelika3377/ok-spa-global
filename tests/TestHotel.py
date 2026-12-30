@@ -2,12 +2,14 @@
 import unittest
 from unittest.mock import Mock, patch
 
+import cv2
 import numpy as np
 
-from src.hotel.runner import HotelOptions, HotelRunner
+from src.hotel.runner import HotelOptions, HotelRunner, _view
 from src.hotel.session import GlobalSession, HotelExit
 from src.hotel.vision import (
-    BeaconTarget, DoorTarget, HotelObservation as Obs, HotelVision, OcrBox, RewardCard, ShopCard, ShopScan,
+    TEMPLATES, BeaconTarget, DoorTarget, HotelObservation as Obs, HotelVision, OcrBox, RewardCard, ShopCard,
+    ShopScan, is_clerk_label,
 )
 
 DOOR_LINE = ("Select a room door to enter.", .10, .285)
@@ -69,6 +71,12 @@ class HotelVisionTest(unittest.TestCase):
         popup = read(("Stay Summary", .3, .27), ("Tally now?", .5, .5), ("Confirm", .6, .7), menu=True)
         self.assertEqual((popup.state, popup.confirm_pos), ("tally_confirm", (.6, .7)))
 
+    def test_incentives_popup_needs_its_own_button(self):
+        words = (("Check-In Incentives", .5, .2), ("Use Vitality to receive rewards", .5, .3))
+        popup = read(*words, ("Give Up", .3, .8), ("Claim (1x)", .5, .8), ("Claim (2x)", .7, .8), menu=True)
+        self.assertEqual((popup.state, popup.claim_1x_pos, popup.claim_2x_pos), ("redeem_popup", (.5, .8), (.7, .8)))
+        self.assertNotEqual(read(*words, ("Claim Rewards", .6, .5), menu=True).state, "redeem_popup")
+
     def test_event_never_offers_a_buying_button(self):
         seen = read(("Random Event", .1, .08), ("Give Up", .78, .3), ("Talk to him", .78, .5), menu=True)
         self.assertEqual(seen.click_pos, (.78, .5))
@@ -93,6 +101,79 @@ class HotelVisionTest(unittest.TestCase):
         self.assertEqual(read(*stack).interact_label, "checkout")
         wanted = read(*stack, redeem=True)
         self.assertEqual((wanted.interact_label, wanted.prompt_index), ("incentives", 1))
+
+    def test_vitality_chest_on_the_way_is_not_the_last_room(self):
+        """Room 5/12: the optional chest was taken for the last room and stopped a stay (26.12, 18:48)."""
+        elite = (("Progress 5/12", .08, .20), ("Select a room door to enter.", .10, .285),
+                 ("(Optional) Use Vitality to receive", .10, .32), ("rewards.", .05, .35),
+                 ("Check-In Incentives", .6, .5), ("Combat", .6, .3))
+        for search in (False, True):
+            for cursor in (False, True):
+                seen = read(*elite, menu=cursor, door_search=search, redeem=True)
+                self.assertEqual((seen.state, seen.final_room, seen.objective), ("select_door", False, "door"))
+                self.assertEqual(seen.door.kind, "battle")
+        chest = read(*elite[:4], ("Claim Rewards", .6, .5))
+        self.assertNotEqual(chest.state, "start_prompt")
+
+    def test_floating_labels_do_not_count_as_prompt_rows(self):
+        stack = (DOOR_LINE, ("Restore HP", .6, .5), ("Purchase", .6, .55))
+        seen = read(*stack, shop_prompt=True)
+        self.assertEqual((seen.interact_label, seen.prompt_index, seen.prompt_count), ("purchase", 1, 2))
+        seen = read(DOOR_LINE, ("Restore HP", .47, .42), ("Purchase", .6, .55), shop_prompt=True)
+        self.assertEqual((seen.interact_label, seen.prompt_index, seen.prompt_count), ("purchase", 0, 1))
+
+    def test_last_room_signs_are_steering_targets(self):
+        line = ("Interact to finish this run and tally the results.", .12, .285)
+        seen = read(line, ("Check Out", .7, .2))
+        self.assertEqual((seen.state, seen.beacon.kind, seen.beacon.nx), ("find_target", "lobby", .7))
+        seen = read(line, ("Check Out", .7, .2), ("Check-In Incentives", .4, .2), redeem=True)
+        self.assertEqual((seen.beacon.kind, seen.beacon.nx), ("reward", .4))
+        self.assertIsNone(read(line, ("Check-In Incentives", .1, .30)).beacon)  # The left HUD is no sign.
+
+    def test_last_room_pictograms_are_found_far_away(self):
+        for kind, redeem in (("exit", False), ("gift", True)):
+            picture = np.zeros((720, 1280, 3), np.uint8)
+            sign = cv2.imread(str(TEMPLATES / f"h-{kind}.png"))
+            sign = cv2.resize(sign, (round(sign.shape[1]*14/sign.shape[0]), 14), interpolation=cv2.INTER_AREA)
+            height, width = sign.shape[:2]
+            picture[200:200 + height, 500:500 + width] = sign
+            vision = ScreenVision()
+            self.assertIsNone(vision.final_beacon(picture, redeem))  # No caption below it.
+            picture[203 + height:206 + height, 495:520] = 255
+            self.assertAlmostEqual(vision.final_beacon(picture, redeem).nx, (500 + width/2)/1280, delta=.01)
+
+    def test_combat_start_is_found_by_its_sign_not_by_blue_glow(self):
+        line = ("Interact with the target to start battling.", .12, .285)
+        glow = FRAME.copy()
+        glow[420:560, 600:670] = (255, 190, 40)  # The character's blue hair.
+        lost = ScreenVision(("Progress 12/12", .08, .2), line).classify(glow)
+        self.assertEqual((lost.state, lost.beacon), ("find_target", None))
+        seen = ScreenVision(("Progress 12/12", .08, .2), line, ("Boss Battle", .66, .3)).classify(glow)
+        self.assertEqual((seen.state, seen.beacon.kind, seen.beacon.nx), ("approach_hourglass", "boss", .66))
+
+    def test_party_portraits_are_no_hourglass(self):
+        portrait = np.zeros((720, 1280, 3), np.uint8)
+        portrait[480:540, 145:185] = (0, 0, 255)
+        self.assertIsNone(ScreenVision().find_hourglass_beacon(portrait))
+
+    def test_event_table_is_found_by_its_label(self):
+        line = ("Interact with the target to start a random event.", .12, .285)
+        self.assertEqual(read(line).state, "find_target")
+        seen = read(line, ("andom event", .24, .03))
+        self.assertEqual((seen.state, seen.beacon.kind), ("approach_hourglass", "event"))
+
+    def test_shop_room_shows_the_clerk_and_later_only_the_exit(self):
+        room = (DOOR_LINE, PROGRESS, ("Supplies Shop", .3, .2), ("Battle", .8, .3))
+        self.assertTrue(any(map(is_clerk_label, read(*room, clerk=True).boxes)))
+        self.assertEqual(read(DOOR_LINE, PROGRESS, ("Supplies Shop", .3, .2), skip_shop=True).door, None)
+        self.assertEqual(read(*room, skip_shop=True).door.kind, "battle")
+        picture = np.zeros((720, 1280, 3), np.uint8)
+        scales = cv2.resize(cv2.imread(str(TEMPLATES / "h-shop.png")), None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA)
+        picture[200:217, 650:667] = scales
+        picture[219:221, 650:667] = 255
+        far = ScreenVision(DOOR_LINE, PROGRESS, ("Battle", .8, .3))
+        self.assertEqual(far.classify(picture, clerk=True).door.kind, "shop")
+        self.assertEqual(far.classify(picture).door.kind, "battle")
 
     def test_cursor_over_the_world_is_not_a_menu(self):
         self.assertEqual(read(DOOR_LINE, PROGRESS, menu=True).state, "select_door")
@@ -337,6 +418,132 @@ class HotelRunnerTest(unittest.TestCase):
             session, _ = self.play([(obs, 1), (Obs("start_prompt", interact_label="checkout"), 1)])
             self.assertEqual(session.inputs[0][0], "turn")
             self.assertGreater(session.inputs[0][1], 0)
+
+
+class HotelNavigationTest(unittest.TestCase):
+    """One action per shown screen, with a view that always changes."""
+
+    def runner(self, **options):
+        session = FakeSession()
+        runner = HotelRunner(session, Mock(), HotelOptions(**options))
+        runner._started = 0
+        return session, runner
+
+    def show(self, runner, *screens):
+        for obs in screens:
+            runner._frame = runner.session.screen()
+            runner._view_now = _view(runner._frame)
+            runner._watch(obs)
+            runner._act(obs, runner.session.now())
+
+    def moves(self, session):
+        return "".join(i[1] if i[0] == "hold" else ("<" if i[1] < 0 else ">") for i in session.inputs)
+
+    def door(self, nx=None, ny=.3, kind="battle", progress="10/12", boxes=()):
+        return Obs("select_door", door=DoorTarget(kind, nx, ny, 1, 0) if nx else None, objective="door",
+                   progress=progress, boxes=list(boxes))
+
+    def test_close_door_is_entered_right_of_its_open_leaf(self):
+        # The camera stands right of the character, so a centred label means walking into the left leaf.
+        for nx, expected in ((.343, "<"), (.395, "<"), (.400, "<"), (.500, ">"), (.420, "w")):
+            session, runner = self.runner()
+            self.show(runner, self.door(nx, .14))
+            self.assertEqual(self.moves(session), expected, nx)
+
+    def test_door_label_lost_after_a_turn_is_looked_for_once_then_approached(self):
+        for ny, expected in ((.33, ">aw"), (.24, ">sa")):
+            session, runner = self.runner()
+            self.show(runner, self.door(.62, ny), self.door())
+            self.assertEqual(self.moves(session), ">")
+            self.show(runner, self.door())
+            self.assertEqual(self.moves(session), expected)
+
+    def test_shop_room_is_searched_for_the_clerk_before_the_exit(self):
+        clerk = OcrBox("Supplies Shop", .95, .49, .08, .42, .06, .56, .10)
+        session, runner = self.runner(buy_in_shops=True)
+        self.show(runner, self.door(.45, .2, "shop", "9/12"))
+        session.inputs.clear()
+        self.show(runner, self.door(.8, .3, boxes=[clerk]))
+        self.assertEqual(self.moves(session), "w")   # To the clerk, not to the battle door.
+        self.show(runner, self.door(), self.door(), self.door())
+        self.assertEqual(self.moves(session), "www>")  # Two steps without the label, then look around.
+        for _ in range(60):
+            self.show(runner, self.door())
+        self.assertTrue(runner._shop_done)
+        session.inputs.clear()
+        self.show(runner, self.door(.8, .3))
+        self.assertEqual(self.moves(session), ">")
+
+    def test_clerk_is_not_searched_without_shopping(self):
+        session, runner = self.runner()
+        self.show(runner, self.door(.45, .2, "shop", "9/12"), self.door(.8, .3))
+        self.assertTrue(runner._shop_done)
+        self.assertEqual(self.moves(session)[-1], ">")
+
+    def test_vision_is_told_about_the_clerk_and_the_finished_shop(self):
+        session, runner = self.runner(buy_in_shops=True)
+        runner.vision.classify.return_value = self.door(.45, .2, "shop", "9/12")
+        runner._tick()
+        self.assertFalse(runner.vision.classify.call_args.kwargs["clerk"])
+        runner.vision.classify.return_value = self.door()
+        runner._tick()
+        runner._tick()
+        self.assertTrue(runner.vision.classify.call_args.kwargs["clerk"])
+        runner._shop_done = True
+        runner._tick()
+        self.assertFalse(runner.vision.classify.call_args.kwargs["clerk"])
+        self.assertTrue(runner.vision.classify.call_args.kwargs["skip_shop"])
+
+    def last(self, nx=None, ny=.24, height=88, kind="lobby"):
+        return Obs("find_target", progress="12/12", final_room=True, objective="target",
+                   beacon=BeaconTarget(nx, ny, height, kind) if nx else None)
+
+    def test_last_room_walks_to_the_sign_and_keeps_its_heading(self):
+        session, runner = self.runner(check_out=True)
+        self.show(runner, self.last(.22))
+        self.assertEqual(self.moves(session), "<")
+        self.show(runner, self.last())          # The character hides the sign.
+        self.show(runner, self.last())
+        self.assertEqual(self.moves(session), "<waw")
+        self.show(runner, self.last())
+        self.assertEqual(self.moves(session), "<waw>")
+        self.show(runner, self.last(.46))
+        self.assertEqual(self.moves(session), "<waw>w")
+
+    def test_incentives_search_does_not_time_out_while_they_are_in_sight(self):
+        session, runner = self.runner(check_out=True, claim_with_vitality=True)
+        for _ in range(5):
+            self.show(runner, self.last(.46, kind="reward", height=30))
+            session.time += 15
+        self.assertFalse(runner._redeem_done)
+        for _ in range(5):
+            self.show(runner, self.last())
+            session.time += 15
+        self.assertTrue(runner._redeem_done)
+
+    def test_event_table_heading_is_kept_for_one_missing_picture(self):
+        table = Obs("approach_hourglass", beacon=BeaconTarget(.24, .03, 70, "event"), objective="target")
+        lost = Obs("find_target", objective="target")
+        session, runner = self.runner()
+        self.show(runner, table, lost, lost)
+        self.assertEqual(self.moves(session), "<w>")
+
+    def test_blocked_walk_to_a_sign_steps_aside(self):
+        session, runner = self.runner(check_out=True)
+        still = np.zeros((1080, 1920, 3), np.uint8)
+        session.screen = lambda: still
+        self.show(runner, self.last(.46), self.last(.46))
+        self.assertEqual(self.moves(session), "wd")
+
+    def test_glow_during_a_finisher_does_not_end_the_fight(self):
+        session, runner = self.runner()
+        shown = [Obs("battle")]*6 + [Obs("approach_hourglass", beacon=BeaconTarget(.8, .5, 80, "blue"))]*2 + [Obs("battle")]
+        runner._tasks = [Mock()]
+        for obs in shown:
+            runner.vision.classify.return_value = obs
+            runner._tick()
+        self.assertEqual(set(session.inputs), {("fight",)})
+        self.assertEqual(runner.battles, 0)
 
 
 class HotelLogTest(unittest.TestCase):

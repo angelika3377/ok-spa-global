@@ -1423,6 +1423,148 @@ class TestTrainingFlowExit(unittest.TestCase):
         self.assertEqual(session.keys, [])
         self.assertEqual(session.clicks, [])
 
+    def test_reward_approach_bounds_changing_confirmed_views(self):
+        flow, session, _ = self.make_flow([])
+        reads = 0
+
+        def sample(reward=False, in_run=False):
+            nonlocal reads
+            # A new direction, then two matching frames: every local wait succeeds.
+            if flow.clock() > 181:
+                self.fail("The reward search restarted its total timeout")
+            side = "right" if reads // 3 % 2 == 0 else "left"
+            reads += 1
+            flow.clock.sleep(.04)
+            return Scene("reward_" + side)
+
+        flow.sample = sample
+        flow._turn = flow._hold_key = lambda *args: self.fail("no stable direction")
+        with self.assertRaisesRegex(RuntimeError, "未确认目标指引或交互提示"):
+            flow._approach(Scene("reward_left"), "reward_walk", "reward_prompt", reward=True)
+        self.assertEqual((session.keys, session.clicks), ([], []))
+        self.assertAlmostEqual(flow.clock(), 180, delta=.25)
+
+    def test_late_reward_frame_neither_moves_nor_authorizes_interaction(self):
+        for page in ("reward_walk", "reward_right", "reward_scan", "reward_prompt"):
+            with self.subTest(page=page):
+                flow, session, _ = self.make_flow([])
+
+                def delayed(reward=False, in_run=False):
+                    flow.clock.sleep(181)
+                    return Scene(page)
+
+                flow.sample = delayed
+                flow._turn = flow._hold_key = lambda *args: self.fail("late input")
+                first = "reward_walk" if page == "reward_prompt" else page
+                with self.assertRaisesRegex(RuntimeError, "未确认目标指引或交互提示"):
+                    flow._approach(Scene(first), "reward_walk", "reward_prompt", reward=True)
+                self.assertEqual((session.keys, session.clicks), ([], []))
+                self.assertLessEqual(flow.clock(), 181)
+
+    def test_reward_timeout_rejects_late_prompt_after_last_stride(self):
+        flow, session, _ = self.make_flow([])
+        steps = []
+        flow._hold_key = lambda *args: steps.append(args)
+        flow._turn = lambda *args: self.fail("unexpected turn")
+
+        def sample(reward=False, in_run=False):
+            if not steps:
+                return Scene("reward_walk")
+            if flow.clock() < .20:
+                return Scene("reward_scan")
+            flow.clock.sleep(181)
+            return Scene("reward_prompt")
+
+        flow.sample = sample
+        with self.assertRaisesRegex(RuntimeError, "未确认目标指引或交互提示"):
+            flow._approach(Scene("reward_walk"), "reward_walk", "reward_prompt", reward=True)
+        self.assertEqual(len(steps), 1)
+        self.assertEqual((session.keys, session.clicks), ([], []))
+
+    def test_reward_timeout_in_final_movement_guard_never_sends_stale_input(self):
+        for page in ("reward_walk", "reward_right", "reward_scan"):
+            with self.subTest(page=page):
+                flow, session, seen = self.make_flow([Scene(page)])
+
+                def guard():
+                    if seen and flow.clock() < 180:
+                        flow.clock.sleep(181)
+
+                flow.guard = guard
+                with patch.object(session, "foreground", create=True,
+                                  side_effect=AssertionError("turned on an expired frame")):
+                    with self.assertRaisesRegex(RuntimeError, "未确认目标指引或交互提示"):
+                        flow._approach(Scene(page), "reward_walk", "reward_prompt", reward=True)
+                self.assertEqual((session.keys, session.clicks), ([], []))
+                # An aborted search must not time out the next ordinary movement.
+                flow._hold_key("w", .05)
+                self.assertEqual(session.keys, ["w"])
+
+    def test_reward_timeout_rechecks_stop_and_never_sends_a_late_prompt(self):
+        for cancelled in (False, True):
+            with self.subTest(cancelled=cancelled):
+                flow, session, _ = self.make_flow([])
+
+                def sample(reward=False):
+                    flow.clock.sleep(181)
+                    return Scene("reward_prompt")
+
+                def guard():
+                    if cancelled and flow.clock() >= 180:
+                        raise RuntimeError("cancelled")
+
+                flow.sample, flow.guard = sample, guard
+                reason = "cancelled" if cancelled else "未确认目标指引或交互提示"
+                with self.assertRaisesRegex(RuntimeError, reason):
+                    flow.send(Scene("reward_prompt"), reward=True)
+                self.assertEqual((session.keys, session.clicks), ([], []))
+
+    def test_reward_timeout_shares_one_deadline_with_the_final_interaction(self):
+        for finished in (False, True):
+            with self.subTest(finished=finished):
+                flow, session, _ = self.make_flow([])
+                prompts = []
+
+                def sample(reward=False, in_run=False):
+                    if flow.clock() < 179:
+                        return Scene("reward_walk")
+                    prompts.append(flow.clock())
+                    if len(prompts) == 3:  # send() rechecks the two matching frames.
+                        flow.clock.sleep(2)
+                    return Scene("reward_prompt")
+
+                flow.sample = sample
+                flow._hold_key = lambda *args: flow.clock.sleep(179)
+                flow._fight = lambda: Scene("battle_done" if finished else "reward_walk")
+                with self.assertRaisesRegex(RuntimeError, "未确认目标指引或交互提示"):
+                    flow._reach_claim_after_battle(60)
+                self.assertEqual(len(prompts), 3)
+                self.assertLess(prompts[-1], 180)
+                self.assertGreater(flow.clock(), 180)
+                self.assertEqual((session.keys, session.clicks), ([], []))
+                # A new, independently verified prompt must not inherit this timeout.
+                flow.send(Scene("reward_prompt"), reward=True)
+                self.assertEqual(len(session.keys), 1)
+
+    def test_reward_timeout_starts_after_combat_and_preserves_all_steps(self):
+        flow, session, _ = self.make_flow([])
+        steps = []
+
+        def fight():
+            flow.clock.sleep(240)
+            return Scene("reward_walk")
+
+        def sample(reward=False, in_run=False):
+            if session.keys:
+                return Scene("single", energy=60)
+            return Scene("reward_prompt" if len(steps) == 18 else "reward_walk")
+
+        flow._fight, flow.sample = fight, sample
+        flow._hold_key = lambda *args: steps.append(args)
+        claim, before = flow._reach_claim_after_battle(60)
+        self.assertEqual((claim.page, before, len(steps)), ("single", 60, 18))
+        self.assertEqual((len(session.keys), session.clicks), (1, []))
+
     def test_reward_search_is_bounded_with_progress_logs(self):
         flow, session, _ = self.make_flow([])
         turns = []

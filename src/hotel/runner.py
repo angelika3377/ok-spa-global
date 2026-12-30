@@ -23,10 +23,12 @@ from src.hotel.vision import (
     CARD_KEYWORDS,
     CARD_SLOTS_X,
     best_reward,
+    is_clerk_label,
     pick_card,
 )
 
 BATTLE_GRACE = 2.5      # OCR may lose the fight's texts this long before it counts as over.
+FINISHER_GRACE = 7.0    # A finisher hides the whole HUD, the room counter too, for some seconds.
 MIN_BATTLE = 5.0        # Shorter "battles" are not counted as won.
 BATTLE_SLICE = 1.15
 DOOR_MOMENTUM = 2.5     # Keep walking after the label scrolled off the top, at the archway.
@@ -37,7 +39,10 @@ SCAN_STEP, SCAN_STEPS = .45, 9
 TURN_AWAY = 1.25
 STEER_GAIN, DOOR_TOL, BEACON_TOL = .7, .04, .055
 DOOR_TOL_CLOSE, DOOR_CLOSE_Y = .025, .30
+DOOR_THRESHOLD_Y = .198  # Above this the next steps go through the door.
+DOOR_LOST = 3.5         # A label lost right after a turn is still close.
 UNSTICK = .45
+SHOP_SEARCH, SHOP_SWEEPS, SHOP_TURNS, SHOP_TURN = 32.0, 55, 16, .62  # Looking for the clerk.
 VIEW_STILL = 2.5        # Mean grey change of a view that did not move.
 CARD_SETTLE = .65
 CARD_CLOSING = 8.5      # A confirmed card flies off for 5 to 8 seconds.
@@ -116,6 +121,9 @@ class HotelRunner:
         self._cleared = ""          # Progress of a room whose doors are open ("?": unread).
         self._aligned, self._door_at, self._door_y = False, 0.0, 1.0
         self._door_walks = self._beacon_walks = self._scans = 0
+        self._turned, self._lost_turns = False, 0  # The last step only turned towards the door.
+        self._sign = None           # Kind of the sign walked to in the last room, or "event".
+        self._sign_at, self._sign_steps = 0.0, 0
         self._side, self._turn_sign = "a", 1
         self._walk_from = self._turn_from = None
         self._turn_dead, self._recaptured = False, float("-inf")
@@ -127,6 +135,8 @@ class HotelRunner:
         self._dismiss_since, self._dismiss_at = None, float("-inf")
         # Shop
         self._visit, self._shop_done, self._shop_prompts, self._shop_escs = None, False, 0, 0
+        self._heading = None        # Kind of the door walked to.
+        self._end_clerk_search()
         # Check-In Incentives: at most one claim per run
         self._redeem_done, self._redeem_step, self._redeem_clicks = False, "", 0
         self._redeem_at, self._redeem_topup, self._redeem_search = 0.0, False, None
@@ -160,6 +170,19 @@ class HotelRunner:
         self._turn((nx - .5) * STEER_GAIN)
         return False
 
+    def _sidestep(self, seconds):
+        self._walk(seconds, self._side)
+        self._side = "d" if self._side == "a" else "a"
+
+    def _blocked(self):
+        """Whether the last walk left the view as it was."""
+        started, self._walk_from = self._walk_from, None
+        return _still(started, self._view_now)
+
+    def _end_clerk_search(self):
+        self._clerk_until, self._clerk_sweeps, self._clerk_turns = None, 0, 0
+        self._clerk_near, self._clerk_at, self._clerk_steps = False, float("-inf"), 0
+
     def _esc(self, now, why):
         if now - self._esc_at >= 1.5:
             self._esc_at = now
@@ -185,7 +208,8 @@ class HotelRunner:
         shown = self.session.cursor_visible()
         obs = self.vision.classify(
             self._frame, cursor_visible=shown, prefer_safe_doors=self.options.avoid_elite,
-            shop_prompt=self._shop_prompt, door_search=bool(self._cleared), redeem=self._redeem_wanted)
+            shop_prompt=self._shop_prompt, door_search=bool(self._cleared), redeem=self._redeem_wanted,
+            clerk=self._clerk_until is not None and not self._shop_done, skip_shop=self._shop_done)
         obs = self._door_lock(self._battle_grace(obs))
         self._watch(obs)
         if obs.state == "battle":
@@ -210,7 +234,14 @@ class HotelRunner:
         if obs.progress and obs.progress != self._progress:
             self.session.log(f"Room {obs.progress}")
             if self._progress:
-                self._shop_done, self._shop_prompts, self._aligned = False, 0, False
+                # Without shopping the clerk is only a label that looks like another shop door.
+                shop = self._heading == "shop"
+                self._shop_done, self._shop_prompts = shop and not self.options.buy_in_shops, 0
+                self._aligned, self._turned, self._heading, self._sign = False, False, None, None
+                self._end_clerk_search()
+                if shop and self.options.buy_in_shops:
+                    self._clerk_until = now + SHOP_SEARCH
+                    self.session.log("Shop room: looking for the clerk")
             self._progress, self._room_since, self._state_since = obs.progress, now, now
         if obs.state not in ("unknown", "battle"):
             self._seen_hotel = True
@@ -244,7 +275,9 @@ class HotelRunner:
             return obs
         if not self._fighting:
             return obs
-        if obs.state == "unknown" and not obs.menu and now - self._battle_seen < BATTLE_GRACE:
+        grace = BATTLE_GRACE if obs.progress else FINISHER_GRACE
+        if (obs.state in ("unknown", "approach_hourglass") and not obs.menu and not obs.objective
+                and now - self._battle_seen < grace):
             return replace(obs, state="battle")
         self._fighting = False
         self.session.end_fight(self._tasks)
@@ -336,19 +369,9 @@ class HotelRunner:
         elif state == "event":
             self.session.click(*obs.click_pos, delay=.9)
         elif state == "find_target":
-            if self._redeem_wanted and obs.final_room:
-                if self._redeem_search is None:
-                    self._redeem_search = now
-                elif now - self._redeem_search > REDEEM_SEARCH:
-                    self._redeem_done = True
-                    self.session.log("Check-In Incentives not found")
-            self._scan()
+            self._find_target(obs, now)
         elif state == "approach_hourglass":
-            if self._steer(obs.beacon.nx, BEACON_TOL):
-                self._beacon_walks += 1
-                self._walk(.35 if obs.beacon.height_720 < 100 else .18)
-                if self._beacon_walks >= 14:
-                    self._unstick()
+            self._go_to_start(obs, now)
         elif state == "select_door":
             self._go_to_door(obs, now)
         else:
@@ -358,8 +381,12 @@ class HotelRunner:
     def _leave_states(self, obs):
         """Reset what belongs to a screen that is no longer shown."""
         state = obs.state
-        if state != "select_door":
+        if state not in ("select_door", "approach_hourglass", "find_target"):
             self._walk_from = None
+        if state not in ("approach_hourglass", "find_target"):
+            self._sign = None
+        if state in ("shop", "battle"):
+            self._end_clerk_search()
         if state != "card_select":
             self._count_card()
             self._card_tries, self._card_waited = 0, False
@@ -435,6 +462,8 @@ class HotelRunner:
             return self._last_room()
         if label == "purchase":
             self._shop_prompts += 1
+            self._end_clerk_search()
+            self._clerk_until = self.session.now() + SHOP_SEARCH  # When the shop does not open.
         if obs.prompt_index:
             # The list opens with its top row selected; one notch moves one row.
             self.session.wheel(obs.prompt_count)
@@ -462,7 +491,97 @@ class HotelRunner:
             self.session.sleep(.5)  # Loading or a room change: no hotel HUD, no movement.
 
     # ---- navigation -------------------------------------------------
-    def _scan(self):
+    def _find_target(self, obs, now):
+        """Walk to the last room's Check Out or Check-In Incentives; without a sign look around."""
+        if self._redeem_wanted and obs.final_room:
+            if self._redeem_search is None or (obs.beacon and obs.beacon.kind == "reward"):
+                self._redeem_search = now
+            elif now - self._redeem_search > REDEEM_SEARCH:
+                self._redeem_done, self._sign = True, None
+                self.session.log("Check-In Incentives not found")
+                return
+        sign = obs.beacon
+        if sign:
+            self._sign, self._sign_at, self._sign_steps, self._scans = sign.kind, now, 0, 0
+            # The camera stands right of the character, most of all close to the exit.
+            high = sign.ny < .18
+            goal = .40 if high else .445 if sign.kind == "exit" else .457
+            if self._blocked():
+                self._walk(.19, "d")
+            elif self._steer(sign.nx + .5 - goal, .075 if high else .067):
+                if sign.kind == "lobby":
+                    self._walk(1.0 if sign.height_720 < 96 else .5)
+                else:
+                    self._walk(.24 if sign.height_720 >= (54 if sign.kind == "reward" else 184) else .65)
+            return
+        # The character can hide a sign right after a turn towards it: keep the heading for a moment.
+        event = self._sign == "event"
+        if self._sign and now - self._sign_at < (2.5 if event else 3.5) and self._sign_steps < (1 if event else 2):
+            self._sign_steps += 1
+            if self._sign_steps == 2:
+                self._sidestep(.4)
+            self._walk(.4 if event else .63 if self._sign_steps == 1 else .46)
+            return
+        self._sign = None
+        self._scan(2.0 if obs.final_room else 1.0)
+
+    def _go_to_start(self, obs, now):
+        """Walk to the hourglass or the event table that starts this room."""
+        sign = obs.beacon
+        self._scans = 0
+        self._sign = None
+        if sign.kind == "event":
+            self._sign, self._sign_at, self._sign_steps = "event", now, 0
+        if self._blocked():
+            self._unstick()
+        elif self._steer(sign.nx + .052, .073):
+            self._beacon_walks += 1
+            named = sign.kind in ("boss", "elite", "battle")
+            if sign.kind == "crimson":
+                self._walk(.16 if sign.height_720 > 225 else .27)
+            elif named and sign.ny < .165:
+                self._walk(.19)
+            elif named and sign.ny > .285:
+                self._walk(.67)
+            else:
+                self._walk(.45 if sign.height_720 < 100 else .21)
+            if self._beacon_walks >= 14:
+                self._unstick()
+
+    def _find_clerk(self, obs, now):
+        """In a shop room: walk to the clerk until the Purchase prompt shows. False when given up."""
+        if not self._shop_prompt or now >= self._clerk_until or self._clerk_sweeps >= SHOP_SWEEPS:
+            self._shop_done = True
+            self._end_clerk_search()
+            self.session.log("The clerk was not found, looking for the exit")
+            return False
+        self._clerk_sweeps += 1
+        clerk = next(filter(is_clerk_label, obs.boxes), None)
+        scales = obs.door if obs.door and obs.door.kind == "shop" else None
+        if clerk or scales:
+            nx, ny = (clerk.cx, clerk.cy) if clerk else (scales.nx, scales.ny)
+            offset = (.04 if ny < .16 else .08) if clerk else 0
+            self._clerk_near, self._clerk_steps = False, 0
+            if self._blocked():
+                self._walk(.28, "d" if nx > .4 else "a")
+            elif self._steer(nx + offset, .075 if ny < .16 else .064):
+                self._clerk_near, self._clerk_at = ny < .26, now
+                self._walk(.51 if ny >= .26 else .30 if ny >= .18 else .19)
+        elif self._clerk_near and now - self._clerk_at < 2.5 and self._clerk_steps < 2:
+            self._clerk_steps += 1  # The label is above the screen: the last steps to the counter.
+            self._walk(.33)
+        elif self._clerk_sweeps == 1:
+            self._walk(.41)
+        elif self._clerk_turns < SHOP_TURNS:
+            self._clerk_turns += 1
+            self._clerk_near = False
+            self._turn_from = self._view_now
+            self._turn(SHOP_TURN)
+        else:
+            self._clerk_until = now
+        return True
+
+    def _scan(self, walk=1.0):
         """Look around in overlapping steps; after a full turn walk on."""
         self._scans += 1
         if self._scans <= SCAN_STEPS:
@@ -470,7 +589,7 @@ class HotelRunner:
             self._turn(SCAN_STEP)
         else:
             self._scans = 0
-            self._walk(1.0)
+            self._walk(walk)
 
     def _unstick(self, door=None, at_door=False):
         if at_door:
@@ -484,8 +603,9 @@ class HotelRunner:
 
     def _go_to_door(self, obs, now):
         """Walk through the chosen door. F is never pressed near doors."""
-        started, self._walk_from = self._walk_from, None
-        if _still(started, self._view_now):
+        if self._clerk_until is not None and self._find_clerk(obs, now):
+            return
+        if self._blocked():
             if obs.door or self._aligned:
                 self._unstick(obs.door, at_door=True)
                 self._aligned = False
@@ -497,20 +617,47 @@ class HotelRunner:
             self._walk_from = None
             return
         if obs.door:
-            self._scans = 0
-            self._door_at, self._door_y = now, obs.door.ny
-            self._aligned = self._steer(obs.door.nx, _door_tolerance(obs.door))
-            if self._aligned:
-                self._door_walks += 1
-                self._walk(.7)
-                if self._door_walks >= 12:
-                    self._unstick(obs.door, at_door=True)
+            self._approach_door(obs.door, now)
+        elif self._turned and now - self._door_at < DOOR_LOST and obs.objective == "door" and obs.progress:
+            # The turn often hides the label for a moment: look once more, then change the place.
+            self._lost_turns += 1
+            if self._lost_turns == 1:
+                self.session.sleep(.13)
+                return
+            self._turned, self._lost_turns = False, 0
+            if self._door_y < .265:
+                self._unstick(at_door=True)
+            else:
+                self._sidestep(.5)
+                self._walk(.63)
+                self._scans = 0
         elif self._aligned and now - self._door_at < (
                 DOOR_MOMENTUM_HIGH if self._door_y < DOOR_HIGH_Y else DOOR_MOMENTUM):
             self._walk(.7)
         else:
-            self._aligned = False
+            self._aligned = self._turned = False
             self._scan()
+
+    def _approach_door(self, door, now):
+        self._heading = door.kind
+        self._door_at, self._door_y = now, door.ny
+        # The camera stands right of the character. Centring the label walks into the open left leaf,
+        # so the closer the door, the further left of the centre its label must be.
+        aim = .5 - min(.093, max(.025, (.336 - door.ny) * .53))
+        close = door.ny < DOOR_THRESHOLD_Y
+        tolerance = _door_tolerance(door)
+        if close and door.nx < .405:  # The frame on the left would be hit: always correct.
+            aim, tolerance = max(aim, .435), 0
+        self._aligned = self._steer(door.nx + .5 - aim, tolerance)
+        near = close and door.nx >= .405 and abs(door.nx - aim) < .042
+        self._aligned = self._aligned or near  # After the last small turn go through without another look.
+        self._turned = not self._aligned
+        if self._aligned:
+            self._scans = self._lost_turns = 0
+            self._door_walks += 1
+            self._walk(.95 if near else 1.1 if door.ny > .26 else .7)
+            if self._door_walks >= 12 and not close:
+                self._unstick(door, at_door=True)
 
     # ---- reward cards -----------------------------------------------
     def _count_card(self):

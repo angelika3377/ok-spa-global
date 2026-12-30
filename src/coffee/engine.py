@@ -27,6 +27,7 @@ _FAST_CUPS = 5
 _FAST_LEVEL = 6
 _POLL_INTERVAL = 0.04
 _START_GRACE = 2.5
+_MODE_SWITCH_TIMEOUT = 6.0
 _UID_RE = re.compile(r"(?i)UID\s*[:：]?\s*\d+")
 _MODE_NAMES = {"daily": "日常营业", "fast": "日常速刷", "peak": "峰值营业"}
 _CONTINUE = object()
@@ -210,6 +211,7 @@ class CoffeeEngine:
             for handler in (
                 self._handle_refill,
                 self._handle_peak,
+                self._handle_daily_tab,
                 self._handle_daily_list,
                 self._handle_daily_retry,
                 self._handle_reward,
@@ -345,6 +347,38 @@ class CoffeeEngine:
             raise CoffeeExit(
                 f"结算页没有可领取的奖励，已停止，共完成 {state.finished} 局，领奖 {state.claims} 次"
             )
+        return None
+
+    def _handle_daily_tab(self, state: _RunState, clock):
+        """Switch from the Peak tab to Daily Service when Daily/Fast is selected."""
+        if state.peak:
+            return None
+        s = self.session
+        a = state.frame
+        if state.stage == "switch":
+            if self._match(a, "daily") > 0.79:
+                self._log("已回到日常营业页面")
+                state.stage = "menu"
+                state.last = clock()
+                return _CONTINUE
+            if clock() - state.started > _MODE_SWITCH_TIMEOUT:
+                self._save(a, "state")
+                raise CoffeeExit("切换日常营业超时，请确认已解锁日常营业")
+            return _CONTINUE
+        if (
+            state.stage == "menu"
+            and not state.rounds
+            and self._match(a, "peak") > 0.85
+            and self._match(a, "daily") <= 0.79
+        ):
+            # 从大世界进入后游戏会停在上次打开的营业页签。任务选择的是
+            # 日常/速刷，所以从峰值营业页签切换一次，再等待日常关卡列表。
+            self._log("切换到日常营业")
+            s.click(178, 124)
+            state.stage = "switch"
+            state.started = state.last = clock()
+            s.sleep(0.6)
+            return _CONTINUE
         return None
 
     def _handle_daily_list(self, state: _RunState, clock):

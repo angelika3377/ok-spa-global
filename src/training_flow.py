@@ -8,6 +8,7 @@ verified before the next click.  Unknown or conflicting screens stop input.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 import re
 from time import monotonic
@@ -65,6 +66,8 @@ _REWARD_WALK_STEPS = 18
 # generous cap to contain a pathological feedback loop.
 _REWARD_SEARCH_TURNS = 120
 _REWARD_TURN_LIMIT = 180
+# Direction changes can satisfy each local wait without spending a turn or step.
+_REWARD_APPROACH_TIMEOUT = 180.0
 # After a forward step the guidance crest may vanish a frame or two before the
 # F prompt is drawn.  Poll in place for this long before resuming the search;
 # never send another W while the marker is missing.
@@ -640,6 +643,8 @@ def navigation_scene(frame, task, hit):
 class TrainingFlow:
     """Drive one training run from a confirmed page to a verified reward page."""
 
+    _reward_deadline: float | None = None
+
     def __init__(self, task, session, target, guard, *, combat_guard=None,
                  clock=monotonic, sleep=None):
         self.task = task
@@ -679,8 +684,26 @@ class TrainingFlow:
     def _press(self, key):
         self.session.press(key)
 
+    @contextmanager
+    def _reward_navigation(self, active=True):
+        """Share one deadline through the final prompt check, never across attempts."""
+        if not active or self._reward_deadline is not None:
+            yield
+            return
+        self._reward_deadline = self.clock() + _REWARD_APPROACH_TIMEOUT
+        try:
+            yield
+        finally:
+            self._reward_deadline = None
+
+    def _check_reward_time(self):
+        if self._reward_deadline is not None and self.clock() >= self._reward_deadline:
+            self.guard()  # Preserve cancellation during a slow frame or guard.
+            raise RuntimeError("未确认目标指引或交互提示，停止移动")
+
     def _hold_key(self, key, seconds):
         self.guard()
+        self._check_reward_time()
         if hasattr(self.task, "send_key"):
             self.task.send_key(key, down_time=seconds, after_sleep=.08)
         else:
@@ -700,6 +723,7 @@ class TrainingFlow:
         if step is None:
             raise RuntimeError("历练视角方向不明")
         self.guard()
+        self._check_reward_time()
         interaction = getattr(getattr(self.task, "executor", None), "interaction", None)
         if is_background_interaction(interaction):
             capture = getattr(interaction, "capture", None)
@@ -825,8 +849,11 @@ class TrainingFlow:
         raise RuntimeError(reason)
 
     def send(self, view, *, reward=False):
-        self.guard()
-        fresh = self.sample(reward)
+        with self._reward_navigation(reward and view.page == "reward_prompt"):
+            self.guard()
+            self._check_reward_time()
+            fresh = self.sample(reward)
+            self._check_reward_time()
         if not _same_view(view, fresh):
             raise RuntimeError("历练目标已变化，未发送")
         view = fresh
@@ -901,16 +928,23 @@ class TrainingFlow:
         if view.page not in routes:
             return view
         state = _ApproachState(routes=routes, reward=reward)
+        with self._reward_navigation(reward):
+            return self._follow_target(view, walk, prompt, state)
+
+    def _follow_target(self, view, walk, prompt, state):
+        routes, reward = state.routes, state.reward
 
         # Non-reward entry guidance keeps its old bound.  Reward steering has
         # no small old-mouse budget, but search and total turns are bounded so
         # a missing marker/prompt cannot rotate the camera forever.
         while reward or state.steps < _APPROACH_STEPS:
+            self._check_reward_time()
             state.steps += 1
             if view.page == prompt:
                 return view
             self.guard()
             fresh = self.sample(reward)
+            self._check_reward_time()
             if fresh != view:
                 state.walk_streak = 0
                 if fresh.page not in routes and fresh.page not in ("unknown", "world"):
@@ -926,6 +960,7 @@ class TrainingFlow:
                 self._approach_walk(state)
             elif reward and view.page == "reward_scan":
                 view, finished = self._approach_scan(view, state, prompt)
+                self._check_reward_time()
                 if finished:
                     return view
             elif reward and view.page in _TURNS:
@@ -1191,8 +1226,9 @@ class TrainingFlow:
             return view, baseline
         view = self.wait({"reward_walk", "reward_prompt", "reward_scan", *_TURNS}, 14,
                          reason="未确认战后奖励指引，未移动或领奖", reward=True)
-        view = self._approach(view, "reward_walk", "reward_prompt", reward=True)
-        self.send(view, reward=True)
+        with self._reward_navigation():
+            view = self._approach(view, "reward_walk", "reward_prompt", reward=True)
+            self.send(view, reward=True)
         view = self.wait({"single", "double"}, 10, reason="未确认历练奖励倍率页面", reward=True)
         return view, baseline
 
